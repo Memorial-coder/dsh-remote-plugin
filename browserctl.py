@@ -452,6 +452,9 @@ GATE_SEMANTICS = {
     413: {"retry": False, "backoff": "none", "terminal": True,
           "action": "文件太大，换小一点的文件或压缩后再传",
           "why": "请求体超过上限"},
+    415: {"retry": False, "backoff": "none", "terminal": True,
+          "action": "该文件类型不支持此操作（缩略图仅支持常见图片格式），换支持的文件",
+          "why": "媒体类型不支持（2026-11-28 files/thumb 登记补漏,b445e29 引入时漏登记致 gate_semantics_selftest 红）"},
     500: {"retry": True, "backoff": "slow", "terminal": False,
           "action": "稍后重试；反复出现请查看电脑端 browserctl_fwd.log",
           "why": "闸机内部错误（区别于 502/503 的链路问题）"},
@@ -1076,145 +1079,184 @@ try{
 if (window.__dshSysReady) return;
 window.__dshSysReady = true;
 var opened=false, timer=null, busy=false, lastLink=null;
-/* ============ 主题(New API 亮色) ============ */
-var css='#dshSysMask{position:fixed;inset:0;z-index:2147483000;background:rgba(15,23,42,.45);'
+/* ============ 主题(亮/暗双套,暗色=#101013 App 调色板) ============ */
+var css='#dshSysMask{--bg:#f8fafc;--card:#ffffff;--line:#eef2f7;--line2:#f1f5f9;--tx:#0f172a;--tx2:#64748b;--tx3:#94a3b8;'
+ +'--btn:#f1f5f9;--btnTx:#334155;--acc:#3b82f6;--inputbg:#ffffff;--inputbd:#e2e8f0;'
+ +'--maskbg:rgba(15,23,42,.45);--sheetbg:#f8fafc;--headbg:#ffffff;--tipbg:#0f172a;--tiptx:#ffffff;'
+ +'--ici:rgba(59,130,246,.12);--ictx-i:#3b82f6;--ico:rgba(16,185,129,.12);--ictx-o:#10b981;'
+ +'--icc:rgba(245,158,11,.14);--ictx-c:#f59e0b;--ick:rgba(139,92,246,.12);--ictx-k:#8b5cf6;'
+ +'--grid:rgba(100,116,139,.16);--ax:rgba(100,116,139,.55);'
+ +'--gfill-i-a:rgba(59,130,246,.20);--gfill-i-b:rgba(59,130,246,0);'
+ +'--gfill-o-a:rgba(16,185,129,.15);--gfill-o-b:rgba(16,185,129,0);'
+ +'--stpricedbg:#ecfdf5;--stpricedtx:#059669;--stunprbg:#fffbeb;--stunprtx:#d97706;'
+ +'--stambbg:#eff6ff;--stambtx:#2563eb;--stunsbg:#fef2f2;--stunstx:#dc2626;'
+ +'--errbg:#fef2f2;--errbd:#fecaca;--errtx:#b91c1c;'
+ +'position:fixed;inset:0;z-index:2147483000;background:var(--maskbg);'
  +'opacity:0;pointer-events:none;transition:opacity .22s;'
  +'font-family:system-ui,-apple-system,"Segoe UI","PingFang SC",sans-serif}'
+ +'#dshSysMask.dk{--bg:#101013;--card:#1d1d22;--line:#28282f;--line2:#26262c;--tx:#ECECEF;--tx2:#9b9ba6;--tx3:#6f6f7a;'
+ +'--btn:#24242a;--btnTx:#c9c9d2;--inputbg:#16161b;--inputbd:#34343c;'
+ +'--maskbg:rgba(0,0,0,.62);--sheetbg:#101013;--headbg:#16161b;--tipbg:#2c2c34;--tiptx:#ECECEF;'
+ +'--ici:rgba(59,130,246,.18);--ictx-i:#7cabf8;--ico:rgba(16,185,129,.18);--ictx-o:#4ade80;'
+ +'--icc:rgba(245,158,11,.18);--ictx-c:#fbbf24;--ick:rgba(139,92,246,.18);--ictx-k:#a78bfa;'
+ +'--grid:rgba(236,236,239,.10);--ax:rgba(236,236,239,.45);'
+ +'--gfill-i-a:rgba(59,130,246,.30);--gfill-i-b:rgba(59,130,246,0);'
+ +'--gfill-o-a:rgba(16,185,129,.24);--gfill-o-b:rgba(16,185,129,0);'
+ +'--stpricedbg:rgba(16,185,129,.16);--stpricedtx:#34d399;--stunprbg:rgba(245,158,11,.16);--stunprtx:#fbbf24;'
+ +'--stambbg:rgba(59,130,246,.16);--stambtx:#7cabf8;--stunsbg:rgba(239,68,68,.16);--stunstx:#f87171;'
+ +'--errbg:rgba(239,68,68,.12);--errbd:rgba(239,68,68,.35);--errtx:#f87171}'
  +'#dshSysMask.open{opacity:1;pointer-events:auto}'
- +'#dshSysMask .sheet{position:fixed;left:0;right:0;bottom:0;max-height:88vh;display:flex;flex-direction:column;overscroll-behavior:contain;'
- +'-webkit-overflow-scrolling:touch;box-sizing:border-box;border-radius:20px 20px 0 0;background:#f8fafc;color:#0f172a;'
- +'transform:translateY(100%);transition:transform .26s cubic-bezier(.2,.7,.3,1);'
+ /* 视口无关(用户要求):面板永远保持 600px 视口时的形态——sheet 定宽居中,不随视口拉伸 */
+ +'#dshSysMask .sheet{position:fixed;left:50%;right:auto;bottom:0;width:600px;max-width:100%;max-height:88vh;display:flex;flex-direction:column;overscroll-behavior:contain;'
+ +'-webkit-overflow-scrolling:touch;box-sizing:border-box;border-radius:20px 20px 0 0;background:var(--sheetbg);color:var(--tx);'
+ +'transform:translate(-50%,100%);transition:transform .26s cubic-bezier(.2,.7,.3,1);'
  +'box-shadow:0 -12px 40px rgba(0,0,0,.35)}'
- +'#dshSysMask.open .sheet{transform:translateY(0)}'
+ +'#dshSysMask.open .sheet{transform:translate(-50%,0)}'
  +'#dshSysMask .sheet>*{flex:0 0 auto}'
- +'#dshSysMask .phead{display:flex;align-items:center;gap:8px;padding:12px 16px 8px;background:#fff;border-radius:20px 20px 0 0;border-bottom:1px solid #eef2f7}'
+ +'#dshSysMask .phead{display:flex;align-items:center;gap:8px;padding:12px 16px 8px;background:var(--headbg);border-radius:20px 20px 0 0;border-bottom:1px solid var(--line)}'
  +'#dshSysMask .pdot{width:8px;height:8px;border-radius:50%;background:#10b981;flex:0 0 auto}'
  +'#dshSysMask .pname{font-size:15px;font-weight:700;flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
- +'#dshSysMask .plat{font-size:11px;color:#64748b;background:#f1f5f9;border-radius:999px;padding:3px 9px;flex:0 0 auto}'
- +'#dshSysMask .pmore{width:30px;height:30px;border-radius:9px;border:0;background:#f1f5f9;color:#334155;'
+ +'#dshSysMask .plat{font-size:11px;color:var(--tx2);background:var(--btn);border-radius:999px;padding:3px 9px;flex:0 0 auto}'
+ +'#dshSysMask .pmore{width:30px;height:30px;border-radius:9px;border:0;background:var(--btn);color:var(--btnTx);'
  +'font-size:16px;line-height:1;cursor:pointer;flex:0 0 auto;font-family:inherit}'
- +'#dshSysMask .px{width:30px;height:30px;border-radius:9px;border:0;background:#f1f5f9;color:#334155;'
+ +'#dshSysMask .px{width:30px;height:30px;border-radius:9px;border:0;background:var(--btn);color:var(--btnTx);'
  +'font-size:14px;line-height:1;cursor:pointer;flex:0 0 auto}'
- +'#dshSysMask .ptabs{display:flex;gap:6px;padding:8px 16px 0;background:#fff}'
- +'#dshSysMask .ptabs button{flex:1;height:36px;border:0;border-radius:10px;background:#f1f5f9;'
- +'color:#64748b;font-size:13px;font-weight:600;cursor:pointer;font-family:inherit}'
- +'#dshSysMask .ptabs button.on{background:#3b82f6;color:#fff}'
+ +'#dshSysMask .ptabs{display:flex;gap:6px;padding:8px 16px 0;background:var(--headbg)}'
+ +'#dshSysMask .ptabs button{flex:1;height:36px;border:0;border-radius:10px;background:var(--btn);'
+ +'color:var(--tx2);font-size:13px;font-weight:600;cursor:pointer;font-family:inherit}'
+ +'#dshSysMask .ptabs button.on{background:var(--acc);color:#fff}'
  +'#dshSysMask .pbody{flex:1 1 auto;overflow-y:auto;padding:12px 16px 4px;min-height:0}'
  +'#dshSysMask .pbody>*{flex:0 0 auto}'
- +'#dshSysMask .pfoot{display:flex;align-items:center;gap:8px;padding:8px 16px calc(10px + env(safe-area-inset-bottom,0px));background:#fff;border-top:1px solid #eef2f7;border-radius:0 0 0 0}'
- +'#dshSysMask .pfoot .hint{flex:1;font-size:10.5px;color:#94a3b8;line-height:1.5;min-width:0}'
+ +'#dshSysMask .pfoot{display:flex;align-items:center;gap:8px;padding:8px 16px calc(10px + env(safe-area-inset-bottom,0px));background:var(--headbg);border-top:1px solid var(--line);border-radius:0 0 0 0}'
+ +'#dshSysMask .pfoot .hint{flex:1;font-size:10.5px;color:var(--tx3);line-height:1.5;min-width:0}'
  +'#dshSysMask .pab{flex:0 0 auto;height:34px;padding:0 14px;border:0;border-radius:9px;'
- +'background:#3b82f6;color:#fff;font-size:12.5px;font-weight:600;cursor:pointer;font-family:inherit}'
- +'#dshSysMask .pab.ghost{background:#f1f5f9;color:#334155}'
+ +'background:var(--acc);color:#fff;font-size:12.5px;font-weight:600;cursor:pointer;font-family:inherit}'
+ +'#dshSysMask .pab.ghost{background:var(--btn);color:var(--btnTx)}'
  +'#dshSysMask .pab.on{opacity:.55}'
  +'#dshSysMask .pab.ok{background:#10b981}'
  /* 更多菜单 */
- +'#dshSysMask .menu{position:fixed;right:10px;top:52px;z-index:2147483100;background:#fff;border-radius:12px;'
- +'box-shadow:0 8px 30px rgba(15,23,42,.18);border:1px solid #eef2f7;min-width:150px;overflow:hidden;display:none}'
+ +'#dshSysMask .menu{position:fixed;right:10px;top:52px;z-index:2147483100;background:var(--card);border-radius:12px;'
+ +'box-shadow:0 8px 30px rgba(15,23,42,.18);border:1px solid var(--line);min-width:150px;overflow:hidden;display:none}'
  +'#dshSysMask .menu.open{display:block}'
  +'#dshSysMask .menu button{display:block;width:100%;text-align:left;border:0;background:none;padding:11px 14px;'
- +'font-size:13px;color:#334155;cursor:pointer;font-family:inherit}'
- +'#dshSysMask .menu button:active{background:#f1f5f9}'
+ +'font-size:13px;color:var(--btnTx);cursor:pointer;font-family:inherit}'
+ +'#dshSysMask .menu button:active{background:var(--btn)}'
  /* 通用卡片/区块 */
- +'#dshSysMask .card{background:#fff;border:1px solid #eef2f7;border-radius:14px;padding:12px;margin-bottom:10px}'
- +'#dshSysMask .ct{display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;color:#334155;margin-bottom:8px}'
+ +'#dshSysMask .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:10px}'
+ +'#dshSysMask .ct{display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;color:var(--tx2);margin-bottom:8px}'
  +'#dshSysMask .ct .sp{flex:1}'
- +'#dshSysMask .seg{display:flex;gap:4px;background:#f1f5f9;border-radius:8px;padding:2px}'
- +'#dshSysMask .seg button{border:0;background:none;border-radius:6px;padding:4px 10px;font-size:11.5px;font-weight:600;color:#64748b;cursor:pointer;font-family:inherit}'
- +'#dshSysMask .seg button.on{background:#fff;color:#0f172a;box-shadow:0 1px 3px rgba(15,23,42,.1)}'
+ +'#dshSysMask .seg{display:flex;gap:4px;background:var(--btn);border-radius:8px;padding:2px}'
+ +'#dshSysMask .seg button{border:0;background:none;border-radius:6px;padding:4px 10px;font-size:11.5px;font-weight:600;color:var(--tx2);cursor:pointer;font-family:inherit}'
+ +'#dshSysMask .seg button.on{background:var(--card);color:var(--tx);box-shadow:0 1px 3px rgba(15,23,42,.1)}'
  /* 统计卡(New API stat-card) */
  +'#dshSysMask .stats{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px}'
- +'#dshSysMask .stat{background:#fff;border:1px solid #eef2f7;border-radius:14px;padding:10px 12px;min-height:86px;display:flex;flex-direction:column;justify-content:space-between}'
- +'#dshSysMask .stat .lb{display:flex;align-items:center;gap:5px;font-size:11px;color:#64748b;font-weight:500}'
+ +'#dshSysMask .stat{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:10px 12px;min-height:86px;display:flex;flex-direction:column;justify-content:space-between}'
+ +'#dshSysMask .stat .lb{display:flex;align-items:center;gap:5px;font-size:11px;color:var(--tx2);font-weight:500}'
  +'#dshSysMask .stat .ic{width:16px;height:16px;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto}'
  +'#dshSysMask .stat .ic svg{width:9px;height:9px}'
+ +'#dshSysMask .stat .ic.i{background:var(--ici);color:var(--ictx-i)}'
+ +'#dshSysMask .stat .ic.o{background:var(--ico);color:var(--ictx-o)}'
+ +'#dshSysMask .stat .ic.c{background:var(--icc);color:var(--ictx-c)}'
+ +'#dshSysMask .stat .ic.k{background:var(--ick);color:var(--ictx-k)}'
  +'#dshSysMask .stat .v{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:19px;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums;margin-top:3px}'
- +'#dshSysMask .stat .d{font-size:10.5px;color:#94a3b8;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'
+ +'#dshSysMask .stat .v small{font-size:12px;color:var(--tx3)}'
+ +'#dshSysMask .stat .d{font-size:10.5px;color:var(--tx3);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'
  /* 日期档 chips */
  +'#dshSysMask .chips{display:flex;gap:6px;margin-bottom:10px}'
- +'#dshSysMask .chips button{flex:1;height:32px;border:0;border-radius:9px;background:#fff;border:1px solid #eef2f7;'
- +'color:#64748b;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit}'
- +'#dshSysMask .chips button.on{background:#3b82f6;border-color:#3b82f6;color:#fff}'
+ +'#dshSysMask .chips button{flex:1;height:32px;border:1px solid var(--line);border-radius:9px;background:var(--card);'
+ +'color:var(--tx2);font-size:12px;font-weight:600;cursor:pointer;font-family:inherit}'
+ +'#dshSysMask .chips button.on{background:var(--acc);border-color:var(--acc);color:#fff}'
  /* 趋势图 */
  +'#dshSysMask .trend{position:relative}'
  +'#dshSysMask .trend svg{width:100%;height:auto;display:block}'
- +'#dshSysMask .ttip{position:absolute;pointer-events:none;background:#0f172a;color:#fff;font-size:10.5px;'
- +'padding:4px 8px;border-radius:7px;white-space:nowrap;display:none;z-index:2;line-height:1.5}'
+ +'#dshSysMask .ttip{position:absolute;pointer-events:none;background:var(--tipbg);color:var(--tiptx);font-size:10.5px;'
+ +'padding:4px 8px;border-radius:7px;white-space:nowrap;display:none;z-index:2;line-height:1.5;'
+ +'box-shadow:0 4px 14px rgba(0,0,0,.25);border:1px solid var(--line)}'
+ /* 趋势图 SVG 内部元素(CSS 变量可作用于 SVG 表现属性) */
+ +'#dshSysMask .gline{stroke:var(--grid);stroke-width:1}'
+ +'#dshSysMask .axt{fill:var(--ax);font-size:8.5px;font-family:ui-monospace,monospace}'
+ +'#dshSysMask .tipx{stroke:var(--acc);stroke-width:1;opacity:.45}'
+ +'#dshSysMask .gi-a{stop-color:var(--gfill-i-a)}'
+ +'#dshSysMask .gi-b{stop-color:var(--gfill-i-b)}'
+ +'#dshSysMask .go-a{stop-color:var(--gfill-o-a)}'
+ +'#dshSysMask .go-b{stop-color:var(--gfill-o-b)}'
  /* 模型榜 */
  +'#dshSysMask .mb{display:flex;align-items:center;gap:8px;min-height:40px}'
- +'#dshSysMask .mb .n{flex:1;min-width:0;font-size:12px;font-weight:600;color:#0f172a;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
- +'#dshSysMask .mb .s{flex:0 0 auto;font-size:10.5px;color:#64748b;font-variant-numeric:tabular-nums;white-space:nowrap}'
- +'#dshSysMask .mb .bar{height:5px;border-radius:3px;background:#f1f5f9;overflow:hidden;margin:-4px 0 6px 0}'
+ +'#dshSysMask .mb .n{flex:1;min-width:0;font-size:12px;font-weight:600;color:var(--tx);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
+ +'#dshSysMask .mb .s{flex:0 0 auto;font-size:10.5px;color:var(--tx2);font-variant-numeric:tabular-nums;white-space:nowrap}'
+ +'#dshSysMask .mb .bar{height:5px;border-radius:3px;background:var(--line2);overflow:hidden;margin:-4px 0 6px 0}'
  +'#dshSysMask .mb .bar i{display:block;height:100%;border-radius:3px;background:linear-gradient(90deg,#3b82f6,#06b6d4)}'
  /* 指标 kv 行 */
  +'#dshSysMask .kv{display:flex;align-items:center;gap:8px;min-height:32px;font-size:12.5px}'
- +'#dshSysMask .kv em{font-style:normal;color:#64748b;flex:0 0 auto}'
- +'#dshSysMask .kv b{font-weight:600;margin-left:auto;text-align:right;word-break:break-all;color:#0f172a;font-variant-numeric:tabular-nums}'
+ +'#dshSysMask .kv em{font-style:normal;color:var(--tx2);flex:0 0 auto}'
+ +'#dshSysMask .kv b{font-weight:600;margin-left:auto;text-align:right;word-break:break-all;color:var(--tx);font-variant-numeric:tabular-nums}'
  +'#dshSysMask .kv b.bad{color:#ef4444}'
  +'#dshSysMask .kv b.good{color:#10b981}'
-  +'#dshSysMask .hr{height:1px;background:#eef2f7;margin:6px 0}'
+  +'#dshSysMask .hr{height:1px;background:var(--line);margin:6px 0}'
  /* 用量子页签 */
- +'#dshSysMask .subtabs{display:flex;gap:4px;background:#eef2f7;border-radius:9px;padding:3px;margin-bottom:10px}'
- +'#dshSysMask .subtabs button{flex:1;height:30px;border:0;background:none;border-radius:7px;font-size:12px;font-weight:600;color:#64748b;cursor:pointer;font-family:inherit}'
- +'#dshSysMask .subtabs button.on{background:#fff;color:#0f172a;box-shadow:0 1px 3px rgba(15,23,42,.08)}'
+ +'#dshSysMask .subtabs{display:flex;gap:4px;background:var(--line2);border-radius:9px;padding:3px;margin-bottom:10px}'
+ +'#dshSysMask .subtabs button{flex:1;height:30px;border:0;background:none;border-radius:7px;font-size:12px;font-weight:600;color:var(--tx2);cursor:pointer;font-family:inherit}'
+ +'#dshSysMask .subtabs button.on{background:var(--card);color:var(--tx);box-shadow:0 1px 3px rgba(15,23,42,.08)}'
  /* 日志卡片(New API mobile card) */
- +'#dshSysMask .lgc{background:#fff;border:1px solid #eef2f7;border-radius:12px;padding:11px 12px;margin-bottom:8px}'
+ +'#dshSysMask .lgc{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:11px 12px;margin-bottom:8px}'
  +'#dshSysMask .lgc .r1{display:flex;align-items:flex-start;gap:8px}'
- +'#dshSysMask .lgc .mdl{flex:1;min-width:0;font-size:12.5px;font-weight:600;color:#0f172a;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
- +'#dshSysMask .lgc .mdl small{display:block;font-size:10px;color:#94a3b8;font-weight:500;margin-top:1px}'
- +'#dshSysMask .lgc .cost{flex:0 0 auto;font-family:ui-monospace,monospace;font-size:13px;font-weight:700;font-variant-numeric:tabular-nums;color:#0f172a}'
- +'#dshSysMask .lgc .r2{display:flex;align-items:center;gap:6px;margin-top:6px;font-size:11px;color:#64748b}'
+ +'#dshSysMask .lgc .mdl{flex:1;min-width:0;font-size:12.5px;font-weight:600;color:var(--tx);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
+ +'#dshSysMask .lgc .mdl small{display:block;font-size:10px;color:var(--tx3);font-weight:500;margin-top:1px}'
+ +'#dshSysMask .lgc .cost{flex:0 0 auto;font-family:ui-monospace,monospace;font-size:13px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--tx)}'
+ +'#dshSysMask .lgc .r2{display:flex;align-items:center;gap:6px;margin-top:6px;font-size:11px;color:var(--tx2)}'
  +'#dshSysMask .lgc .st{display:inline-flex;align-items:center;gap:4px;font-size:10.5px;font-weight:600;padding:2px 8px;border-radius:999px}'
  +'#dshSysMask .lgc .st i{width:5px;height:5px;border-radius:50%;background:currentColor;display:inline-block}'
- +'#dshSysMask .st.priced{background:#ecfdf5;color:#059669}'
- +'#dshSysMask .st.unpriced{background:#fffbeb;color:#d97706}'
- +'#dshSysMask .st.ambiguous{background:#eff6ff;color:#2563eb}'
- +'#dshSysMask .st.unsupported{background:#fef2f2;color:#dc2626}'
+ +'#dshSysMask .st.priced{background:var(--stpricedbg);color:var(--stpricedtx)}'
+ +'#dshSysMask .st.unpriced{background:var(--stunprbg);color:var(--stunprtx)}'
+ +'#dshSysMask .st.ambiguous{background:var(--stambbg);color:var(--stambtx)}'
+ +'#dshSysMask .st.unsupported{background:var(--stunsbg);color:var(--stunstx)}'
  +'#dshSysMask .lgc .tm{margin-left:auto;font-variant-numeric:tabular-nums}'
- +'#dshSysMask .lgc .meta{display:grid;grid-template-columns:1fr 1fr;gap:2px 12px;margin-top:6px;font-size:11px;color:#64748b;min-width:0}'
+ +'#dshSysMask .lgc .meta{display:grid;grid-template-columns:1fr 1fr;gap:2px 12px;margin-top:6px;font-size:11px;color:var(--tx2);min-width:0}'
  +'#dshSysMask .lgc .meta span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
  +'#dshSysMask .lgc .tok{display:grid;grid-template-columns:repeat(5,1fr);gap:4px;margin-top:8px}'
- +'#dshSysMask .lgc .tk{background:#f8fafc;border-radius:7px;padding:5px 2px;text-align:center}'
+ +'#dshSysMask .lgc .tk{background:var(--bg);border-radius:7px;padding:5px 2px;text-align:center}'
  +'#dshSysMask .lgc .tk b{display:block;font-family:ui-monospace,monospace;font-size:11px;font-weight:700;font-variant-numeric:tabular-nums}'
- +'#dshSysMask .lgc .tk span{display:block;font-size:9px;color:#94a3b8;margin-top:1px}'
- +'#dshSysMask .lmore{width:100%;height:36px;border:0;border-radius:9px;background:#f1f5f9;color:#334155;font-size:12.5px;font-weight:600;cursor:pointer;font-family:inherit;margin-top:2px}'
+ +'#dshSysMask .lgc .tk span{display:block;font-size:9px;color:var(--tx3);margin-top:1px}'
+ +'#dshSysMask .lmore{width:100%;height:36px;border:0;border-radius:9px;background:var(--btn);color:var(--btnTx);font-size:12.5px;font-weight:600;cursor:pointer;font-family:inherit;margin-top:2px}'
+ /* 模型筛选下拉 */
+ +'#dshSysMask .usel{width:100%;box-sizing:border-box;height:32px;border:1px solid var(--inputbd);border-radius:8px;font-size:12px;color:var(--btnTx);background:var(--inputbg);padding:0 8px;margin-bottom:10px;outline:none;font-family:inherit}'
  /* 价格编辑 */
- +'#dshSysMask .pr{background:#fff;border:1px solid #eef2f7;border-radius:12px;padding:11px 12px;margin-bottom:8px}'
+ +'#dshSysMask .pr{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:11px 12px;margin-bottom:8px}'
  +'#dshSysMask .pr .hd{display:flex;align-items:center;gap:8px}'
  +'#dshSysMask .pr .nm{flex:1;min-width:0;font-size:12.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
  +'#dshSysMask .pr .tag{flex:0 0 auto;font-size:9.5px;font-weight:600;padding:2px 7px;border-radius:5px}'
- +'#dshSysMask .pr .tag.manual{background:#eff6ff;color:#2563eb}'
- +'#dshSysMask .pr .tag.cat{background:#f1f5f9;color:#64748b}'
- +'#dshSysMask .pr .tag.none{background:#fffbeb;color:#d97706}'
- +'#dshSysMask .pr .rates{font-size:11px;color:#64748b;margin-top:4px;font-variant-numeric:tabular-nums}'
+ +'#dshSysMask .pr .tag.manual{background:var(--stambbg);color:var(--stambtx)}'
+ +'#dshSysMask .pr .tag.cat{background:var(--btn);color:var(--tx2)}'
+ +'#dshSysMask .pr .tag.none{background:var(--stunprbg);color:var(--stunprtx)}'
+ +'#dshSysMask .pr .rates{font-size:11px;color:var(--tx2);margin-top:4px;font-variant-numeric:tabular-nums}'
  +'#dshSysMask .pr .ed{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px}'
- +'#dshSysMask .pr .ed label{font-size:10px;color:#94a3b8;display:block;margin-bottom:2px}'
- +'#dshSysMask .pr .ed input{width:100%;box-sizing:border-box;height:32px;border:1px solid #e2e8f0;border-radius:8px;'
- +'padding:0 8px;font-size:12.5px;font-family:ui-monospace,monospace;color:#0f172a;background:#fff;outline:none}'
- +'#dshSysMask .pr .ed input:focus{border-color:#3b82f6}'
+ +'#dshSysMask .pr .ed label{font-size:10px;color:var(--tx3);display:block;margin-bottom:2px}'
+ +'#dshSysMask .pr .ed input{width:100%;box-sizing:border-box;height:32px;border:1px solid var(--inputbd);border-radius:8px;'
+ +'padding:0 8px;font-size:12.5px;font-family:ui-monospace,monospace;color:var(--tx);background:var(--inputbg);outline:none}'
+ +'#dshSysMask .pr .ed input:focus{border-color:var(--acc)}'
  +'#dshSysMask .pr .ops{display:flex;gap:6px;margin-top:8px}'
  +'#dshSysMask .pr .ops button{flex:1;height:32px;border:0;border-radius:8px;font-size:12px;font-weight:600;cursor:pointer;font-family:inherit}'
  /* 文件网格 */
  +'#dshSysMask .fbar2{display:flex;gap:6px;margin-bottom:10px;align-items:center}'
  +'#dshSysMask .fbar2 .seg{flex:0 0 auto}'
- +'#dshSysMask .fbar2 .crumb2{flex:1;min-width:0;font-size:11px;color:#64748b;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right}'
+ +'#dshSysMask .fbar2 .crumb2{flex:1;min-width:0;font-size:11px;color:var(--tx2);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right}'
  +'#dshSysMask .fgrid2{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}'
- +'#dshSysMask .ftile{background:#fff;border:1px solid #eef2f7;border-radius:12px;overflow:hidden;text-decoration:none;color:#0f172a;display:block;-webkit-tap-highlight-color:transparent}'
- +'#dshSysMask .ftile .th{height:78px;background:#f1f5f9;display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden}'
+ +'#dshSysMask .ftile{background:var(--card);border:1px solid var(--line);border-radius:12px;overflow:hidden;text-decoration:none;color:var(--tx);display:block;-webkit-tap-highlight-color:transparent}'
+ +'#dshSysMask .ftile .th{height:78px;background:var(--line2);display:flex;align-items:center;justify-content:center;position:relative;overflow:hidden}'
  +'#dshSysMask .ftile .th img{width:100%;height:100%;object-fit:cover;display:block}'
- +'#dshSysMask .ftile .th .fico{font-size:10px;font-weight:700;color:#94a3b8;letter-spacing:.02em}'
- +'#dshSysMask .ftile .th .dirco{width:34px;height:26px;border-radius:6px;background:#dbeafe;display:flex;align-items:center;justify-content:center;color:#3b82f6;font-size:9px;font-weight:700}'
+ +'#dshSysMask .ftile .th .fico{font-size:10px;font-weight:700;color:var(--tx3);letter-spacing:.02em}'
+ +'#dshSysMask .ftile .th .dirco{width:34px;height:26px;border-radius:6px;background:var(--ici);display:flex;align-items:center;justify-content:center;color:var(--ictx-i);font-size:9px;font-weight:700}'
  +'#dshSysMask .ftile .cap{padding:6px 8px 7px}'
  +'#dshSysMask .ftile .fn{font-size:10.5px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
- +'#dshSysMask .ftile .fm{font-size:9px;color:#94a3b8;margin-top:2px;font-variant-numeric:tabular-nums}'
+ +'#dshSysMask .ftile .fm{font-size:9px;color:var(--tx3);margin-top:2px;font-variant-numeric:tabular-nums}'
  /* 文件列表(复用行) */
- +'#dshSysMask .fl{display:flex;align-items:center;gap:9px;min-height:44px;padding:0 2px;border-bottom:1px solid #f1f5f9;text-decoration:none;color:#0f172a;-webkit-tap-highlight-color:transparent}'
+ +'#dshSysMask .fl{display:flex;align-items:center;gap:9px;min-height:44px;padding:0 2px;border-bottom:1px solid var(--line2);text-decoration:none;color:var(--tx);-webkit-tap-highlight-color:transparent}'
  +'#dshSysMask .fl:last-child{border-bottom:0}'
- +'#dshSysMask .fl .fico2{flex:0 0 auto;width:30px;height:30px;border-radius:8px;background:#f1f5f9;display:flex;align-items:center;justify-content:center;font-size:9px;font-weight:700;color:#64748b;overflow:hidden}'
+ +'#dshSysMask .fl .fico2{flex:0 0 auto;width:30px;height:30px;border-radius:8px;background:var(--line2);display:flex;align-items:center;justify-content:center;font-size:9px;font-weight:700;color:var(--tx2);overflow:hidden}'
  +'#dshSysMask .fl .fico2 img{width:100%;height:100%;object-fit:cover;border-radius:8px}'
  +'#dshSysMask .fl .fn2{flex:1;min-width:0;font-size:12.5px;font-weight:500;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
- +'#dshSysMask .fl .fm2{flex:0 0 auto;font-size:10px;color:#94a3b8;font-variant-numeric:tabular-nums;white-space:nowrap}'
- +'#dshSysMask .fl .fc2{flex:0 0 auto;color:#cbd5e1;font-size:14px}'
+ +'#dshSysMask .fl .fm2{flex:0 0 auto;font-size:10px;color:var(--tx3);font-variant-numeric:tabular-nums;white-space:nowrap}'
+ +'#dshSysMask .fl .fc2{flex:0 0 auto;color:var(--tx3);font-size:14px}'
  /* 图片全屏预览 */
  +'#dshSysPv{position:fixed;inset:0;z-index:2147483200;background:#000;display:none;flex-direction:column}'
  +'#dshSysPv.open{display:flex}'
@@ -1224,23 +1266,29 @@ var css='#dshSysMask{position:fixed;inset:0;z-index:2147483000;background:rgba(1
  +'#dshSysPv .pvbody{flex:1;min-height:0;display:flex;align-items:center;justify-content:center;overflow:hidden;position:relative}'
  +'#dshSysPv .pvbody img{max-width:100%;max-height:100%;object-fit:contain;transition:transform .18s;transform-origin:center}'
  /* 空态/加载态/错误态 */
- +'#dshSysMask .empty{padding:26px 10px;text-align:center;color:#94a3b8;font-size:12px}'
- +'#dshSysMask .empty b{display:block;font-size:13px;color:#64748b;font-weight:600;margin-bottom:4px}'
- +'#dshSysMask .spin{width:22px;height:22px;border:2.5px solid #e2e8f0;border-top-color:#3b82f6;border-radius:50%;animation:dshSp .7s linear infinite;margin:0 auto 8px}'
- +'#dshSysMask .err{background:#fef2f2;border:1px solid #fecaca;border-radius:10px;padding:10px 12px;font-size:12px;color:#b91c1c;margin-bottom:8px}'
- +'@keyframes dshSp{to{transform:rotate(360deg)}}'
- /* 横屏 */
- +'@media (orientation:landscape) and (min-width:640px){'
- +'#dshSysMask .sheet{left:50%;right:auto;width:min(720px,calc(100vw - 20px));bottom:max(12px,env(safe-area-inset-bottom,0px));max-height:calc(100vh - 24px);border-radius:20px;transform:translate(-50%,calc(100% + 48px))}'
- +'#dshSysMask.open .sheet{transform:translate(-50%,0)}'
- +'#dshSysMask .stats{grid-template-columns:repeat(4,1fr)}'
- +'}';
+ +'#dshSysMask .empty{padding:26px 10px;text-align:center;color:var(--tx3);font-size:12px}'
+ +'#dshSysMask .empty b{display:block;font-size:13px;color:var(--tx2);font-weight:600;margin-bottom:4px}'
+ +'#dshSysMask .spin{width:22px;height:22px;border:2.5px solid var(--inputbd);border-top-color:var(--acc);border-radius:50%;animation:dshSp .7s linear infinite;margin:0 auto 8px}'
+ +'#dshSysMask .err{background:var(--errbg);border:1px solid var(--errbd);border-radius:10px;padding:10px 12px;font-size:12px;color:var(--errtx);margin-bottom:8px}'
+ +'@keyframes dshSp{to{transform:rotate(360deg)}}';
 function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){
   return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
 /* 统一请求基座 + JSON 安全解析 */
 var GBASE = location.origin + location.pathname + (location.pathname.slice(-1)==='/'?'':'/');
+/* 带超时的 JSON 请求:曾经「概览一直转圈」的根因之一是慢链路上 fetch 既不落定也不
+   超时,加载标志位被永久占住——这里 15s 强制 abort,保证每次请求必有终态。 */
 function fetchJson(url, opts){
-  return fetch(url, Object.assign({cache:'no-store'}, opts||{})).then(function(r){
+  var init=Object.assign({cache:'no-store'}, opts||{});
+  var timer=0, done=false;
+  if (typeof AbortController==='function'){
+    try{
+      var ctrl=new AbortController();
+      init.signal=ctrl.signal;
+      timer=setTimeout(function(){ if(!done){ try{ctrl.abort();}catch(e){} } },15000);
+    }catch(e){}
+  }
+  function fin(){ if(timer){ clearTimeout(timer); timer=0; } done=true; }
+  return fetch(url, init).then(function(r){
     return r.text().then(function(t){
       var j=null;
       try{ j=JSON.parse(t); }catch(e){}
@@ -1248,7 +1296,50 @@ function fetchJson(url, opts){
         throw new Error('闸机版本较旧或请求未到达本机闸机(HTTP '+r.status+')：请点「重新加载页面」');
       return j;
     });
-  });
+  }).then(function(j){ fin(); return j; }, function(e){ fin();
+    if(e&&e.name==='AbortError') throw new Error('请求超时（15s），闸机或链路繁忙，请稍后重试');
+    throw e; });
+}
+/* ============ 深色适配:优先读 DSH 页面主题,再退 prefers-color-scheme ============ */
+function sysDark(){
+  try{
+    var de=document.documentElement, attrs='';
+    attrs+=' '+(de.getAttribute('data-theme')||'')+' '+(de.getAttribute('data-bs-theme')||'')
+      +' '+(de.className||'')+' '+(de.getAttribute('class')||'');
+    var bd=document.body;
+    if(bd) attrs+=' '+(bd.getAttribute('data-theme')||'')+' '+(bd.className||'');
+    if(/(^|\s)dark(\s|$)/i.test(attrs)||/dark/i.test(de.getAttribute('data-theme')||'')) return true;
+    if(/(^|\s)light(\s|$)/i.test(attrs)) return false;
+    if(de.style&&de.style.colorScheme==='dark') return true;
+  }catch(e){}
+  try{ if(window.matchMedia&&matchMedia('(prefers-color-scheme: dark)').matches) return true; }catch(e){}
+  return false;
+}
+var darkObsTimer=0, themeWatched=false;
+function applySysTheme(){
+  try{
+    if(!mask) return;
+    var dark=sysDark();
+    if(mask.classList.contains('dk')!==dark) mask.classList.toggle('dk',dark);
+  }catch(e){}
+}
+function watchSysTheme(){
+  if(themeWatched) return;
+  themeWatched=true;
+  try{
+    var de=document.documentElement;
+    new MutationObserver(function(){
+      clearTimeout(darkObsTimer); darkObsTimer=setTimeout(applySysTheme,120);
+    }).observe(de,{attributes:true,attributeFilter:['class','data-theme','data-bs-theme','style']});
+  }catch(e){}
+  try{
+    if(window.matchMedia){
+      var mq=matchMedia('(prefers-color-scheme: dark)');
+      var lst=function(){ applySysTheme(); };
+      if(mq.addEventListener) mq.addEventListener('change',lst);
+      else if(mq.addListener) mq.addListener(lst);
+    }
+  }catch(e){}
 }
 function fmtRate(n){ if(n==null||!isFinite(n)) return '—';
   if(n>=1048576) return (n/1048576).toFixed(1)+' MB/s';
@@ -1262,8 +1353,8 @@ function fmtUptime(s){ if(s==null||!isFinite(s)) return '—'; s=Math.max(0,Math
   if(d>0) return d+' 天 '+h+' 小时'; if(h>0) return h+' 小时 '+m+' 分钟'; return m+' 分钟'; }
 function share(a,b){ if(a==null||b==null||b<=0) return null; var v=100*a/b; return (v<0?0:(v>100?100:v)); }
 function barRow(label,val,cls){
-  return '<div style="margin-bottom:6px"><div style="display:flex;justify-content:space-between;font-size:11.5px;color:#64748b;margin-bottom:3px"><span>'+esc(label)+'</span><span>'+esc(val)+'</span></div>'
-   +'<div style="height:5px;border-radius:3px;background:#f1f5f9;overflow:hidden"><i style="display:block;height:100%;border-radius:3px;background:#3b82f6;width:'+(cls==null?0:Math.round(cls))+'%"></i></div></div>'; }
+  return '<div style="margin-bottom:6px"><div style="display:flex;justify-content:space-between;font-size:11.5px;color:var(--tx2);margin-bottom:3px"><span>'+esc(label)+'</span><span>'+esc(val)+'</span></div>'
+   +'<div style="height:5px;border-radius:3px;background:var(--line2);overflow:hidden"><i style="display:block;height:100%;border-radius:3px;background:var(--acc);width:'+(cls==null?0:Math.round(cls))+'%"></i></div></div>'; }
 function kv(k,v,cls){ return '<div class="kv"><em>'+esc(k)+'</em><b'+(cls?' class="'+cls+'"':'')+'>'+v+'</b></div>'; }
 function section(t,inner){ return '<div class="ct">'+esc(t)+'</div>'+inner; }
 function fmtTok(n){ if(n==null||!isFinite(n)) return '—';
@@ -1317,6 +1408,7 @@ function ensure(){
      +'<div class="menu" id="dshSysMenu"><button data-act="reload" type="button">重新加载页面</button></div>';
     var st=document.createElement('style'); st.textContent=css; mask.appendChild(st);
     document.documentElement.appendChild(mask);
+    applySysTheme(); watchSysTheme();
     bodyEl=mask.querySelector('#dshSysBd'); ubdEl=mask.querySelector('#dshSysUbd');
     fbdEl=mask.querySelector('#dshSysFbd'); latEl=mask.querySelector('.plat');
     footEl=mask.querySelector('.pfoot'); menuEl=mask.querySelector('#dshSysMenu');
@@ -1363,7 +1455,7 @@ function setTab(t){
   if(t==='sys'){
     if(opened&&!timer) timer=setInterval(function(){ if(opened&&tab==='sys') loadSys(false); },1000);
   } else if(timer){ clearInterval(timer); timer=null; }
-  if(t==='u'){ setHint('数据来自 dsh-all-usage 插件（DSH 本机）'); if(!uData&&!uLoading) loadUsageSub(false); }
+  if(t==='u'){ setHint('用量统计 · 数据聚合自本机 DSH 会话记录（闸机直取）'); if(!uData&&!uLoading) loadUsageSub(false); }
   else if(t==='f'){ setHint('浏览这台电脑的文件，点文件下载到手机'); if(!fb.inited) fbGo(null,false); }
   else setHint('实时采样 · 每 1 秒自动同步 · 网络只统计经闸机的远程消耗');
 }
@@ -1390,17 +1482,17 @@ function loadSys(manual){
 function renderSys(d,lat){
   var g=d||{}; var memP=(g.memTotal&&g.memFree!=null)?share(g.memTotal-g.memFree,g.memTotal):null;
   var pdA=null; (g.pdisks||[]).forEach(function(p){ if(p&&p.active!=null&&(pdA==null||p.active>pdA)) pdA=p.active; });
-  var cells='<div class="stat"><div class="lb"><span class="ic" style="background:#eff6ff;color:#3b82f6">'+SVG.cpu+'</span>CPU</div>'
-   +'<div class="v">'+(g.cpu==null?'—':Math.round(g.cpu)+'<small style="font-size:12px;color:#94a3b8">%</small>')+'</div>'
+  var cells='<div class="stat"><div class="lb"><span class="ic i">'+SVG.cpu+'</span>CPU</div>'
+   +'<div class="v">'+(g.cpu==null?'—':Math.round(g.cpu)+'<small>%</small>')+'</div>'
    +'<div class="d">处理器占用</div></div>'
-   +'<div class="stat"><div class="lb"><span class="ic" style="background:#f0fdf4;color:#10b981">'+SVG.mem+'</span>内存</div>'
-   +'<div class="v">'+(memP==null?'—':Math.round(memP)+'<small style="font-size:12px;color:#94a3b8">%</small>')+'</div>'
+   +'<div class="stat"><div class="lb"><span class="ic o">'+SVG.mem+'</span>内存</div>'
+   +'<div class="v">'+(memP==null?'—':Math.round(memP)+'<small>%</small>')+'</div>'
    +'<div class="d">'+esc(fmtBytes(g.memTotal-g.memFree))+' / '+esc(fmtBytes(g.memTotal))+'</div></div>'
-   +'<div class="stat"><div class="lb"><span class="ic" style="background:#faf5ff;color:#8b5cf6">'+SVG.gpu+'</span>显卡</div>'
-   +'<div class="v">'+(g.gpu==null?'—':Math.round(g.gpu)+'<small style="font-size:12px;color:#94a3b8">%</small>')+'</div>'
+   +'<div class="stat"><div class="lb"><span class="ic k">'+SVG.gpu+'</span>显卡</div>'
+   +'<div class="v">'+(g.gpu==null?'—':Math.round(g.gpu)+'<small>%</small>')+'</div>'
    +'<div class="d">'+esc(fmtBytes(g.gpuMem))+' 专用显存</div></div>'
-   +'<div class="stat"><div class="lb"><span class="ic" style="background:#fffbeb;color:#f59e0b">'+SVG.disk+'</span>磁盘</div>'
-   +'<div class="v">'+(pdA==null?'—':Math.round(pdA)+'<small style="font-size:12px;color:#94a3b8">%</small>')+'</div>'
+   +'<div class="stat"><div class="lb"><span class="ic c">'+SVG.disk+'</span>磁盘</div>'
+   +'<div class="v">'+(pdA==null?'—':Math.round(pdA)+'<small>%</small>')+'</div>'
    +'<div class="d">峰值活动时间</div></div>';
   /* 链路流量速率(本地差分) */
   var lk=g.link||{};
@@ -1451,6 +1543,9 @@ function renderSys(d,lat){
   }
 }
 /* ============ 图标(SVG,零 emoji) ============ */
+function icSvg(cls){
+  return cls==='i'?SVG.net:(cls==='o'?SVG.mem:(cls==='c'?SVG.disk:SVG.gpu));
+}
 var SVG={
  cpu:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg>',
  mem:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><rect x="3" y="7" width="18" height="10" rx="2"/><path d="M7 7v10M11 7v10M15 7v10M19 7v10"/></svg>',
@@ -1504,7 +1599,7 @@ function loadUsage(manual,m){
   var cached=(uData&&uData.range===uRange)?uData:null;
   if(cached&&!manual){ renderUsageOv(m,cached.data); uLoading=false; return; }
   var rd=rangeDates(uRange);
-  fetchJson(GBASE+'api/all-usage/query?start='+rd[0]+'&end='+rd[1])
+  fetchJson(GBASE+'browserctl-gate/usage/query?start='+rd[0]+'&end='+rd[1])
    .then(function(j){
      if(j.ok===false||!j.totals) throw new Error(j.message||j.error||'用量接口不可用');
      uData={range:uRange,data:j};
@@ -1546,63 +1641,115 @@ function trendSeries(j){
     return {label:(d.date||'').slice(5),input:d.input||0,output:d.output||0,cost:parseFloat((d.cost&&d.cost.total)||0)||0,calls:d.calls||0};
   });
 }
+/* --- 趋势图(纯 SVG 手绘,recharts 观感):monotone 单调平滑 + 线下渐变面积 + 柔和网格 --- */
+var _trendGeo=null;
+function niceTicks(maxV,count){
+  if(!(maxV>0)) maxV=1;
+  var rough=maxV/(count||3), pow=Math.pow(10,Math.floor(Math.log(rough)/Math.LN10));
+  var cands=[1,2,2.5,5,10], step=pow*10;
+  for(var i=0;i<cands.length;i++){ if(rough<=pow*cands[i]+1e-9){ step=pow*cands[i]; break; } }
+  var top=Math.ceil(maxV/step-1e-9)*step, out=[];
+  for(var v=0;v<=top+step*1e-6;v+=step) out.push(v);
+  if(out[out.length-1]<maxV-1e-9) out.push(out[out.length-1]+step);
+  return out;
+}
+function monotonePath(pts){
+  /* Fritsch–Carlson 单调三次插值(recharts「monotone」同族):过点、保形、无过冲 */
+  var n=pts.length;
+  if(!n) return '';
+  if(n===1) return 'M'+pts[0][0].toFixed(2)+' '+pts[0][1].toFixed(2);
+  var dx=[],m=[],s=[];
+  for(var i=0;i<n-1;i++){ dx.push(pts[i+1][0]-pts[i][0]); s.push((pts[i+1][1]-pts[i][1])/(dx[i]||1e-9)); }
+  m[0]=s[0]; m[n-1]=s[n-2];
+  for(var i=1;i<n-1;i++){
+    if(s[i-1]*s[i]<=0){ m[i]=0; continue; }
+    var w1=2*dx[i]+dx[i-1], w2=dx[i]+2*dx[i-1];
+    m[i]=(w1+w2)/(w1/s[i-1]+w2/s[i]);
+  }
+  var d='M'+pts[0][0].toFixed(2)+' '+pts[0][1].toFixed(2);
+  for(var i=0;i<n-1;i++){
+    var cx1=pts[i][0]+dx[i]/3, cy1=pts[i][1]+m[i]*dx[i]/3;
+    var cx2=pts[i+1][0]-dx[i]/3, cy2=pts[i+1][1]-m[i+1]*dx[i]/3;
+    d+='C'+cx1.toFixed(2)+' '+cy1.toFixed(2)+' '+cx2.toFixed(2)+' '+cy2.toFixed(2)
+     +' '+pts[i+1][0].toFixed(2)+' '+pts[i+1][1].toFixed(2);
+  }
+  return d;
+}
+function renderTrendSvg(series,mode){
+  var W=320,H=150,padL=36,padR=8,padT=12,padB=22;
+  var plotW=W-padL-padR, plotH=H-padT-padB, baseY=padT+plotH;
+  var mx=1;
+  series.forEach(function(s0){ if(s0.input>mx) mx=s0.input; if(s0.output>mx) mx=s0.output; });
+  var ticks=niceTicks(mx,3);
+  var yMax=ticks[ticks.length-1]||1;
+  var stepX=series.length>1?plotW/(series.length-1):0;
+  function px(i){ return padL+i*stepX; }
+  function py(v){ return padT+(1-v/yMax)*plotH; }
+  _trendGeo={series:series,mode:mode,W:W,padL:padL,padR:padR,padT:padT,baseY:baseY,stepX:stepX,yMax:yMax};
+  var g='<defs>'
+   +'<linearGradient id="dshGi" x1="0" y1="0" x2="0" y2="1"><stop offset="0" class="gi-a"/><stop offset="1" class="gi-b"/></linearGradient>'
+   +'<linearGradient id="dshGo" x1="0" y1="0" x2="0" y2="1"><stop offset="0" class="go-a"/><stop offset="1" class="go-b"/></linearGradient></defs>';
+  ticks.forEach(function(v){
+    var y=py(v);
+    g+='<line class="gline" x1="'+padL+'" y1="'+y.toFixed(1)+'" x2="'+(W-padR)+'" y2="'+y.toFixed(1)+'"/>'
+     +'<text class="axt" x="'+(padL-5)+'" y="'+(y+2.8).toFixed(1)+'" text-anchor="end">'+esc(fmtTok(v))+'</text>';
+  });
+  var stepL=Math.max(1,Math.ceil(series.length/6));
+  series.forEach(function(s0,i){
+    if(i%stepL!==0&&i!==series.length-1) return;
+    g+='<text class="axt" x="'+px(i).toFixed(1)+'" y="'+(H-8)+'" text-anchor="middle">'+esc(s0.label)+'</text>';
+  });
+  if(mode==='bar'){
+    var bw=Math.max(2,(plotW/series.length)*0.30);
+    series.forEach(function(s0,i){
+      var x=px(i), yi=py(s0.input), yo=py(s0.output);
+      g+='<rect x="'+(x-bw-1).toFixed(1)+'" y="'+yi.toFixed(1)+'" width="'+bw.toFixed(1)+'" height="'+Math.max(0,baseY-yi).toFixed(1)+'" rx="2" fill="#3b82f6" opacity=".85"/>'
+       +'<rect x="'+(x+1).toFixed(1)+'" y="'+yo.toFixed(1)+'" width="'+bw.toFixed(1)+'" height="'+Math.max(0,baseY-yo).toFixed(1)+'" rx="2" fill="#10b981" opacity=".85"/>';
+    });
+  } else {
+    [['input','#3b82f6','dshGi'],['output','#10b981','dshGo']].forEach(function(cfg){
+      var pts=series.map(function(s0,i){ return [px(i),py(s0[cfg[0]])]; });
+      var line=monotonePath(pts);
+      var area=line+'L'+(W-padR)+','+baseY.toFixed(1)+' L'+padL+','+baseY.toFixed(1)+' Z';
+      g+='<path d="'+area+'" fill="url(#'+cfg[2]+')"/>'
+       +'<path d="'+line+'" fill="none" stroke="'+cfg[1]+'" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>';
+      var last=pts[pts.length-1];
+      g+='<circle cx="'+last[0].toFixed(1)+'" cy="'+last[1].toFixed(1)+'" r="2.6" fill="'+cfg[1]+'"/>';
+    });
+    g+='<line id="dshTrendCrs" class="tipx" x1="0" x2="0" y1="'+padT+'" y2="'+baseY.toFixed(1)+'" style="display:none"/>'
+     +'<circle id="dshTrendDi" r="3.4" fill="#3b82f6" style="display:none;stroke:var(--card);stroke-width:1.5"/>'
+     +'<circle id="dshTrendDo" r="3.4" fill="#10b981" style="display:none;stroke:var(--card);stroke-width:1.5"/>';
+  }
+  g+='<rect id="dshTrendHit" x="'+padL+'" y="'+padT+'" width="'+plotW+'" height="'+plotH+'" fill="transparent"/>';
+  return '<div class="trend" id="dshTrendWrap">'
+   +'<svg id="dshTrendSvg" viewBox="0 0 '+W+' '+H+'" style="width:100%;height:auto;display:block">'+g+'</svg>'
+   +'<div class="ttip" id="dshTrendTip"></div></div>';
+}
 function renderUsageOv(m,j){
   var t=j.totals||{}, c=t.cost||{};
   var series=trendSeries(j);
   var pick=function(k){ return series.map(function(s0){ return s0[k]; }); };
-  var stat=function(lb,ic,bg,spc,val,desc,sp){
-    return '<div class="stat"><div class="lb"><span class="ic" style="background:'+bg+';color:'+spc+'">'+ic+'</span>'+lb+'</div>'
+  var stat=function(lb,icCls,val,desc,sp){
+    return '<div class="stat"><div class="lb"><span class="ic '+icCls+'">'+icSvg(icCls)+'</span>'+lb+'</div>'
      +'<div class="v">'+val+'</div><div class="d">'+desc+'</div>'+(sp||'')+'</div>';
   };
   var cells='<div class="stats">'
-   +stat('输入',SVG.cpu,'#eff6ff','#3b82f6',esc(fmtTok(t.input)),'tokens · 本段累计',sparkline(pick('input'),'#3b82f6','bars'))
-   +stat('输出',SVG.net,'#f0fdf4','#10b981',esc(fmtTok(t.output)),'tokens · 本段累计',sparkline(pick('output'),'#10b981','bars'))
-   +stat('花费',SVG.disk,'#fffbeb','#f59e0b',esc(fmtCost(c)),'估算费用',(function(){
+   +stat('输入','i',esc(fmtTok(t.input)),'tokens · 本段累计',sparkline(pick('input'),'#3b82f6','bars'))
+   +stat('输出','o',esc(fmtTok(t.output)),'tokens · 本段累计',sparkline(pick('output'),'#10b981','bars'))
+   +stat('花费','c',esc(fmtCost(c)),'估算费用',(function(){
        var cv=series.map(function(s0){ return s0.cost; });
        return sparkline(cv,'#f59e0b','bars'); })())
-   +stat('调用',SVG.gpu,'#faf5ff','#8b5cf6',String(Math.round(t.calls||0)),'次请求',(function(){
+   +stat('调用','k',String(Math.round(t.calls||0)),'次请求',(function(){
        return sparkline(pick('calls'),'#8b5cf6','bars'); })())
    +'</div>';
-  /* 趋势图 */
+  /* 趋势图(recharts 观感:单调平滑曲线 + 线下渐变面积 + 柔和网格 + 悬浮十字) */
   var trend='';
   if(series.length>=2){
-    var W=320,H=120,P=14;
-    var mx=Math.max.apply(null,pick('input').concat(pick('output'),[1]));
-    var step=(W-2*P)/(series.length-1);
-    function px(i){ return P+i*step; }
-    function py(v){ return H-26-(H-40)*(v/mx); }
-    var g='';
-    if(uChart==='line'){
-      function pl(key,color,fill){
-        var pts=series.map(function(s0,i){ return px(i).toFixed(1)+','+py(s0[key]).toFixed(1); });
-        var s0='<polyline points="'+pts.join(' ')+'" fill="none" stroke="'+color+'" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>';
-        if(fill){
-          s0='<polygon points="'+P+','+(H-26)+' '+pts.join(' ')+' '+(W-P)+','+(H-26)+'" fill="'+color+'" opacity=".08"/>'
-          +'<polyline points="'+pts.join(' ')+'" fill="none" stroke="'+color+'" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>';
-        }
-        return s0;
-      }
-      g=pl('input','#3b82f6',true)+pl('output','#10b981',false);
-    } else {
-      var bw=Math.max(2,(W-2*P)/series.length*0.32);
-      series.forEach(function(s0,i){
-        var x=px(i);
-        g+='<rect x="'+(x-bw-1).toFixed(1)+'" y="'+py(s0.input).toFixed(1)+'" width="'+bw.toFixed(1)+'" height="'+(H-26-py(s0.input)).toFixed(1)+'" rx="2" fill="#3b82f6" opacity=".85"/>'
-         +'<rect x="'+(x+1).toFixed(1)+'" y="'+py(s0.output).toFixed(1)+'" width="'+bw.toFixed(1)+'" height="'+(H-26-py(s0.output)).toFixed(1)+'" rx="2" fill="#10b981" opacity=".85"/>';
-      });
-    }
-    var axis='';
-    var stepL=Math.max(1,Math.ceil(series.length/6));
-    series.forEach(function(s0,i){
-      if(i%stepL!==0&&i!==series.length-1) return;
-      axis+='<text x="'+px(i).toFixed(1)+'" y="'+(H-8)+'" font-size="8.5" fill="#94a3b8" text-anchor="middle">'+esc(s0.label)+'</text>';
-    });
     trend='<div class="card"><div class="ct">用量趋势<span class="sp"></span><span class="seg">'
      +'<button data-c="line" type="button"'+(uChart==='line'?' class="on"':'')+'>折线</button>'
      +'<button data-c="bar" type="button"'+(uChart==='bar'?' class="on"':'')+'>柱状</button></span></div>'
-     +'<div class="trend"><svg id="dshTrendSvg" viewBox="0 0 '+W+' '+H+'" style="width:100%;height:auto;display:block">'+g+axis+'</svg>'
-     +'<div class="ttip" id="dshTrendTip"></div></div>'
-     +'<div style="display:flex;gap:14px;margin-top:6px;font-size:10.5px;color:#64748b">'
+     +renderTrendSvg(series,uChart)
+     +'<div style="display:flex;gap:14px;margin-top:6px;font-size:10.5px;color:var(--tx2)">'
      +'<span><i style="display:inline-block;width:8px;height:3px;border-radius:2px;background:#3b82f6;vertical-align:middle;margin-right:4px"></i>输入</span>'
      +'<span><i style="display:inline-block;width:8px;height:3px;border-radius:2px;background:#10b981;vertical-align:middle;margin-right:4px"></i>输出</span></div></div>';
   }
@@ -1643,22 +1790,45 @@ function renderUsageOv(m,j){
       renderUsageOv(m,uData.data);
     });
   });
-  /* 触摸 tooltip */
-  var svg=m.querySelector('#dshTrendSvg'), tip=m.querySelector('#dshTrendTip');
+  /* 悬浮/触摸十字提示(几何换算按 rect 实测宽÷viewBox 宽归一,kb/10 #16 同口径) */
+  var wrap=m.querySelector('#dshTrendWrap'), svg=m.querySelector('#dshTrendSvg'), tip=m.querySelector('#dshTrendTip');
+  if(wrap) wrap._trend=_trendGeo;
   if(svg&&tip&&series.length>=2){
     var show=function(clientX){
+      var geo=wrap&&wrap._trend; if(!geo) return;
       var rect=svg.getBoundingClientRect();
-      var rel=(clientX-rect.left)/rect.width;
-      var idx=Math.max(0,Math.min(series.length-1,Math.round(rel*(series.length-1))));
-      var s0=series[idx];
+      if(!rect.width) return;
+      var x=(clientX-rect.left)/rect.width*geo.W;
+      var idx=Math.round((x-geo.padL)/geo.stepX);
+      idx=Math.max(0,Math.min(geo.series.length-1,idx));
+      var s0=geo.series[idx];
+      var cx=geo.padL+idx*geo.stepX;
+      var pyOf=function(v){ return geo.padT+(1-v/geo.yMax)*(geo.baseY-geo.padT); };
+      var crs=svg.querySelector('#dshTrendCrs');
+      var di=svg.querySelector('#dshTrendDi'), doo=svg.querySelector('#dshTrendDo');
+      if(crs){ crs.setAttribute('x1',cx.toFixed(1)); crs.setAttribute('x2',cx.toFixed(1)); crs.style.display=''; }
+      if(di){ di.setAttribute('cx',cx.toFixed(1)); di.setAttribute('cy',pyOf(s0.input).toFixed(1)); di.style.display=''; }
+      if(doo){ doo.setAttribute('cx',cx.toFixed(1)); doo.setAttribute('cy',pyOf(s0.output).toFixed(1)); doo.style.display=''; }
       tip.innerHTML='<b>'+esc(s0.label)+'</b> · 入 '+esc(fmtTok(s0.input))+' 出 '+esc(fmtTok(s0.output))+' · '+esc(fmtCostN(s0.cost));
       tip.style.display='block';
-      tip.style.left=Math.min(rect.width-120,Math.max(4,rel*rect.width-60))+'px';
+      var tw=tip.offsetWidth||160;
+      var left=cx/geo.W*rect.width-tw/2;
+      if(left<4) left=4;
+      if(left+tw>rect.width-4) left=rect.width-4-tw;
+      tip.style.left=left+'px';
       tip.style.top='2px';
+    };
+    var hide=function(){
+      tip.style.display='none';
+      ['dshTrendCrs','dshTrendDi','dshTrendDo'].forEach(function(id){
+        var el=svg.querySelector('#'+id); if(el) el.style.display='none';
+      });
     };
     svg.addEventListener('touchstart',function(e){ show(e.touches[0].clientX); },{passive:true});
     svg.addEventListener('touchmove',function(e){ show(e.touches[0].clientX); },{passive:true});
-    svg.addEventListener('touchend',function(){ tip.style.display='none'; },{passive:true});
+    svg.addEventListener('touchend',hide,{passive:true});
+    svg.addEventListener('mousemove',function(e){ show(e.clientX); });
+    svg.addEventListener('mouseleave',hide);
     svg.addEventListener('click',function(e){ show(e.clientX); });
   }
 }
@@ -1680,7 +1850,7 @@ function loadLogs(manual,m,mode){
   if(manual) setBtnState('刷新中…','on');
   if(!logItems) m.innerHTML='<div class="empty"><div class="spin"></div>加载中…</div>';
   var rd=rangeDates(logRange);
-  var url=GBASE+'api/all-usage/records?start='+rd[0]+'&end='+rd[1]+'&limit=50'
+  var url=GBASE+'browserctl-gate/usage/records?start='+rd[0]+'&end='+rd[1]+'&limit=50'
    +(logModel?('&modelKey='+encodeURIComponent(logModel)):'')
    +((mode==='more'&&logCursor)?('&cursor='+encodeURIComponent(logCursor)):'');
   fetchJson(url)
@@ -1701,11 +1871,11 @@ function renderLogs(m,scrollIdx){
   /* 模型筛选(来自已加载记录的 distinct) */
   var models=[];
   (logItems||[]).forEach(function(it){ var nm=it.model||it.requestedModel||'?'; if(models.indexOf(nm)<0) models.push(nm); });
-  var sel='<select id="dshLogM" style="width:100%;box-sizing:border-box;height:32px;border:1px solid #e2e8f0;border-radius:8px;font-size:12px;color:#334155;background:#fff;padding:0 8px;margin-bottom:10px;outline:none">'
+  var sel='<select id="dshLogM" class="usel">'
    +'<option value="">全部模型</option>';
   models.forEach(function(nm){ sel+='<option value="'+esc(nm)+'"'+(logModel===nm?' selected':'')+'>'+esc(nm)+'</option>'; });
   sel+='</select>';
-  var h=chipsHtml(logRange)+sel+'<div id="dshLogCards">';
+  var h=usageRangeChips(logRange)+sel+'<div id="dshLogCards">';
   if(!logItems||!logItems.length){
     h+='<div class="empty"><b>暂无请求记录</b>这个时间范围内没有模型调用</div>';
   } else {
@@ -1770,11 +1940,11 @@ function renderLogs(m,scrollIdx){
 function loadPrice(m){
   if(prBusy) return; prBusy=true;
   m.innerHTML='<div class="empty"><div class="spin"></div>读取价格配置…</div>';
-  fetchJson(GBASE+'api/all-usage')
+  fetchJson(GBASE+'browserctl-gate/usage/snapshot')
    .then(function(snap){
      prTok=snap.requestToken||'';
      wsMap={}; (snap.workspaces||[]).forEach(function(w0){ if(w0&&w0.id) wsMap[w0.id]=w0.title||w0.id; });
-     return fetchJson(GBASE+'api/all-usage/pricing').then(function(det){
+     return fetchJson(GBASE+'browserctl-gate/usage/pricing').then(function(det){
        return {snap:snap,det:det};
      });
    })
@@ -1857,7 +2027,7 @@ function renderPrice(m){
           cacheRead:parseFloat(vals.cacheRead)>=0?vals.cacheRead:'0',
           cacheWrite:parseFloat(vals.cacheWrite)>=0?vals.cacheWrite:'0',
           source:'manual'});
-        fetchJson(GBASE+'api/all-usage/pricing',{
+        fetchJson(GBASE+'browserctl-gate/usage/pricing',{
           method:'POST',
           headers:{'Content-Type':'application/json','x-all-usage-request-token':prTok},
           body:JSON.stringify({pricing:{overrides:ovs},backfill:true})
@@ -4915,6 +5085,1191 @@ def _process_kicks():
         _dump_sessions()
 
 
+# ---- 闸机原生用量聚合（数据源 = DSH 本体 RPC，不依赖任何用量插件） ----
+# 背景：手机端「主机状态」面板的用量页原先经闸机反代调第三方用量插件的 HTTP 路由，
+# 链路不稳（概览页偶发转圈不止）且用户明确要求去掉插件依赖。本模块把该插件的
+# 聚合口径照搬进闸机：数据一律直调 DSH 本体内部 RPC（kb/26 通道：
+# 127.0.0.1:<dsh_port>/api/<method> + state 存量 cookie + Host/Origin 裸 127.0.0.1）：
+#   session/list  —— 全量会话（含子代理），取 cwd→工作区映射、updatedAt、running
+#   session/events —— 会话事件流（assistant/message 携带 usage、turn/end 计轮次、
+#                     request/context|header 携带模型路由）
+# 聚合口径（与原插件一致）：
+#   - 用量样本按 (会话,turn,step) 去重，seq 大者覆盖小者；全 0 样本丢弃
+#   - 轮次按 会话:turn 去重；calls = 用量样本条数
+#   - 成本 = tokens/1M × 单价 × 倍率（Decimal），单价来源 models.dev 目录 + 本机手动覆盖
+# 数据落盘 browserctl_usage.json（运行态，已 gitignore；增量扫描按会话 lastSeq 续传）。
+
+import datetime as _dt
+from decimal import Decimal as _Dec, ROUND_HALF_UP as _RD
+
+USAGE_DATA_FILE = HERE / "browserctl_usage.json"
+USAGE_RETENTION_DAYS = 185          # 明细行保留天数（超出在落盘时修剪）
+USAGE_MAX_ROWS = 90000              # 明细行总量上限（按日期从旧到新丢）
+USAGE_CATALOG_TTL = 6 * 3600        # models.dev 目录刷新间隔
+USAGE_CATALOG_MAX_BYTES = 24 * 1024 * 1024
+USAGE_SESSION_MIN_INTERVAL = 15     # 同一会话两次扫描最小间隔（秒，仅 running 会话受限）
+USAGE_PAGE_MAX = 300                # session/events 每页 message 数
+USAGE_PAGE_LIMIT = 800              # 单会话单次扫描最大页数（防跑飞）
+USAGE_RPC_TIMEOUT = 90
+USAGE_COST_SCHEMA_VERSION = 1
+USAGE_UNKNOWN_MODEL = "未知模型（历史记录缺少路由）"
+USAGE_MODELS_DEV_URL = "https://models.dev/api.json"
+
+_usage_lock = threading.RLock()
+_usage_scan_wake = threading.Event()
+_usage_scan_thread = None
+_usage_worker_seen = 0
+_usage_ready = threading.Condition(_usage_lock)
+_usage_request_token = None
+_usage_catalog_fetching = False
+
+_USAGE_EMPTY_METRIC = {"turns": 0, "calls": 0, "sessions": 0, "input": 0, "output": 0,
+                       "cacheRead": 0, "cacheWrite": 0, "reasoning": 0}
+
+_usage = {
+    "loaded": False,
+    "sessions": {},      # sid -> {"q": lastSeq, "u": updatedAtMs, "r": running, "p": parent, "n": lastScanTs, "m": identity}
+    "rows": {},          # sid -> {key: row}
+    "turns": {},         # sid -> {turnKey: {"t": ms, "n": turn, "m": identity}}
+    "workspaces": {},    # wsId -> {"t": title, "p": path}
+    "overrides": [],     # 手动价格覆盖（与原插件 overrides 同构）
+    "catalog": {"fetchedAt": 0, "entries": []},
+    "scan": {"started": False, "done": False, "scanned": 0, "total": 0, "failed": 0,
+             "lastError": "", "lastErrorAt": 0},
+    "rowsRev": 1,
+    "priceRev": 1,
+}
+_usage_query_cache = {}   # (start,end,rowsRev,priceRev) -> 聚合结果（容量受控）
+_usage_records_cache = {} # (start,end,modelKey,rowsRev,priceRev) -> (排序后的行引用表, 生成时刻)
+_usage_price_cache = {}   # identityKey -> 解析结果（overrides/目录变化时整体失效）
+
+
+class _UsageError(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- 工作区/身份 --
+
+def _usage_ws_key(path):
+    try:
+        norm = str(path or "").strip().replace("\\", "/").lower()
+    except Exception:
+        norm = ""
+    norm = norm.rstrip("/") if len(norm) > 3 else norm
+    return norm
+
+
+def _usage_ws_id(path):
+    k = _usage_ws_key(path)
+    if not k:
+        return "default"
+    return hashlib.md5(k.encode("utf-8", "replace")).hexdigest()[:12]
+
+
+def _usage_ws_title(path):
+    try:
+        norm = str(path or "").strip().replace("\\", "/")
+        seg = [s for s in norm.split("/") if s]
+        return seg[-1][:60] if seg else "默认工作区"
+    except Exception:
+        return "默认工作区"
+
+
+def _usage_identity(provider, requested, actual, legacy=None):
+    p = provider.strip() if isinstance(provider, str) and provider.strip() else None
+    rm = requested.strip() if isinstance(requested, str) and requested.strip() else None
+    am = actual.strip() if isinstance(actual, str) and actual.strip() else None
+    lg = legacy.strip() if isinstance(legacy, str) and legacy.strip() else None
+    label = am or rm
+    if label is None:
+        label = lg if lg else USAGE_UNKNOWN_MODEL
+    elif p:
+        label = p + " / " + label
+    return {"p": p, "rm": rm, "am": am, "l": label,
+            "k": json.dumps([p, rm, am, lg], ensure_ascii=False)}
+
+
+def _usage_identity_from_route(data, fallback):
+    route = None
+    if isinstance(data, dict) and (data.get("provider") is not None or data.get("model") is not None):
+        route = data
+    elif isinstance(data, dict):
+        cfg = (data.get("header") or {}).get("config") if isinstance(data.get("header"), dict) else None
+        if isinstance(cfg, dict):
+            route = cfg
+    base = fallback if isinstance(fallback, dict) else _usage_identity(None, None, None)
+    if route is None:
+        return base
+    return _usage_identity(route.get("provider", base.get("p")),
+                           route.get("model", base.get("rm")),
+                           None, base.get("l") if not base.get("rm") and not base.get("am") else None)
+
+
+def _usage_identity_from_message(data, fallback):
+    base = fallback if isinstance(fallback, dict) else _usage_identity(None, None, None)
+    src = None
+    if isinstance(data, dict) and isinstance(data.get("message"), dict):
+        src = data["message"].get("source")
+    if not isinstance(src, dict):
+        return base
+    return _usage_identity(src.get("provider", base.get("p")),
+                           base.get("rm") or src.get("model"),
+                           src.get("model"), base.get("l") if not base.get("rm") and not base.get("am") else None)
+
+
+def _usage_token_value(usage, *names):
+    for n in names:
+        v = usage.get(n)
+        if isinstance(v, (int, float)) and not isinstance(v, bool):
+            f = float(v)
+            if f >= 0 and f == f and f not in (float("inf"), float("-inf")):
+                return int(f)
+    return 0
+
+
+def _usage_normalize_usage(usage):
+    if not isinstance(usage, dict):
+        return None
+    vals = {
+        "i": _usage_token_value(usage, "inputTokens", "input"),
+        "o": _usage_token_value(usage, "outputTokens", "output"),
+        "cr": _usage_token_value(usage, "cacheReadTokens", "cacheRead", "cache_read"),
+        "cw": _usage_token_value(usage, "cacheWriteTokens", "cacheWrite", "cache_write"),
+        "r": _usage_token_value(usage, "reasoningTokens", "reasoning"),
+    }
+    if not any(vals.values()):
+        return None
+    return vals
+
+
+def _usage_valid_ms(t):
+    return isinstance(t, (int, float)) and not isinstance(t, bool) and abs(t) <= 8640000000000000
+
+
+def _usage_day_of(ms):
+    try:
+        return _dt.datetime.fromtimestamp(ms / 1000.0).strftime("%Y-%m-%d")
+    except Exception:
+        return ""
+
+
+def _usage_hour_of(ms):
+    try:
+        return _dt.datetime.fromtimestamp(ms / 1000.0).hour
+    except Exception:
+        return 0
+
+
+# ---------------------------------------------------------------- DSH RPC --
+
+def _usage_rpc(method, payload, argname, timeout=USAGE_RPC_TIMEOUT):
+    """直调 DSH 本体 RPC（kb/26 通道）。返回 result.value；失败抛 _UsageError。"""
+    port = None
+    try:
+        port = resolve_dsh()
+    except BaseException:
+        port = None
+    if not port:
+        raise _UsageError("DSH 未启动")
+    st = read_state()
+    cn, cv = st.get("cookie_name"), st.get("cookie_value")
+    body = json.dumps({
+        "type": "client-request",
+        "rpcId": "%s-%s" % (int(time.time() * 1000), _secrets.token_hex(6)),
+        "method": method,
+        "payload": {"args": {argname: payload}},
+    }).encode("utf-8")
+    headers = {"Content-Type": "application/json",
+               "Host": "127.0.0.1",  # cookie authority 绑裸 127.0.0.1（kb/26 头号坑）
+               "Origin": "http://127.0.0.1"}
+    if cn and cv:
+        headers["Cookie"] = "%s=%s" % (cn, cv)
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+    try:
+        conn.request("POST", "/api/%s" % method, body=body, headers=headers)
+        resp = conn.getresponse()
+        raw = resp.read(64 * 1024 * 1024)
+        if resp.status != 200:
+            raise _UsageError("DSH RPC %s -> HTTP %s" % (method, resp.status))
+        data = json.loads(raw.decode("utf-8", "replace"))
+    except _UsageError:
+        raise
+    except Exception as e:
+        raise _UsageError("DSH RPC %s 失败: %s" % (method, e))
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+    res = data.get("result") or {}
+    if not res.get("ok"):
+        err = res.get("error") or {}
+        msg = err.get("message") if isinstance(err, dict) else str(err)
+        raise _UsageError("DSH RPC %s 拒绝: %s" % (method, msg or "unknown"))
+    return res.get("value")
+
+
+# ---------------------------------------------------------------- 落盘/装载 --
+
+def _usage_load():
+    with _usage_lock:
+        if _usage["loaded"]:
+            return
+        _usage["loaded"] = True
+        try:
+            raw = USAGE_DATA_FILE.read_text(encoding="utf-8")
+            data = json.loads(raw)
+        except FileNotFoundError:
+            return
+        except Exception as e:
+            try:
+                USAGE_DATA_FILE.rename(USAGE_DATA_FILE.with_suffix(".json.bad"))
+            except OSError:
+                pass
+            print("[usage] 数据文件损坏已隔离重开: %r" % (e,), flush=True)
+            return
+        try:
+            sessions = data.get("sessions") or {}
+            if isinstance(sessions, dict):
+                _usage["sessions"] = sessions
+            ws = data.get("workspaces") or {}
+            if isinstance(ws, dict):
+                _usage["workspaces"] = ws
+            rows = data.get("rows") or {}
+            if isinstance(rows, dict):
+                for sid, lst in rows.items():
+                    if isinstance(lst, list):
+                        _usage["rows"][sid] = {r.get("k"): r for r in lst if isinstance(r, dict) and r.get("k")}
+            turns = data.get("turns") or {}
+            if isinstance(turns, dict):
+                for sid, lst in turns.items():
+                    if isinstance(lst, list):
+                        _usage["turns"][sid] = {t.get("k"): t for t in lst if isinstance(t, dict) and t.get("k")}
+            pr = data.get("pricing") or {}
+            if isinstance(pr.get("overrides"), list):
+                _usage["overrides"] = pr["overrides"]
+            cat = data.get("catalog") or {}
+            if isinstance(cat, dict):
+                _usage["catalog"] = {"fetchedAt": int(cat.get("fetchedAt") or 0),
+                                     "entries": cat.get("entries") if isinstance(cat.get("entries"), list) else []}
+            _usage["rowsRev"] += 1
+        except Exception as e:
+            print("[usage] 数据装载异常(已按空库继续): %r" % (e,), flush=True)
+
+
+def _usage_prune_locked():
+    cutoff = int((time.time() - USAGE_RETENTION_DAYS * 86400) * 1000)
+    total = 0
+    day_rows = {}
+    for sid in list(_usage["rows"].keys()):
+        keep = {}
+        for k, row in _usage["rows"][sid].items():
+            t = row.get("t") or 0
+            if t >= cutoff:
+                keep[k] = row
+            d = _usage_day_of(t) if t < cutoff else None
+            if d:
+                day_rows.setdefault(d, 0)
+                day_rows[d] += 1
+        _usage["rows"][sid] = keep
+        total += len(keep)
+        if not keep and not _usage["turns"].get(sid):
+            _usage["rows"].pop(sid, None)
+    if total > USAGE_MAX_ROWS and day_rows:
+        drop = total - USAGE_MAX_ROWS
+        for d in sorted(day_rows.keys()):
+            if drop <= 0:
+                break
+            drop -= day_rows[d]
+            for sid in list(_usage["rows"].keys()):
+                rowmap = _usage["rows"][sid]
+                for k in [k for k, r in rowmap.items() if _usage_day_of(r.get("t") or 0) == d]:
+                    rowmap.pop(k, None)
+                if not rowmap:
+                    _usage["rows"].pop(sid, None)
+            if sid in _usage["turns"]:
+                tmap = _usage["turns"][sid]
+                for k in [k for k, v in tmap.items() if _usage_day_of(v.get("t") or 0) == d]:
+                    tmap.pop(k, None)
+                if not tmap:
+                    _usage["turns"].pop(sid, None)
+        total = sum(len(m) for m in _usage["rows"].values())
+    return total
+
+
+def _usage_persist():
+    with _usage_lock:
+        _usage_prune_locked()
+        payload = {
+            "v": 1,
+            "savedAt": int(time.time()),
+            "sessions": _usage["sessions"],
+            "workspaces": _usage["workspaces"],
+            "rows": {sid: list(m.values()) for sid, m in _usage["rows"].items()},
+            "turns": {sid: list(m.values()) for sid, m in _usage["turns"].items()},
+            "pricing": {"overrides": _usage["overrides"]},
+            "catalog": _usage["catalog"],
+        }
+        text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    try:
+        _write_json_file_atomic(USAGE_DATA_FILE, text)
+    except Exception as e:
+        print("[usage] 落盘失败(继续用内存态): %r" % (e,), flush=True)
+
+
+# ---------------------------------------------------------------- 扫描 --
+
+def _usage_fold_event(sid, wsId, ev, sess_meta):
+    etype = ev.get("type")
+    t = ev.get("time")
+    if etype not in ("turn/end", "assistant/message", "assistant/chunk",
+                     "request/context", "request/header"):
+        return
+    if not _usage_valid_ms(t):
+        if etype in ("turn/end", "assistant/message", "assistant/chunk"):
+            return
+        t = None
+    data = ev.get("data") if isinstance(ev.get("data"), dict) else {}
+    seq = ev.get("seq") if isinstance(ev.get("seq"), int) and ev.get("seq") >= 0 else -1
+    cur = sess_meta.get("m") if isinstance(sess_meta.get("m"), dict) else None
+    if etype in ("request/context", "request/header"):
+        ident = _usage_identity_from_route(data, cur)
+        if ident != cur:
+            sess_meta["m"] = ident
+        return
+    if etype == "turn/end":
+        turn = data.get("turn")
+        if isinstance(turn, int) and turn >= 0:
+            key = "%s:turn:%d" % (sid, turn)
+        elif seq >= 0:
+            key = "%s:event:%d" % (sid, seq)
+        else:
+            key = "%s:time:%s" % (sid, t)
+        tmap = _usage["turns"].setdefault(sid, {})
+        if key in tmap:
+            return
+        tmap[key] = {"k": key, "t": int(t), "n": turn if isinstance(turn, int) else None,
+                     "w": wsId, "m": sess_meta.get("m") or _usage_identity(None, None, None)}
+        _usage["rowsRev"] += 1
+        return
+    # assistant/message(自带 usage) / assistant/chunk(chunk.type=usage)
+    if etype == "assistant/message":
+        if "usage" not in data:
+            return
+        usage = data.get("usage")
+        ident = _usage_identity_from_message(data, cur)
+    else:
+        chunk = data.get("chunk") if isinstance(data.get("chunk"), dict) else None
+        if not chunk or chunk.get("type") != "usage":
+            return
+        usage = chunk.get("usage")
+        ident = cur or _usage_identity(None, None, None)
+    vals = _usage_normalize_usage(usage)
+    if vals is None:
+        return
+    turn = data.get("turn")
+    step = data.get("step")
+    if not (isinstance(turn, int) and turn >= 0 and isinstance(step, int) and step >= 0):
+        return
+    if ident != cur:
+        sess_meta["m"] = ident
+    key = "%s:step:%d:%d" % (sid, turn, step)
+    rowmap = _usage["rows"].setdefault(sid, {})
+    prev = rowmap.get(key)
+    if prev is not None and prev.get("q", -1) > seq:
+        return
+    rowmap[key] = {"k": key, "t": int(t), "q": seq, "w": wsId, "u": vals,
+                   "m": ident, "n": turn, "s": step}
+    _usage["rowsRev"] += 1
+
+
+def _usage_scan_session(sid, item, wsId):
+    parent = item.get("parentSessionId") or ""
+    if parent:
+        addr = {"kind": "subagent", "parentSessionId": parent,
+                "childSessionId": sid, "mode": "unknown"}
+    else:
+        addr = {"kind": "session", "sessionId": sid}
+    meta = _usage["sessions"].setdefault(sid, {"q": -1, "u": 0, "r": False, "p": parent,
+                                               "n": 0, "m": None})
+    stored_seq = int(meta.get("q") if isinstance(meta.get("q"), int) else -1)
+    max_seq = stored_seq
+    covered = False
+    before = None
+    for _page in range(USAGE_PAGE_LIMIT):
+        payload = {"address": addr, "maxMessages": USAGE_PAGE_MAX}
+        if before is not None:
+            payload["beforeSeq"] = before
+        value = _usage_rpc("session/events", payload, "request", timeout=60)
+        recs = value.get("records") or []
+        if not recs:
+            covered = True
+            break
+        pmin = None
+        pmax = None
+        with _usage_lock:
+            for rec in recs:
+                ev = (rec or {}).get("event") or {}
+                sq = ev.get("seq")
+                if isinstance(sq, int) and sq >= 0:
+                    if pmin is None or sq < pmin:
+                        pmin = sq
+                    if pmax is None or sq > pmax:
+                        pmax = sq
+                if stored_seq >= 0 and isinstance(sq, int) and sq <= stored_seq:
+                    continue
+                _usage_fold_event(sid, wsId, ev, meta)
+        if pmax is not None and pmax > max_seq:
+            max_seq = pmax
+        if pmin is not None and pmin <= stored_seq + 1:
+            covered = True
+            break
+        if not value.get("hasMore"):
+            covered = True
+            break
+        if pmin is None:
+            covered = True
+            break
+        before = pmin
+    meta["q"] = max_seq if covered else -1
+    meta["u"] = int(item.get("updatedAt") or 0)
+    meta["r"] = bool(item.get("running"))
+    meta["p"] = parent
+    meta["n"] = time.time()
+
+
+def _usage_scan_pass():
+    _usage["scan"]["started"] = True
+    try:
+        value = _usage_rpc("session/list", {}, "_request", timeout=60)
+    except BaseException as e:
+        with _usage_lock:
+            _usage["scan"]["lastError"] = str(e)[:300]
+            _usage["scan"]["lastErrorAt"] = time.time()
+        return
+    items = (value or {}).get("items") or []
+    # 工作区映射：DSH 的 workspaceRegistry 不经 RPC 暴露，用会话 cwd 确定性推导
+    ws_seen = {}
+    for it in items:
+        cwd = it.get("cwd") or ""
+        wid = _usage_ws_id(cwd)
+        ws_seen[wid] = {"t": _usage_ws_title(cwd), "p": cwd}
+        it["_ws"] = wid
+    with _usage_lock:
+        for wid, meta in ws_seen.items():
+            _usage["workspaces"][wid] = meta
+    now = time.time()
+    pending = []
+    with _usage_lock:
+        for it in items:
+            sid = it.get("sessionId") or ""
+            if not sid:
+                continue
+            meta = _usage["sessions"].get(sid)
+            upd = int(it.get("updatedAt") or 0)
+            running = bool(it.get("running"))
+            if meta is None:
+                pending.append((1, upd, it))
+                continue
+            if int(meta.get("q", -1)) < 0:
+                pending.append((1, upd, it))
+                continue
+            if int(meta.get("u") or 0) != upd or (running and now - float(meta.get("n") or 0) > USAGE_SESSION_MIN_INTERVAL):
+                pending.append((0, upd, it))
+    pending.sort(key=lambda x: (x[0], x[1]), reverse=True)
+    with _usage_lock:
+        _usage["scan"]["total"] = len(items)
+        _usage["scan"]["scanned"] = len(items) - len(pending)
+    for _idx, (_prio, _upd, it) in enumerate(pending):
+        sid = it.get("sessionId") or ""
+        try:
+            _usage_scan_session(sid, it, it.get("_ws") or "default")
+        except _UsageError as e:
+            with _usage_lock:
+                _usage["scan"]["failed"] += 1
+                _usage["scan"]["lastError"] = str(e)[:300]
+                _usage["scan"]["lastErrorAt"] = time.time()
+            break   # DSH 不可达：本轮放弃，等下一轮
+        except BaseException as e:
+            with _usage_lock:
+                _usage["scan"]["failed"] += 1
+                _usage["scan"]["lastError"] = "scan %s: %r" % (sid[:20], e)
+                _usage["scan"]["lastErrorAt"] = time.time()
+        else:
+            with _usage_lock:
+                _usage["scan"]["scanned"] += 1
+                _usage_ready.notify_all()
+        if _idx % 12 == 11:
+            _usage_persist()
+    with _usage_lock:
+        if not pending:
+            _usage["scan"]["done"] = True
+            _usage_ready.notify_all()
+    _usage_persist()
+
+
+def _usage_scan_worker():
+    while True:
+        _usage_scan_wake.wait(timeout=90)
+        _usage_scan_wake.clear()
+        try:
+            _usage_scan_pass()
+        except BaseException as e:
+            try:
+                print("[usage] 扫描线程异常(已吞掉,下轮继续): %r" % (e,), flush=True)
+            except Exception:
+                pass
+            time.sleep(2)
+
+
+def _usage_kick(wait_sec=0.0, min_scanned=0):
+    """确保扫描线程在跑；wait_sec>0 时等「已扫描会话数≥min_scanned 或扫描完成」。"""
+    with _usage_lock:
+        _usage_load()
+        need_start = _usage_scan_thread is None or not _usage_scan_thread.is_alive()
+    if need_start:
+        def _spawn():
+            global _usage_scan_thread
+            t = threading.Thread(target=_usage_scan_worker, name="bc-usage-scan", daemon=True)
+            with _usage_lock:
+                _usage_scan_thread = t
+            t.start()
+        _spawn()
+    _usage_scan_wake.set()
+    if wait_sec > 0:
+        deadline = time.time() + wait_sec
+        with _usage_lock:
+            while time.time() < deadline:
+                scanned = _usage["scan"]["scanned"]
+                if _usage["scan"]["done"] or (min_scanned and scanned >= min_scanned):
+                    break
+                _usage_ready.wait(timeout=min(0.5, max(0.05, deadline - time.time())))
+
+
+# ---------------------------------------------------------------- 价格 --
+
+def _usage_dec(v):
+    try:
+        d = _Dec(str(v))
+        if d < 0 or not d.is_finite():
+            return None
+        return d
+    except Exception:
+        return None
+
+
+def _usage_rate_set(rates):
+    if not isinstance(rates, dict):
+        return None
+    i = _usage_dec(rates.get("input"))
+    o = _usage_dec(rates.get("output"))
+    cr = _usage_dec(rates.get("cacheRead", rates.get("cache_read")))
+    cw = _usage_dec(rates.get("cacheWrite", rates.get("cache_write")))
+    if i is None or o is None or cr is None or cw is None:
+        return None
+    return {"input": i, "output": o, "cacheRead": cr, "cacheWrite": cw}
+
+
+def _usage_catalog_ensure_async():
+    global _usage_catalog_fetching
+    with _usage_lock:
+        if _usage_catalog_fetching:
+            return
+        if time.time() - float(_usage["catalog"].get("fetchedAt") or 0) < USAGE_CATALOG_TTL \
+                and _usage["catalog"].get("entries"):
+            return
+        _usage_catalog_fetching = True
+
+    def _fetch():
+        global _usage_catalog_fetching
+        try:
+            req = urllib.request.Request(USAGE_MODELS_DEV_URL,
+                                         headers={"User-Agent": "browserctl-usage/1"})
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                raw = resp.read(USAGE_CATALOG_MAX_BYTES + 1)
+            if len(raw) > USAGE_CATALOG_MAX_BYTES:
+                raise _UsageError("catalog too large")
+            data = json.loads(raw.decode("utf-8", "replace"))
+            entries = []
+            if isinstance(data, dict):
+                for prov, pinfo in data.items():
+                    models = (pinfo or {}).get("models") if isinstance(pinfo, dict) else None
+                    if not isinstance(models, dict):
+                        continue
+                    for mid, m in models.items():
+                        cost = (m or {}).get("cost") if isinstance(m, dict) else None
+                        if not isinstance(cost, dict):
+                            continue
+                        rates = _usage_rate_set({
+                            "input": cost.get("input"), "output": cost.get("output"),
+                            "cacheRead": cost.get("cache_read", cost.get("cacheRead")),
+                            "cacheWrite": cost.get("cache_write", cost.get("cacheWrite"))})
+                        if rates is None:
+                            continue
+                        entries.append({"id": str(mid), "p": str(prov),
+                                        "i": str(rates["input"]), "o": str(rates["output"]),
+                                        "cr": str(rates["cacheRead"]), "cw": str(rates["cacheWrite"])})
+            if len(entries) > 20000:
+                entries = entries[:20000]
+            with _usage_lock:
+                _usage["catalog"] = {"fetchedAt": int(time.time()), "entries": entries}
+                _usage["priceRev"] += 1
+                _usage_price_cache.clear()
+                _usage_ready.notify_all()
+            _usage_persist()
+        except BaseException as e:
+            with _usage_lock:
+                _usage["catalog"]["fetchedAt"] = int(time.time() - USAGE_CATALOG_TTL + 600)
+                _usage["scan"]["lastError"] = "价格目录获取失败: %r" % (e,)
+                _usage["scan"]["lastErrorAt"] = time.time()
+                _usage_ready.notify_all()
+        finally:
+            _usage_catalog_fetching = False
+
+    threading.Thread(target=_fetch, name="bc-usage-catalog", daemon=True).start()
+
+
+def _usage_resolve_price(identity):
+    """照搬原插件 resolvePricing 的主干口径：手动覆盖 > 目录精确 > 目录前缀；
+    多个不同价目并判 ambiguous（宁可不定也不猜）。"""
+    key = identity.get("k") if isinstance(identity, dict) else json.dumps(identity, ensure_ascii=False)
+    with _usage_lock:
+        hit = _usage_price_cache.get(key)
+    if hit is not None:
+        return hit
+    candidates = []
+    for v in (identity.get("am"), identity.get("rm")) if isinstance(identity, dict) else ():
+        if isinstance(v, str) and v.strip() and v.strip() not in candidates:
+            candidates.append(v.strip())
+    if not candidates and isinstance(identity, dict):
+        label = identity.get("l") or ""
+        if " / " in label:
+            tail = label.split(" / ", 1)[1].strip()
+            if tail:
+                candidates.append(tail)
+    if not candidates:
+        candidates = [identity.get("l") or USAGE_UNKNOWN_MODEL] if isinstance(identity, dict) else [USAGE_UNKNOWN_MODEL]
+
+    def rate_text(r):
+        return json.dumps([str(r["input"]), str(r["output"]), str(r["cacheRead"]), str(r["cacheWrite"])])
+
+    resolved = None
+    # ① 手动覆盖（modelId 精确；支持去 provider 前缀的尾段精确）
+    with _usage_lock:
+        overrides = list(_usage["overrides"])
+    for cand in candidates:
+        for ov in overrides:
+            if not isinstance(ov, dict):
+                continue
+            mid = str(ov.get("modelId") or "")
+            if mid != cand and mid.rsplit("/", 1)[-1] != cand.rsplit("/", 1)[-1]:
+                continue
+            rates = _usage_rate_set(ov)
+            if rates is None:
+                continue
+            mult = _usage_dec(ov.get("multiplier") or 1) or _Dec(1)
+            resolved = {"status": "priced", "rates": rates, "multiplier": mult,
+                        "pricingModel": mid, "providerId": ov.get("providerId") or None,
+                        "source": "manual", "reason": "manual-override"}
+            break
+        if resolved:
+            break
+    # ② 目录：精确 id，再前缀(id+ '-')；官方 provider 名义上的条目全部视为候选
+    if resolved is None:
+        with _usage_lock:
+            entries = _usage["catalog"].get("entries") or []
+        exact_by_id = {}
+        for e in entries:
+            exact_by_id.setdefault(e.get("id"), []).append(e)
+        for cand in candidates:
+            pool = list(exact_by_id.get(cand) or [])
+            prefix_ids = set()
+            for e in entries:
+                eid = e.get("id") or ""
+                if eid.startswith(cand + "-"):
+                    prefix_ids.add(eid)
+            if prefix_ids and not pool:
+                pool = [e for e in entries if (e.get("id") or "") in prefix_ids]
+            if not pool:
+                continue
+            same = {}
+            for e in pool:
+                same.setdefault(rate_text({"input": _Dec(e["i"]), "output": _Dec(e["o"]),
+                                           "cacheRead": _Dec(e["cr"]), "cacheWrite": _Dec(e["cw"])}),
+                                []).append(e)
+            if len(same) > 1:
+                best = sorted(pool, key=lambda x: len(x.get("id") or ""))[0]
+                resolved = {"status": "ambiguous", "rates": None, "multiplier": _Dec(1),
+                            "pricingModel": best.get("id"), "providerId": None,
+                            "source": "catalog", "reason": "multiple-official-prices"}
+            else:
+                e = pool[0]
+                rates = {"input": _Dec(e["i"]), "output": _Dec(e["o"]),
+                         "cacheRead": _Dec(e["cr"]), "cacheWrite": _Dec(e["cw"])}
+                resolved = {"status": "priced", "rates": rates, "multiplier": _Dec(1),
+                            "pricingModel": e.get("id"), "providerId": e.get("p"),
+                            "source": "catalog", "reason": "catalog"}
+            break
+    if resolved is None:
+        resolved = {"status": "unpriced", "rates": None, "multiplier": _Dec(1),
+                    "pricingModel": candidates[0] if candidates else None, "providerId": None,
+                    "source": "none", "reason": "model-not-found"}
+    with _usage_lock:
+        _usage_price_cache[key] = resolved
+    return resolved
+
+
+def _usage_cost_for(values, resolved, ts_ms):
+    """单条样本计价（口径=原插件 calculateCost，fresh 语义；Decimals 输出字符串）。"""
+    rates = resolved.get("rates")
+    mult = resolved.get("multiplier") or _Dec(1)
+    status = resolved.get("status")
+    base = {
+        "schemaVersion": USAGE_COST_SCHEMA_VERSION,
+        "pricingMode": "official-model",
+        "status": status,
+        "currency": "USD",
+        "source": resolved.get("source"),
+        "pricingModel": resolved.get("pricingModel"),
+        "providerId": resolved.get("providerId"),
+        "inputTokenSemantics": "fresh",
+        "multiplier": str(mult),
+        "billableInputTokens": int(values.get("i") or 0),
+        "billableOutputTokens": int(values.get("o") or 0),
+        "pricingAt": int(ts_ms) if ts_ms else None,
+        "pricingTimeSource": "usage-event",
+        "rates": {k: str(rates[k]) for k in ("input", "output", "cacheRead", "cacheWrite")} if rates
+                 else {"input": "0", "output": "0", "cacheRead": "0", "cacheWrite": "0"},
+        "breakdown": {"input": "0", "output": "0", "cacheRead": "0", "cacheWrite": "0"},
+        "baseTotal": "0",
+        "total": "0",
+        "reason": resolved.get("reason"),
+        "tiered": False,
+        "reasoningRateAvailable": False,
+    }
+    if status != "priced" or rates is None:
+        return base
+    q = _Dec("0.000000000001")
+    b_in = (_Dec(int(values.get("i") or 0)) * rates["input"] / _Dec(1000000)).quantize(q, rounding=_RD)
+    b_out = (_Dec(int(values.get("o") or 0)) * rates["output"] / _Dec(1000000)).quantize(q, rounding=_RD)
+    b_cr = (_Dec(int(values.get("cr") or 0)) * rates["cacheRead"] / _Dec(1000000)).quantize(q, rounding=_RD)
+    b_cw = (_Dec(int(values.get("cw") or 0)) * rates["cacheWrite"] / _Dec(1000000)).quantize(q, rounding=_RD)
+    base["breakdown"] = {"input": str(b_in), "output": str(b_out),
+                         "cacheRead": str(b_cr), "cacheWrite": str(b_cw)}
+    total = ((b_in + b_out) + (b_cr + b_cw))
+    base["baseTotal"] = str(total)
+    base["total"] = str((total * mult).quantize(q, rounding=_RD))
+    return base
+
+
+def _usage_cost_agg(currency="USD"):
+    return {"currency": currency, "input": "0", "output": "0", "cacheRead": "0",
+            "cacheWrite": "0", "baseTotal": "0", "total": "0",
+            "pricedCalls": 0, "unpricedCalls": 0, "ambiguousCalls": 0, "unsupportedCalls": 0}
+
+
+def _usage_cost_agg_add(agg, cost):
+    q = _Dec("0.000000000001")
+    if cost.get("status") == "priced":
+        bd = cost.get("breakdown") or {}
+        for k, jk in (("input", "input"), ("output", "output"),
+                      ("cacheRead", "cacheRead"), ("cacheWrite", "cacheWrite")):
+            agg[k] = str((_Dec(agg[k]) + _Dec(bd.get(jk) or "0")).quantize(q, rounding=_RD))
+        agg["baseTotal"] = str((_Dec(agg["baseTotal"]) + _Dec(cost.get("baseTotal") or "0")).quantize(q, rounding=_RD))
+        agg["total"] = str((_Dec(agg["total"]) + _Dec(cost.get("total") or "0")).quantize(q, rounding=_RD))
+    st = cost.get("status")
+    if st == "priced":
+        agg["pricedCalls"] += 1
+    elif st == "ambiguous":
+        agg["ambiguousCalls"] += 1
+    elif st == "unsupported":
+        agg["unsupportedCalls"] += 1
+    else:
+        agg["unpricedCalls"] += 1
+
+
+def _usage_metric():
+    m = dict(_USAGE_EMPTY_METRIC)
+    m["cost"] = _usage_cost_agg()
+    m["_sids"] = set()
+    m["_turnKeys"] = set()
+    return m
+
+
+def _usage_finalize_metric(m):
+    out = {k: m[k] for k in ("turns", "calls", "sessions", "input", "output",
+                             "cacheRead", "cacheWrite", "reasoning")}
+    out["cost"] = {k: v for k, v in m["cost"].items() if not k.startswith("_")}
+    out["tokens"] = {k: m[k] for k in ("input", "output", "cacheRead", "cacheWrite", "reasoning")}
+    return out
+
+
+def _usage_metric_add_usage(m, values, sid):
+    m["calls"] += 1
+    m["input"] += values.get("i") or 0
+    m["output"] += values.get("o") or 0
+    m["cacheRead"] += values.get("cr") or 0
+    m["cacheWrite"] += values.get("cw") or 0
+    m["reasoning"] += values.get("r") or 0
+    if sid:
+        m["_sids"].add(sid)
+
+
+def _usage_metric_add_turn(m, turn, sid):
+    tk = turn.get("k")
+    if tk:
+        if tk in m["_turnKeys"]:
+            return
+        m["_turnKeys"].add(tk)
+    m["turns"] += 1
+    if sid:
+        m["_sids"].add(sid)
+
+
+def _usage_today():
+    return time.strftime("%Y-%m-%d")
+
+
+def _usage_valid_date(s):
+    return bool(re.match(r"^\d{4}-\d{2}-\d{2}$", s or ""))
+
+
+def _usage_build_query(start, end):
+    """聚合区间 [start,end]（本地日期）。热路径全量扫行，成本解析按 identity 缓存。"""
+    _usage_catalog_ensure_async()
+    same_day = (start == end)
+    today = _usage_today()
+    hour_now = _usage_hour_of(int(time.time() * 1000)) if same_day and start == today else 23
+    totals = _usage_metric()
+    daily = {}
+    models = {}
+    workspaces = {}
+    hourly = [None] * 24 if same_day else []
+    heatmap = {}
+    heat_start = time.strftime("%Y-%m-%d", time.localtime(time.time() - 366 * 86400))
+    price_cache = {}
+    with _usage_lock:
+        rows_rev = _usage["rowsRev"]
+        for sid, rowmap in _usage["rows"].items():
+            for row in rowmap.values():
+                t = row.get("t") or 0
+                d = _usage_day_of(t)
+                if not d:
+                    continue
+                if heat_start <= d <= today:
+                    hd = heatmap.setdefault(d, {"date": d, "turns": 0,
+                                                "tokens": {"input": 0, "output": 0, "cacheRead": 0,
+                                                           "cacheWrite": 0, "reasoning": 0}})
+                    for a, b in (("i", "input"), ("o", "output"), ("cr", "cacheRead"),
+                                 ("cw", "cacheWrite"), ("r", "reasoning")):
+                        hd["tokens"][b] += row["u"].get(a) or 0
+                if d < start or d > end:
+                    continue
+                ident = row.get("m") or {}
+                ikey = ident.get("k") or ""
+                pr = price_cache.get(ikey)
+                if pr is None:
+                    pr = _usage_resolve_price(ident)
+                    price_cache[ikey] = pr
+                cost = _usage_cost_for(row["u"], pr, t)
+                ws = row.get("w") or "default"
+                hour = _usage_hour_of(t)
+                m_entry = models.setdefault(ikey, {"m": ident, "metric": _usage_metric()})
+                targets = [totals, daily.setdefault(d, _usage_metric()),
+                           m_entry["metric"], workspaces.setdefault(ws, _usage_metric())]
+                if same_day and hour <= hour_now:
+                    if hourly[hour] is None:
+                        hourly[hour] = _usage_metric()
+                    targets.append(hourly[hour])
+                for tgt in targets:
+                    _usage_metric_add_usage(tgt, row["u"], sid)
+                    _usage_cost_agg_add(tgt["cost"], cost)
+        for sid, tmap in _usage["turns"].items():
+            for turn in tmap.values():
+                t = turn.get("t") or 0
+                d = _usage_day_of(t)
+                if not d:
+                    continue
+                if heat_start <= d <= today:
+                    heatmap.setdefault(d, {"date": d, "turns": 0,
+                                           "tokens": {"input": 0, "output": 0, "cacheRead": 0,
+                                                      "cacheWrite": 0, "reasoning": 0}})
+                    heatmap[d]["turns"] += 1
+                if d < start or d > end:
+                    continue
+                ident = turn.get("m") or {}
+                ikey = ident.get("k") or ""
+                hour = _usage_hour_of(t)
+                m_entry = models.setdefault(ikey, {"m": ident, "metric": _usage_metric()})
+                targets = [totals, daily.setdefault(d, _usage_metric()),
+                           m_entry["metric"], workspaces.setdefault(turn.get("w") or "default", _usage_metric())]
+                if same_day and hour <= hour_now:
+                    if hourly[hour] is None:
+                        hourly[hour] = _usage_metric()
+                    targets.append(hourly[hour])
+                for tgt in targets:
+                    _usage_metric_add_turn(tgt, turn, sid)
+        scan = dict(_usage["scan"])
+    for m in [totals] + list(daily.values()) + list(workspaces.values()):
+        m["sessions"] = len(m["_sids"])
+        m.pop("_sids", None)
+        m.pop("_turnKeys", None)
+    for entry in models.values():
+        entry["metric"]["sessions"] = len(entry["metric"]["_sids"])
+        entry["metric"].pop("_sids", None)
+        entry["metric"].pop("_turnKeys", None)
+    hourly = [m for m in hourly if m is not None]
+    for m in hourly:
+        m["sessions"] = len(m["_sids"])
+        m.pop("_sids", None)
+        m.pop("_turnKeys", None)
+    daily_list = [{"date": d, **_usage_finalize_metric(m)} for d, m in sorted(daily.items())]
+    per_model = [{"identityKey": ikey, "provider": e["m"].get("p"), "requestedModel": e["m"].get("rm"),
+                  "actualModel": e["m"].get("am"), "model": e["m"].get("l"), "legacy": False,
+                  **_usage_finalize_metric(e["metric"])}
+                 for ikey, e in models.items()
+                 if e["metric"]["calls"] > 0 or e["metric"]["turns"] > 0]
+    per_model.sort(key=lambda x: (float(_Dec(x["cost"]["total"] or "0")), x["calls"]), reverse=True)
+    per_ws = [{"workspaceId": wid, **_usage_finalize_metric(m)} for wid, m in workspaces.items()]
+    heat_list = [heatmap[d] for d in sorted(heatmap.keys())]
+    with _usage_lock:
+        ws_meta = {wid: dict(v) for wid, v in _usage["workspaces"].items()}
+    for row in per_ws:
+        row["workspaceTitle"] = (ws_meta.get(row["workspaceId"]) or {}).get("t") or row["workspaceId"]
+    return {
+        "ok": True,
+        "schemaVersion": 1,
+        "usageSchemaVersion": 3,
+        "costSchemaVersion": USAGE_COST_SCHEMA_VERSION,
+        "updatedAt": int(time.time() * 1000),
+        "partial": not scan.get("done"),
+        "scope": {"start": start, "end": end, "utc": False},
+        "scan": {k: scan.get(k) for k in ("started", "done", "scanned", "total", "failed")},
+        "totals": _usage_finalize_metric(totals),
+        "daily": daily_list,
+        "perModel": per_model,
+        "perWorkspace": per_ws,
+        "hourly": [_usage_finalize_metric(m) for m in hourly],
+        "heatmap": heat_list,
+    }
+
+
+def _usage_query_cached(start, end):
+    with _usage_lock:
+        key = (start, end, _usage["rowsRev"], _usage["priceRev"])
+        hit = _usage_query_cache.get(key)
+    if hit is not None and time.time() - hit[1] < 3.0:
+        return hit[0]
+    out = _usage_build_query(start, end)
+    with _usage_lock:
+        if len(_usage_query_cache) > 8:
+            _usage_query_cache.clear()
+        _usage_query_cache[key] = (out, time.time())
+    return out
+
+
+def _usage_row_matches_model(row, needle):
+    ident = row.get("m") or {}
+    hay = []
+    for v in (ident.get("l"), ident.get("am"), ident.get("rm")):
+        if isinstance(v, str) and v:
+            hay.append(v.lower())
+            hay.append(v.rsplit("/", 1)[-1].lower())
+    return needle in hay
+
+
+def _usage_build_records(start, end, model_key, offset, limit):
+    needle = (model_key or "").strip().lower()
+    with _usage_lock:
+        rows_rev = _usage["rowsRev"]
+        price_rev = _usage["priceRev"]
+    cache_key = (start, end, needle, rows_rev, price_rev)
+    with _usage_lock:
+        hit = _usage_records_cache.get(cache_key)
+        if hit is not None and time.time() - hit[1] < 3.0:
+            ordered = hit[0]
+        else:
+            ordered = None
+    if ordered is None:
+        collected = []
+        price_cache = {}
+        with _usage_lock:
+            for sid, rowmap in _usage["rows"].items():
+                for row in rowmap.values():
+                    t = row.get("t") or 0
+                    d = _usage_day_of(t)
+                    if d < start or d > end:
+                        continue
+                    if needle and not _usage_row_matches_model(row, needle):
+                        continue
+                    collected.append((d, row))
+        collected.sort(key=lambda x: (-(x[1].get("t") or 0), -(x[1].get("q") or 0),
+                                      x[1].get("k") or "", x[1].get("sid") or ""))
+        ordered = collected
+        with _usage_lock:
+            if len(_usage_records_cache) > 6:
+                _usage_records_cache.clear()
+            _usage_records_cache[cache_key] = (ordered, time.time())
+    total = len(ordered)
+    page = ordered[offset:offset + limit]
+    items = []
+    with _usage_lock:
+        ws_meta = dict(_usage["workspaces"])
+    for d, row in page:
+        ident = row.get("m") or {}
+        ikey = ident.get("k") or ""
+        pr = _usage_resolve_price(ident)
+        cost = _usage_cost_for(row.get("u") or {}, pr, row.get("t") or 0)
+        u = row.get("u") or {}
+        wid = row.get("w") or "default"
+        items.append({
+            "id": hashlib.md5(str(row.get("k") or "").encode("utf-8")).hexdigest()[:24],
+            "date": d,
+            "time": row.get("t") or 0,
+            "workspaceId": wid,
+            "workspaceTitle": (ws_meta.get(wid) or {}).get("t") or wid,
+            "provider": ident.get("p"),
+            "requestedModel": ident.get("rm"),
+            "actualModel": ident.get("am"),
+            "model": ident.get("l") or USAGE_UNKNOWN_MODEL,
+            "identityKey": ikey,
+            "turn": row.get("n"),
+            "step": row.get("s"),
+            "seq": row.get("q"),
+            "values": {"input": u.get("i") or 0, "output": u.get("o") or 0,
+                       "cacheRead": u.get("cr") or 0, "cacheWrite": u.get("cw") or 0,
+                       "reasoning": u.get("r") or 0},
+            "cost": cost,
+            "materialization": "scan",
+        })
+    next_off = offset + len(items)
+    has_more = next_off < total
+    cursor = None
+    if has_more:
+        cursor = base64.urlsafe_b64encode(json.dumps({"o": next_off}).encode("utf-8")).decode().rstrip("=")
+    return {"ok": True, "items": items, "hasMore": has_more, "nextCursor": cursor,
+            "total": total, "partial": not _usage["scan"].get("done")}
+
+
+def _usage_pricing_read():
+    with _usage_lock:
+        overrides = json.loads(json.dumps(_usage["overrides"], ensure_ascii=False))
+        cat = {"fetchedAt": _usage["catalog"].get("fetchedAt") or 0,
+               "entries": len(_usage["catalog"].get("entries") or [])}
+    return {"ok": True, "config": {"overrides": overrides},
+            "source": {"name": "models.dev", "fetchedAt": cat["fetchedAt"], "entries": cat["entries"]}}
+
+
+def _usage_pricing_write(overrides_in, backfill):
+    if not isinstance(overrides_in, list):
+        return None, "overrides 必须是数组"
+    if len(overrides_in) > 500:
+        return None, "overrides 过多（上限 500）"
+    clean = []
+    for ov in overrides_in:
+        if not isinstance(ov, dict):
+            continue
+        mid = str(ov.get("modelId") or "").strip()
+        if not mid or len(mid) > 1024:
+            continue
+        i = _usage_dec(ov.get("input"))
+        o = _usage_dec(ov.get("output"))
+        if i is None or o is None:
+            continue
+        cr = _usage_dec(ov.get("cacheRead") if ov.get("cacheRead") is not None else 0) or _Dec(0)
+        cw = _usage_dec(ov.get("cacheWrite") if ov.get("cacheWrite") is not None else 0) or _Dec(0)
+        mult = _usage_dec(ov.get("multiplier") or 1) or _Dec(1)
+        clean.append({
+            "modelId": mid,
+            "providerId": str(ov.get("providerId") or "")[:120],
+            "displayName": str(ov.get("displayName") or mid)[:160],
+            "input": str(i), "output": str(o), "cacheRead": str(cr), "cacheWrite": str(cw),
+            "multiplier": str(mult),
+            "source": "manual",
+        })
+    considered = priced = 0
+    with _usage_lock:
+        _usage["overrides"] = clean
+        _usage["priceRev"] += 1
+        _usage_price_cache.clear()
+    if backfill:
+        with _usage_lock:
+            snapshot_rows = [(sid, dict(m)) for sid, m in _usage["rows"].items()]
+        for sid, rowmap in snapshot_rows:
+            for row in rowmap.values():
+                considered += 1
+                pr = _usage_resolve_price(row.get("m") or {})
+                if pr.get("status") == "priced":
+                    priced += 1
+    _usage_persist()
+    return {"ok": True, "backfill": {"considered": considered, "priced": priced},
+            "pricing": {"config": {"overrides": clean}}}, None
+
+
+def _usage_snapshot():
+    """面板「价格」页与日志工作区映射所需的快照（含请求写令牌）。"""
+    global _usage_request_token
+    with _usage_lock:
+        if not _usage_request_token:
+            _usage_request_token = _secrets.token_urlsafe(32)
+        token = _usage_request_token
+        workspaces = [{"id": wid, "title": v.get("t") or wid, "path": v.get("p") or ""}
+                      for wid, v in sorted(_usage["workspaces"].items())]
+        scan = dict(_usage["scan"])
+    _usage_catalog_ensure_async()
+    # 汇总历史用过的模型（价格页编辑列表）
+    used = {}
+    with _usage_lock:
+        rows_snapshot = list(_usage["rows"].values())
+    for rowmap in rows_snapshot:
+        for row in rowmap.values():
+            ident = row.get("m") or {}
+            ikey = ident.get("k") or ident.get("l") or "?"
+            e = used.get(ikey)
+            if e is None:
+                pr = _usage_resolve_price(ident)
+                rates = pr.get("rates")
+                e = used.setdefault(ikey, {
+                    "model": ident.get("l") or USAGE_UNKNOWN_MODEL,
+                    "identityKey": ikey,
+                    "providerId": pr.get("providerId"),
+                    "pricingModel": pr.get("pricingModel"),
+                    "actualModel": ident.get("am"),
+                    "requestedModel": ident.get("rm"),
+                    "status": pr.get("status"),
+                    "source": pr.get("source"),
+                    "multiplier": str(pr.get("multiplier") or "1"),
+                    "rates": {k: str(rates[k]) for k in ("input", "output", "cacheRead", "cacheWrite")}
+                             if rates else {},
+                    "calls": 0,
+                })
+            e["calls"] += 1
+    used_list = sorted(used.values(), key=lambda x: -x["calls"])
+    totals = {"turns": 0, "sessions": len(_usage["sessions"]), "input": 0, "output": 0,
+              "cacheRead": 0, "cacheWrite": 0, "reasoning": 0, "cost": _usage_cost_agg()}
+    with _usage_lock:
+        all_rows = list(_usage["rows"].values())
+    for rowmap in all_rows:
+        for row in rowmap.values():
+            u = row.get("u") or {}
+            totals["input"] += u.get("i") or 0
+            totals["output"] += u.get("o") or 0
+            totals["cacheRead"] += u.get("cr") or 0
+            totals["cacheWrite"] += u.get("cw") or 0
+            totals["reasoning"] += u.get("r") or 0
+    return {
+        "ok": True,
+        "generatedAt": int(time.time() * 1000),
+        "requestToken": token,
+        "workspaces": workspaces,
+        "aliases": {},
+        "usageSchemaVersion": 3,
+        "costSchemaVersion": USAGE_COST_SCHEMA_VERSION,
+        "scan": {k: scan.get(k) for k in ("started", "done", "scanned", "total", "failed")},
+        "totals": totals,
+        "pricing": {"usedModels": used_list},
+    }
+
 # ---- 登录页 ----
 
 # 裸面板 URL 未通过验证时展示的页面:什么都不显示(纯黑空页)。
@@ -6173,6 +7528,13 @@ class GateHandler(BaseHTTPRequestHandler):
 
     # ---- WebSocket 原始中继 ----
 
+    # 防呆 B(2026-11-28):WS 槽饱和自愈状态。用类属性而非模块级全局——
+    # 与 GateHandler 同生命周期,进程重启自然归零(自愈冷却「重启后归零」的
+    # 语义正好由此免费获得)。打满计时点在 _relay_ws 的槽管理锁内,消费在
+    # serve.py 的 housekeeping(_ws_saturation_tick,每 2s)。
+    _ws_saturated_since = 0.0   # 首次观测到 WS 槽打满的墙钟;0=当前未打满
+    _ws_selfheal_at = 0.0       # 上次饱和自愈触发时刻(1 小时冷却用)
+
     def _relay_ws(self):
         global _ws_active
         # WebSocket 升级后这条连接承载的是 WS 帧,中继结束必须物理断开,
@@ -6190,6 +7552,11 @@ class GateHandler(BaseHTTPRequestHandler):
             _dev = ""
         with _gate_lock:
             if _ws_active >= MAX_WS_CONCURRENT:
+                # 防呆 B:记录「首次打满」时刻。housekeeping 连续观测 ≥5min 判
+                # 「疑似卡死」自动重启自愈——正常高峰的瞬时打满在 75s 泵超时内
+                # 必然回落(下面的释放/占槽路径都会清零),不会误杀。
+                if GateHandler._ws_saturated_since <= 0.0:
+                    GateHandler._ws_saturated_since = time.time()
                 # 可行动文案:占用是临时的(断线连接的泵线程最长 75s 超时回收),
                 # 稍后重试即可;不是配置错误,也无需改任何设置。
                 self._send(503, "WS 连接暂时占满,几十秒内自动释放,请稍后重试", "text/plain")
@@ -6202,6 +7569,7 @@ class GateHandler(BaseHTTPRequestHandler):
             _ws_active += 1
             if _dev:
                 _ws_per_dev[_dev] = _ws_per_dev.get(_dev, 0) + 1
+            GateHandler._ws_saturated_since = 0.0  # 防呆 B:占到槽=未打满,清零计时
         try:
             self._relay_ws_inner()
         finally:
@@ -6213,6 +7581,8 @@ class GateHandler(BaseHTTPRequestHandler):
                         _ws_per_dev[_dev] = _n
                     else:
                         _ws_per_dev.pop(_dev, None)  # 归零即删，防字典无界增长
+                # 防呆 B:任一槽释放=「连续打满」中断,重新计时
+                GateHandler._ws_saturated_since = 0.0
             try:
                 _reqlog_record(self, _t0, is_ws=True)
             except Exception:
@@ -7251,6 +8621,14 @@ color:#fff;text-decoration:none;font-size:14px}
             return
         # 先删后验:pair_claim 内部无论结果都把 grant 从表里删掉,重放无结果
         if not grant or not pair_claim(grant, devid=_devid_q):
+            # 防呆 A(2026-11-28):幂等回执只存内存(TTL 600s),闸机重启即失,grant 也
+            # 已被消费删除。此时请求若自带有效 bc-gate 会话 cookie(面板/App 的
+            # remote-access 自动「重开会话」重放已消费配对码的形态),按幂等成功处理,
+            # 不再弹「配对链接已失效」误导页(2026-11-28 11:28 事故:用户差点清掉有效
+            # 登录)。无 cookie 的真新设备照旧走拒绝页——本来就该重扫。
+            if grant and self._gate_claim_idem_pass(
+                    (query.get("kind") or [""])[0], _devid_q):
+                return
             self._send(403, self.PAIR_PAGE % ("配对链接已失效",
                                               "链接是一次性的,有效期内只能使用一次。请在电脑端重新生成配对二维码。", ""),
                        )
@@ -7264,7 +8642,51 @@ color:#fff;text-decoration:none;font-size:14px}
         # 临时配对被手机 App 扫到:只发 1 小时短时 Cookie,防止被 App 长期占用。
         self._issue_cookie_and_redirect(session_only=self._is_app_ua())
 
-    def _gate_long_pair_claim(self):
+    def _gate_claim_idem_pass(self, kind_hint, devid_q):
+        """防呆 A(2026-11-28,§7.5):claim 撞已消费 grant + 请求自带有效 bc-gate
+        会话 cookie → 幂等放行。返回 True 表示已按幂等成功响应,调用方直接 return。
+
+        事故(2026-11-28 11:28-11:42):闸机连跑 14.5h 后 WS 槽卡死,面板 HTTP 仍通,
+        App remote-access 自动「重开会话」重放已消费配对码;幂等回执只在内存
+        (_pair_receipts,TTL 600s),闸机重启即失 → App 弹误导性的「配对未完成:
+        二维码已过期」,用户差点清掉有效登录。
+
+        安全论证(cookie 是比配对码更强的凭据):
+        - 持有效 bc-gate cookie 者本就无需配对码即可进面板(_gate_ok 直接过),
+          故「凭 cookie 幂等放行」没有新增任何攻击面;
+        - 跨设备重放(X 出示 Y 的码):X 必须持自己的有效 cookie 才走到这里,而 X
+          有 cookie 本就不需要 Y 的码;Y 的会话/密钥不被本方法触碰,无增量风险;
+        - 三道拦截与 _gate_ok 同口径:已踢名单拦截(被踢设备无法借重放复活)、
+          黑名单拦截、2FA 开启时额外要求 cookie 签名有效且会话仍在册
+          (gate_check_cookie 与 2FA 分支完全一致);
+        - kind 判定信 claim URL 自带的 ?kind=(grant 已删,服务端 kind 无处可读;
+          配对 URL 由本机管理员当面生成,唯一持有渠道是扫码)。猜错 kind 的最坏
+          后果只是响应形态差异(2FA 页/302/cookie 时长),且前提仍是持有效 cookie。"""
+        dev = self._gate_active_dev()
+        if not dev:
+            return False
+        if dev in _gate_kicked_set():
+            return False
+        if _blacklist_check(self._client_ip(), dev):
+            return False
+        st = gate_state()
+        if st.get("totp_enabled"):
+            # 2FA 开启:与 _gate_ok 的 2FA 分支同强度(签名+有效期+会话在册);
+            # 闸机重启后 sessions.json 恢复的会话也算在册——这正是要救的形态。
+            if gate_check_cookie(self._gate_cookie_raw(),
+                                 st.get("link_secret") or "") is None:
+                return False
+        _append_event("pair", "claim 重放但设备已有有效会话,幂等放行 devid=%s(dev=%s)"
+                      % (str(devid_q or "")[:8], str(dev or "")[:8]))
+        kind = kind_hint if kind_hint in ("pair", "long_pair") else "pair"
+        if kind == "long_pair":
+            self._gate_long_pair_claim(dev_hint=dev)
+        else:
+            # 临时配对重放:响应形态与首次成功完全一致(App 1h/浏览器 30d,2FA 开→2FA 页)
+            self._issue_cookie_and_redirect(session_only=self._is_app_ua())
+        return True
+
+    def _gate_long_pair_claim(self, dev_hint=None):
         """长期配对 claim:登记设备会话 + 种 30 天 bc-gate cookie + 302 进面板。
         服务端设备注册表形成三端验证(手机 devid → 公网 nginx → 本地闸机)。
         同一 devid 的手机重复扫码时复用已有 dev,不重复计数。
@@ -7290,6 +8712,10 @@ color:#fff;text-decoration:none;font-size:14px}
             with _gate_lock:
                 existing = next((d for d, i in _sessions.items() if i.get("devid") == devid_q), None)
             dev = existing if existing else hashlib.md5(devid_q.encode()).hexdigest()[:16]
+        elif dev_hint:
+            # 防呆 A 幂等放行(浏览器无 devid):沿用请求 cookie 里的现有设备身份,
+            # 不另发新 dev,否则同一设备在设备列表里一变二、旧会话成孤儿。
+            dev = dev_hint
         else:
             dev = _secrets.token_hex(8)
         with _gate_lock:
@@ -7500,6 +8926,22 @@ color:#fff;text-decoration:none;font-size:14px}
         if path.endswith("/files/thumb"):
             # 远控端「取文件」图片缩略图(2026-11-28):Pillow 现场生成 + LRU
             self._gate_files_thumb()
+            return
+        if path.endswith("/usage/query"):
+            # 用量聚合(2026-11-29):数据源=DSH 本体 RPC,不再依赖第三方用量插件
+            self._gate_usage_query()
+            return
+        if path.endswith("/usage/records"):
+            self._gate_usage_records()
+            return
+        if path.endswith("/usage/snapshot"):
+            self._gate_usage_snapshot()
+            return
+        if path.endswith("/usage/pricing"):
+            self._gate_usage_pricing()
+            return
+        if path.endswith("/usage/status"):
+            self._gate_usage_status()
             return
         if path.endswith("/dev-bind"):
             # L1 密钥分发:已验证会话换取本设备 dev_key(豁免签名,见 _SIG_EXEMPT)
@@ -7919,6 +9361,139 @@ color:#fff;text-decoration:none;font-size:14px}
         except (ConnectionError, OSError):
             pass
 
+    # ---- 用量聚合端点（数据源 = DSH 本体 RPC，聚合引擎见 gate/usage.py）----
+    # 与 files/list 同级同锁（_gate_ok 会话鉴权）；供手机端「主机状态 → 用量」页调用。
+
+    def _usage_q(self):
+        from urllib.parse import urlsplit, parse_qs
+        q = parse_qs(urlsplit(self.path).query)
+
+        def g(name, default=""):
+            v = q.get(name) or [default]
+            return str(v[0] if v[0] is not None else default)
+        return g
+
+    def _usage_range(self, g):
+        start, end = g("start"), g("end")
+        if not _usage_valid_date(start):
+            start = _usage_today()
+        if not _usage_valid_date(end) or end < start:
+            end = start
+        return start, end
+
+    def _gate_usage_query(self):
+        """区间聚合：GET /browserctl-gate/usage/query?start=YYYY-MM-DD&end=YYYY-MM-DD
+        返回 {ok, totals, daily[], perModel[], perWorkspace[], hourly[], heatmap[], partial}。
+        200 响应就是聚合对象本体（ok 字段仅为兼容面板判读而附带）。"""
+        if not (self._gate_ok() or self._is_admin_call()):
+            self._send_json(401, {"ok": False, "error": "未通过验证"})
+            return
+        try:
+            g = self._usage_q()
+            start, end = self._usage_range(g)
+            with _usage_lock:
+                cold = not _usage["scan"]["done"] and _usage["scan"]["scanned"] == 0
+            # 首次冷启动：短暂等待最近一批会话扫完，避免面板首屏全是 0
+            _usage_kick(wait_sec=6.0 if cold else 0.0, min_scanned=25)
+            self._send_json(200, _usage_query_cached(start, end))
+        except _UsageError as e:
+            self._send_json(502, {"ok": False, "error": str(e)[:300]})
+        except BaseException as e:
+            self._send_json(500, {"ok": False, "error": "用量聚合失败: %s" % (str(e)[:200])})
+
+    def _gate_usage_records(self):
+        """请求明细分页：GET /browserctl-gate/usage/records?start&end&limit&cursor&modelKey
+        返回 {ok, items[], hasMore, nextCursor, total}；cursor 为 base64(offset)。"""
+        if not (self._gate_ok() or self._is_admin_call()):
+            self._send_json(401, {"ok": False, "error": "未通过验证"})
+            return
+        try:
+            g = self._usage_q()
+            start, end = self._usage_range(g)
+            try:
+                limit = int(g("limit", "50") or 50)
+            except ValueError:
+                limit = 50
+            limit = max(1, min(200, limit))
+            model_key = g("modelKey")[:1024]
+            offset = 0
+            cur = g("cursor")
+            if cur:
+                try:
+                    pad = "=" * (-len(cur) % 4)
+                    decoded = json.loads(base64.urlsafe_b64decode((cur + pad).encode("utf-8")).decode("utf-8"))
+                    offset = int(decoded.get("o") or 0)
+                    if offset < 0:
+                        raise ValueError
+                except Exception:
+                    self._send_json(400, {"ok": False, "error": "游标已失效，请刷新重试"})
+                    return
+            _usage_kick(0.0)
+            self._send_json(200, _usage_build_records(start, end, model_key, offset, limit))
+        except _UsageError as e:
+            self._send_json(502, {"ok": False, "error": str(e)[:300]})
+        except BaseException as e:
+            self._send_json(500, {"ok": False, "error": "明细读取失败: %s" % (str(e)[:200])})
+
+    def _gate_usage_snapshot(self):
+        """快照（价格页/工作区映射/写令牌）：GET /browserctl-gate/usage/snapshot"""
+        if not (self._gate_ok() or self._is_admin_call()):
+            self._send_json(401, {"ok": False, "error": "未通过验证"})
+            return
+        try:
+            _usage_kick(0.0)
+            self._send_json(200, _usage_snapshot())
+        except BaseException as e:
+            self._send_json(500, {"ok": False, "error": "快照读取失败: %s" % (str(e)[:200])})
+
+    def _gate_usage_pricing(self):
+        """价格配置：GET 读（含目录来源）；POST 保存手动覆盖并即时生效（重算在查询侧）。
+        POST 需快照下发的 x-all-usage-request-token 头（不可跨站伪造的写能力）。"""
+        if self.command == "POST":
+            if not self._gate_ok():
+                self._send_json(401, {"ok": False, "error": "未通过验证"})
+                return
+            site = (self.headers.get("Sec-Fetch-Site") or "").strip().lower()
+            if site == "cross-site":
+                self._send_json(403, {"ok": False, "error": "跨站请求被拒绝"})
+                return
+            with _usage_lock:
+                want = _usage_request_token
+            got = self.headers.get("x-all-usage-request-token") or ""
+            if not want or not got or not hmac.compare_digest(got, want):
+                self._send_json(403, {"ok": False, "error": "写令牌缺失或已轮换，请重新打开用量页"})
+                return
+            data = self._read_json_body()
+            if data is None:
+                return
+            body = data.get("pricing") if isinstance(data.get("pricing"), dict) else data
+            overrides = body.get("overrides") if isinstance(body, dict) else None
+            result, err = _usage_pricing_write(overrides, data.get("backfill") is True)
+            if err:
+                self._send_json(400, {"ok": False, "error": err})
+                return
+            self._send_json(200, result)
+            return
+        if not (self._gate_ok() or self._is_admin_call()):
+            self._send_json(401, {"ok": False, "error": "未通过验证"})
+            return
+        try:
+            _usage_kick(0.0)
+            self._send_json(200, _usage_pricing_read())
+        except BaseException as e:
+            self._send_json(500, {"ok": False, "error": "价格配置读取失败: %s" % (str(e)[:200])})
+
+    def _gate_usage_status(self):
+        """扫描进度（诊断用）：GET /browserctl-gate/usage/status"""
+        if not (self._gate_ok() or self._is_admin_call()):
+            self._send_json(401, {"ok": False, "error": "未通过验证"})
+            return
+        with _usage_lock:
+            scan = dict(_usage["scan"])
+            rows = sum(len(m) for m in _usage["rows"].values())
+            turns = sum(len(m) for m in _usage["turns"].values())
+        self._send_json(200, {"ok": True, "scan": scan, "rows": rows, "turns": turns,
+                              "sessions": len(_usage["sessions"])})
     def _gate_session_days(self):
         """会话有效期(C2):GET 读(需会话验证),POST 改(仅本机管理员,query ?days=N,1-365)。
         只影响之后新签发的会话;已在线设备要立即收紧用 kick-all。"""
@@ -8759,6 +10334,9 @@ color:#fff;text-decoration:none;font-size:14px}
             "enforce": bool((st.get("settings") or {}).get("enforce_dev_sig")),
             "devices_with_pubkey": n_pk, "sessions": len(_sessions),
             "kick_seq": st.get("gate_kick_seq") or 0,
+            # 防呆 D(2026-11-28):WS 槽位可观测(B 的饱和自愈判据同步对外,
+            # 面板/诊断一眼看到是否逼近打满)
+            "ws_active": int(_ws_active), "ws_max": int(MAX_WS_CONCURRENT),
             # 就绪度：面板据此决定「开启强制」按钮是否可点、以及提示还差几台。
             # 与开关端点共用 _sig_readiness()，避免两边口径漂移。
             "sig_readiness": _sig_readiness(),
@@ -9237,6 +10815,7 @@ def gate_serve():
                 _sysinfo_idle_tick()   # 状态面板关了(60s 无请求)就停掉常驻遥测采样
                 _process_kicks()
                 _prune_bootstrap()   # 丢弃已过期的引导链接使用计数
+                _ws_saturation_tick()   # 防呆 B:WS 槽连续打满≥5min 自动重启自愈
                 # 清理老旧会话:超过 10 分钟未收到心跳的设备自动移除
                 now = time.time()
                 stale = []
@@ -9503,6 +11082,46 @@ def _sysinfo_idle_tick():
 _SYS_PROC_START = time.time()
 
 
+# ---- 防呆 B:WS 槽饱和自愈(2026-11-28) ----
+WS_SATURATION_HEAL_AFTER = 300   # 连续打满 ≥5 分钟才判「疑似卡死」(断线泵最长 75s 超时回收,正常高峰必回落)
+WS_SELFHEAL_COOLDOWN = 3600      # 自愈后 1 小时内不再自愈(内存标志,重启归零)
+
+
+def _ws_saturation_tick():
+    """fwd housekeeping 每 2s 调一次(防呆 B,2026-11-28 §7.5)。
+
+    WS 槽连续打满 ≥5 分钟 = 泵线程卡死——正是 2026-11-28 11:28 事故根因形态:
+    镜像闸机连跑 14.5h 后 WS 槽全卡,HTTP 通、WS 全拒,面板反复「connection lost」。
+    处置:记 gate 事件 → 进程自退,看门狗重拉(与面板 gate-restart 完全同一条
+    threading.Timer + os._exit 路径;11:38 的真实重启已验证恢复路径,恢复 3 台
+    设备+32 grants)。打满计时点在 handler/proxy.py 的 _relay_ws 槽管理锁内
+    (GateHandler._ws_saturated_since),任一槽释放/占到槽即清零,「连续」语义由
+    双侧共同维护。
+
+    频控:5 分钟连续打满阈值 + 自愈后 1 小时冷却(内存标志,进程重启归零),
+    天然限频;冷却期内再次连续打满,只在冷却到期后才再触发。
+    os._exit 跳过清理可接受:state/sessions/devices 落盘都是周期性的
+    (housekeeping 条件写盘),事件在退出前同步写盘完成。
+    """
+    try:
+        sat = GateHandler._ws_saturated_since
+        if not sat:
+            return
+        now = time.time()
+        if now - sat < WS_SATURATION_HEAL_AFTER:
+            return
+        last = GateHandler._ws_selfheal_at
+        if last and now - last < WS_SELFHEAL_COOLDOWN:
+            return   # 冷却期内静默:5 分钟饱和阈值 + 1 小时冷却,天然限频
+        GateHandler._ws_selfheal_at = now
+        GateHandler._ws_saturated_since = 0.0   # 清零防退出前的重复记事件
+        _append_event("gate", "WS 槽连续打满≥5min,疑似卡死,自动重启闸机自愈")
+        print("[gate] WS 槽连续打满≥5min,疑似卡死,自动重启闸机自愈", flush=True)
+        threading.Timer(0.5, lambda: os._exit(0)).start()
+    except Exception:
+        pass
+
+
 def _gate_link_info(now):
     """闸机/链路自况,并入 /sysinfo 响应的 link 字段(2026-11-16,App 状态面板用)。
     只读 state 与内存会话表,不发网络/子进程请求;任何失败静默返回空表,不拖垮遥测端点。"""
@@ -9519,6 +11138,10 @@ def _gate_link_info(now):
             # 远程链路字节(闸机本次运行以来累计;recv=上行/收,sendall=下行/发)
             "rxBytes": _LINK_RX,
             "txBytes": _LINK_TX,
+            # 防呆 D(2026-11-28):WS 槽位可观测——面板状态页/诊断一眼看到是否
+            # 逼近打满(防呆 B 自愈判据同步对外)
+            "wsActive": int(_ws_active),
+            "wsMax": int(MAX_WS_CONCURRENT),
         }
         active = 0
         with _gate_lock:
