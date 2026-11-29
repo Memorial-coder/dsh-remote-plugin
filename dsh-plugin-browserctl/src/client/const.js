@@ -27,6 +27,10 @@ export const MS_AUTHENTICATOR_URL = 'https://www.microsoft.com/zh-cn/security/au
 export function lsGet(k) { try { return window.localStorage.getItem(k) || '' } catch (e) { return '' } }
 export function lsSet(k, v) { try { window.localStorage.setItem(k, v) } catch (e) {} }
 
+// 底部「求 star」条被关掉后记住(键带 NS:双装时正式版/测试版各记各的)。
+// 关掉 = 永久不再出现;想让它回来,清掉 localStorage 里这个键即可。
+export const STAR_ASK_KEY = 'dsh_star_ask_closed_' + NS
+
 // ---------- 顶栏「通知中心」本地水位(未登录已读判断) ----------
 // 键带 NS:双装(正式版+测试版)两份面板各记各的水位,互不干扰。
 // 值 = 最后一次打开通知列表时见过的最大 createdAt(毫秒);新于水位即视为未读。

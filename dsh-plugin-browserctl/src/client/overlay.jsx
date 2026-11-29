@@ -3,7 +3,7 @@
 // HOOK_OVERRIDE={3:tabId} 逐页签渲染,顺序即契约,绝不可重排)。
 
 import { useState, useEffect, useRef } from 'react'
-import { IS_TEST, lsGet, lsSet, msgIsSeen, API_P, VERSION } from './const.js'
+import { IS_TEST, lsGet, lsSet, msgIsSeen, API_P, VERSION, ABOUT_LINKS, STAR_ASK_KEY } from './const.js'
 import { useQr, useCountdown } from './hooks.js'
 import { Svg } from './icons.jsx'
 import { Button, BaseModal, MODAL_Z_PROMPT, MODAL_STACK } from './ui.jsx'
@@ -75,6 +75,9 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   // B2 头部收敛:「设置」弹层三分区(通用配置/关于与更新/协议与隐私)的开关 + 协议文档态
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [legalDoc, setLegalDoc] = useState(null)
+  // 底部「求 star」条是否已关掉(2026-11-29):初始态读 localStorage,关掉即永久隐藏;
+  // 想让它回来清掉 STAR_ASK_KEY 即可。追加在 hook 链尾,不动 hook#3=tab 契约。
+  const [starAskClosed, setStarAskClosed] = useState(() => lsGet(STAR_ASK_KEY) === '1')
   // 插件有新版本 → 弹提示弹窗(与「未登录提示」同款居中面板,不是横幅)
   // 不弹:清单版本永远 ≥ 正式版,对测试版弹「更新到正式版」是误导
   const pluginUpdPrompt = !!(pluginUpdatePending && open && !IS_TEST
@@ -417,6 +420,19 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
               </span>
             </Button>
           </Tooltip>
+          {/* 独立 GitHub 按钮(2026-11-29):把藏在「关于」里的仓库链接提到头部右上角,
+              一眼可见一键可达。地址与 AboutPanel 共用 ABOUT_LINKS.github,不新增第二份;
+              新标签页打开,不打断面板。 */}
+          <Tooltip label={t('githubRepo')}>
+            <Button
+              variant="ghost"
+              size="sm"
+              className="dshBrowserCtlHeaderGh"
+              aria-label={t('githubRepo')}
+              icon={Svg.github}
+              onClick={() => window.open(ABOUT_LINKS.github, '_blank', 'noopener')}
+            />
+          </Tooltip>
           <Tooltip label={t('tickets')}>
             <Button
               variant="ghost"
@@ -705,6 +721,31 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
             </>
           )}
         </div>
+        {/* 底部「求 star」条(2026-11-29):面板最下方贴底常驻,
+            文案居中、整行黄色加粗,点=打开 GitHub 仓库;右侧 × 永久关闭(按 NS 记 localStorage)。
+            关闭后整条卸载:TabBody 独立滚动,页脚消失后内容区自动补满。 */}
+        {!starAskClosed && (
+          <div className="dshBrowserCtlStarAsk" role="note">
+            <button
+              type="button"
+              className="dshBrowserCtlStarAskMain"
+              title={t('githubRepo')}
+              onClick={() => window.open(ABOUT_LINKS.github, '_blank', 'noopener')}
+            >
+              <span className="dshBrowserCtlStarAskIcon" aria-hidden="true">{Svg.star}</span>
+              <span className="dshBrowserCtlStarAskText">{t('starAsk')}</span>
+            </button>
+            <button
+              type="button"
+              className="dshBrowserCtlStarAskClose"
+              aria-label={t('starAskClose')}
+              title={t('starAskClose')}
+              onClick={() => { lsSet(STAR_ASK_KEY, '1'); setStarAskClosed(true) }}
+            >
+              <IconCloseOutlineRegular size={13} />
+            </button>
+          </div>
+        )}
       </section>
       {/* ---- B2 头部收敛:「设置」三分区(P6)----
           通用配置=ConfigPanel / 关于与更新=AboutPanel+UpdateApplyButton / 协议与隐私=LegalDialog。

@@ -82,6 +82,19 @@ export const css = `
   line-height: 17px;
   color: var(--dsw-alias-label-tertiary, var(--dshb-faint));
 }
+/* 头部收纳(2026-11-29 加 GitHub 按钮后补):标题/副标题超长一律省略号,不换行。
+   否则窄屏(手机 94vw)时标题块被挤成一列竖字,头部整行拔高到 200px+。 */
+.dshBrowserCtlHeader h1,
+.dshBrowserCtlHeader p {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* 手机窄屏:账号按钮只留人像图标(文案进 tooltip/点击弹窗),给右侧图标行腾位。 */
+@media (max-width: 560px) {
+  .dshBrowserCtlHeaderAcct { max-width: none; }
+  .dshBrowserCtlHeaderAcctLabel { display: none; }
+}
 .dshBrowserCtlStatus {
   display: flex;
   align-items: center;
@@ -242,6 +255,70 @@ export const css = `
   gap: 8px;
   flex-wrap: wrap;
   justify-content: center;
+}
+/* ---------- 底部「求 star」条(2026-11-29) ----------
+   面板最下方贴底的一条窄提示:文案居中、整行黄色加粗,点=打开 GitHub 仓库;
+   右侧 × 永久关闭。TabBody 本来就是独立滚动区(flex:1 + overflow-y:auto),
+   所以这条页脚天然常驻,内容怎么滚都在面板底边;负外边距抵消 panel 的 18px
+   内边距做成通栏,圆角取面板内圆角(16-1)。关闭后整条卸载,不留占位。
+   关闭按钮绝对定位(不占行宽),文案左右留同宽内边距 → 视觉上真正居中。 */
+.dshBrowserCtlStarAsk {
+  position: relative;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  margin: 0 -18px -18px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--dsw-alias-border-l1, var(--dshb-div));
+  border-radius: 0 0 15px 15px;
+  background: var(--dsw-alias-bg-layer-2, var(--dshb-bg));
+}
+.dshBrowserCtlStarAskMain {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 4px 34px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dsw-alias-state-warning-primary, var(--dshb-warn));
+  font: inherit;
+  font-size: 12px;
+  line-height: 17px;
+  font-weight: 600;
+  text-align: center;
+  cursor: pointer;
+}
+.dshBrowserCtlStarAskMain:hover { background: var(--dshb-soft); }
+.dshBrowserCtlStarAskIcon {
+  display: inline-flex;
+  flex: none;
+  color: var(--dsw-alias-state-warning-primary, var(--dshb-warn));
+}
+.dshBrowserCtlStarAskText { min-width: 0; }
+.dshBrowserCtlStarAskClose {
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary, var(--dshb-faint));
+  cursor: pointer;
+}
+.dshBrowserCtlStarAskClose:hover {
+  background: var(--dshb-soft);
+  color: var(--dsw-alias-label-primary, inherit);
 }
 /* ---------- 文字按钮统一软底(2026-11-25) ----------
    primitives Button 无 secondary 变体,ghost/secondary 文字按钮此前=透明底,

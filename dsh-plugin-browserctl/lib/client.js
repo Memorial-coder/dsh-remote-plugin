@@ -55,6 +55,7 @@ function lsSet(k, v) {
   } catch (e) {
   }
 }
+var STAR_ASK_KEY = "dsh_star_ask_closed_" + NS;
 var MSG_SEEN_KEY = "dsh_msg_seen_" + NS;
 function msgSeenTs() {
   const v = parseInt(lsGet(MSG_SEEN_KEY), 10);
@@ -183,6 +184,19 @@ var css = `
   font-size: 12px;
   line-height: 17px;
   color: var(--dsw-alias-label-tertiary, var(--dshb-faint));
+}
+/* \u5934\u90E8\u6536\u7EB3(2026-11-29 \u52A0 GitHub \u6309\u94AE\u540E\u8865):\u6807\u9898/\u526F\u6807\u9898\u8D85\u957F\u4E00\u5F8B\u7701\u7565\u53F7,\u4E0D\u6362\u884C\u3002
+   \u5426\u5219\u7A84\u5C4F(\u624B\u673A 94vw)\u65F6\u6807\u9898\u5757\u88AB\u6324\u6210\u4E00\u5217\u7AD6\u5B57,\u5934\u90E8\u6574\u884C\u62D4\u9AD8\u5230 200px+\u3002 */
+.dshBrowserCtlHeader h1,
+.dshBrowserCtlHeader p {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* \u624B\u673A\u7A84\u5C4F:\u8D26\u53F7\u6309\u94AE\u53EA\u7559\u4EBA\u50CF\u56FE\u6807(\u6587\u6848\u8FDB tooltip/\u70B9\u51FB\u5F39\u7A97),\u7ED9\u53F3\u4FA7\u56FE\u6807\u884C\u817E\u4F4D\u3002 */
+@media (max-width: 560px) {
+  .dshBrowserCtlHeaderAcct { max-width: none; }
+  .dshBrowserCtlHeaderAcctLabel { display: none; }
 }
 .dshBrowserCtlStatus {
   display: flex;
@@ -344,6 +358,70 @@ var css = `
   gap: 8px;
   flex-wrap: wrap;
   justify-content: center;
+}
+/* ---------- \u5E95\u90E8\u300C\u6C42 star\u300D\u6761(2026-11-29) ----------
+   \u9762\u677F\u6700\u4E0B\u65B9\u8D34\u5E95\u7684\u4E00\u6761\u7A84\u63D0\u793A:\u6587\u6848\u5C45\u4E2D\u3001\u6574\u884C\u9EC4\u8272\u52A0\u7C97,\u70B9=\u6253\u5F00 GitHub \u4ED3\u5E93;
+   \u53F3\u4FA7 \xD7 \u6C38\u4E45\u5173\u95ED\u3002TabBody \u672C\u6765\u5C31\u662F\u72EC\u7ACB\u6EDA\u52A8\u533A(flex:1 + overflow-y:auto),
+   \u6240\u4EE5\u8FD9\u6761\u9875\u811A\u5929\u7136\u5E38\u9A7B,\u5185\u5BB9\u600E\u4E48\u6EDA\u90FD\u5728\u9762\u677F\u5E95\u8FB9;\u8D1F\u5916\u8FB9\u8DDD\u62B5\u6D88 panel \u7684 18px
+   \u5185\u8FB9\u8DDD\u505A\u6210\u901A\u680F,\u5706\u89D2\u53D6\u9762\u677F\u5185\u5706\u89D2(16-1)\u3002\u5173\u95ED\u540E\u6574\u6761\u5378\u8F7D,\u4E0D\u7559\u5360\u4F4D\u3002
+   \u5173\u95ED\u6309\u94AE\u7EDD\u5BF9\u5B9A\u4F4D(\u4E0D\u5360\u884C\u5BBD),\u6587\u6848\u5DE6\u53F3\u7559\u540C\u5BBD\u5185\u8FB9\u8DDD \u2192 \u89C6\u89C9\u4E0A\u771F\u6B63\u5C45\u4E2D\u3002 */
+.dshBrowserCtlStarAsk {
+  position: relative;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  margin: 0 -18px -18px;
+  padding: 8px 10px;
+  border-top: 1px solid var(--dsw-alias-border-l1, var(--dshb-div));
+  border-radius: 0 0 15px 15px;
+  background: var(--dsw-alias-bg-layer-2, var(--dshb-bg));
+}
+.dshBrowserCtlStarAskMain {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 4px 34px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--dsw-alias-state-warning-primary, var(--dshb-warn));
+  font: inherit;
+  font-size: 12px;
+  line-height: 17px;
+  font-weight: 600;
+  text-align: center;
+  cursor: pointer;
+}
+.dshBrowserCtlStarAskMain:hover { background: var(--dshb-soft); }
+.dshBrowserCtlStarAskIcon {
+  display: inline-flex;
+  flex: none;
+  color: var(--dsw-alias-state-warning-primary, var(--dshb-warn));
+}
+.dshBrowserCtlStarAskText { min-width: 0; }
+.dshBrowserCtlStarAskClose {
+  position: absolute;
+  top: 50%;
+  right: 10px;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary, var(--dshb-faint));
+  cursor: pointer;
+}
+.dshBrowserCtlStarAskClose:hover {
+  background: var(--dshb-soft);
+  color: var(--dsw-alias-label-primary, inherit);
 }
 /* ---------- \u6587\u5B57\u6309\u94AE\u7EDF\u4E00\u8F6F\u5E95(2026-11-25) ----------
    primitives Button \u65E0 secondary \u53D8\u4F53,ghost/secondary \u6587\u5B57\u6309\u94AE\u6B64\u524D=\u900F\u660E\u5E95,
@@ -2135,7 +2213,12 @@ var Svg = {
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", { d: "M3.5 19.5a5.5 5.5 0 0 1 11 0" }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", { cx: "16.5", cy: "9.5", r: "2.6" }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", { d: "M15.5 14.6a4.8 4.8 0 0 1 5 4.9" })
-  ] })
+  ] }),
+  // GitHub 品牌标记(实心,头部按钮专用):viewBox 24 不变,路径占满 2..22,
+  // 视觉比描边图标更"满",头部 14px 渲染刚好;去掉通用外边距与头部其它小图标对齐
+  github: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("svg", { ...svgProps, style: { ...svgProps.style, marginRight: 0 }, fill: "currentColor", stroke: "none", children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", { d: "M12 2C6.48 2 2 6.58 2 12.23c0 4.52 2.87 8.35 6.84 9.7.5.1.68-.22.68-.49 0-.24-.01-1.03-.01-1.87-2.78.62-3.37-1.2-3.37-1.2-.45-1.19-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.05 1.53 1.05.89 1.57 2.34 1.12 2.91.86.09-.66.35-1.12.63-1.38-2.22-.26-4.56-1.14-4.56-5.07 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05a9.4 9.4 0 0 1 2.5-.34c.85 0 1.71.12 2.5.34 1.91-1.33 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.94-2.34 4.8-4.57 5.06.36.32.68.94.68 1.9 0 1.37-.01 2.47-.01 2.81 0 .27.18.59.69.49A10.23 10.23 0 0 0 22 12.23C22 6.58 17.52 2 12 2z" }) }),
+  // 星标(求 star 条装饰):实心五角星,跟当前文字色(黄)走(替代 emoji「⭐」,各端渲染一致)
+  star: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("svg", { ...svgProps, style: { ...svgProps.style, marginRight: 0 }, fill: "currentColor", stroke: "none", children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", { d: "M12 2.7 14.9 8.6 21.4 9.5 16.7 14.1 17.8 20.5 12 17.5 6.2 20.5 7.3 14.1 2.6 9.5 9.1 8.6z" }) })
 };
 function CtlIcon({ size = 16 }) {
   return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
@@ -5233,6 +5316,7 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   const [stopConfirm, setStopConfirm] = (0, import_react18.useState)(false);
   const [settingsOpen, setSettingsOpen] = (0, import_react18.useState)(false);
   const [legalDoc, setLegalDoc] = (0, import_react18.useState)(null);
+  const [starAskClosed, setStarAskClosed] = (0, import_react18.useState)(() => lsGet(STAR_ASK_KEY) === "1");
   const pluginUpdPrompt = !!(pluginUpdatePending && open && !IS_TEST && (!updateInfo || updPromptClosed !== String(updateInfo.latest)));
   const pluginUpdNotes = (updateInfo && Array.isArray(updateInfo.notes) ? updateInfo.notes : []).slice(0, 3);
   const pluginUpdUrl = updateInfo && updateInfo.downloadUrl || "";
@@ -5567,6 +5651,17 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
             ]
           }
         ) }),
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(import_dsh_client_ui_primitives5.Tooltip, { label: t("githubRepo"), children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+          Button,
+          {
+            variant: "ghost",
+            size: "sm",
+            className: "dshBrowserCtlHeaderGh",
+            "aria-label": t("githubRepo"),
+            icon: Svg.github,
+            onClick: () => window.open(ABOUT_LINKS.github, "_blank", "noopener")
+          }
+        ) }),
         /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(import_dsh_client_ui_primitives5.Tooltip, { label: t("tickets"), children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
           Button,
           {
@@ -5823,6 +5918,35 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
           /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(SysinfoCard, { t }),
           /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(LogCard, { t, reloadToken })
         ] })
+      ] }),
+      !starAskClosed && /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "dshBrowserCtlStarAsk", role: "note", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
+          "button",
+          {
+            type: "button",
+            className: "dshBrowserCtlStarAskMain",
+            title: t("githubRepo"),
+            onClick: () => window.open(ABOUT_LINKS.github, "_blank", "noopener"),
+            children: [
+              /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "dshBrowserCtlStarAskIcon", "aria-hidden": "true", children: Svg.star }),
+              /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "dshBrowserCtlStarAskText", children: t("starAsk") })
+            ]
+          }
+        ),
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
+          "button",
+          {
+            type: "button",
+            className: "dshBrowserCtlStarAskClose",
+            "aria-label": t("starAskClose"),
+            title: t("starAskClose"),
+            onClick: () => {
+              lsSet(STAR_ASK_KEY, "1");
+              setStarAskClosed(true);
+            },
+            children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(import_dsh_client_ui_primitives5.IconCloseOutlineRegular, { size: 13 })
+          }
+        )
       ] })
     ] }),
     settingsOpen && /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(BaseModal, { t, title: t("settingsTitle"), onClose: () => setSettingsOpen(false), className: "dshBrowserCtlPanelNested", children: [
@@ -6026,6 +6150,7 @@ var zh_default = {
     durLess1Min: "\u4E0D\u5230 1 \u5206\u949F",
     durMin: "{n} \u5206\u949F",
     durSec: "{n} \u79D2",
+    githubRepo: "GitHub \u4ED3\u5E93",
     histByDevice: "\u6309\u8BBE\u5907",
     histCount: "\u5171 {n} \u53F0",
     histEmpty: "\u6682\u65E0\u5386\u53F2\u8BBE\u5907",
@@ -6242,6 +6367,8 @@ var zh_default = {
     sigSwitchLabel: "\u5F00\u542F\u5F3A\u5236\u6821\u9A8C",
     sigTitle: "\u5F3A\u5236\u8BBE\u5907\u7B7E\u540D",
     sigYes: "\u786E\u8BA4\u5F00\u542F",
+    starAsk: "\u5982\u679C\u4F60\u89C9\u5F97\u672C\u9879\u76EE\u6709\u6240\u5E2E\u52A9\uFF0C\u4E00\u9897 Star\uFF0C\u4FBF\u662F\u5BF9\u5F00\u53D1\u8005\u6700\u597D\u7684\u8BA4\u53EF\uFF01",
+    starAskClose: "\u5173\u95ED\u8FD9\u6761\u6D88\u606F",
     startCtl: "\u5F00\u59CB\u63A7\u5236",
     startFailed: "\u542F\u52A8\u5931\u8D25:",
     startTimeout: "\u672C\u673A\u95F8\u673A(127.0.0.1:3080)\u5728 30 \u79D2\u5185\u6CA1\u6709\u5C31\u7EEA\u3002\n\u8BF7\u67E5\u770B kit \u76EE\u5F55\u4E0B\u7684 browserctl_start.log \u4E0E browserctl_fwd.log;\n\u6700\u5E38\u89C1\u539F\u56E0\u662F\u5B89\u5168\u8F6F\u4EF6\u62E6\u622A frpc.exe(\u8BE6\u89C1 INSTALL.md \u5E38\u89C1\u95EE\u9898\u7B2C 1 \u6761)\u3002",
@@ -6435,6 +6562,7 @@ var en_default = {
     durLess1Min: "under 1 min",
     durMin: "{n} min",
     durSec: "{n} s",
+    githubRepo: "GitHub repository",
     histByDevice: "by device",
     histCount: "{n} total",
     histEmpty: "No device history yet",
@@ -6651,6 +6779,8 @@ var en_default = {
     sigSwitchLabel: "Enable enforcement",
     sigTitle: "Enforce device signatures",
     sigYes: "Confirm",
+    starAsk: "If you find this project helpful, a Star is the best recognition for the developer!",
+    starAskClose: "Dismiss this message",
     startCtl: "Start control",
     startFailed: "Start failed:",
     startTimeout: "The local gate (127.0.0.1:3080) was not ready within 30 seconds.\nCheck browserctl_start.log and browserctl_fwd.log in the kit folder;\nthe most common cause is antivirus software blocking frpc.exe (see INSTALL.md FAQ #1).",
