@@ -1415,7 +1415,19 @@ function ensure(){
     mask.addEventListener('click',function(e){ if(e.target===mask) closeP(); });
     mask.querySelector('.px').addEventListener('click',closeP);
     mask.querySelector('.pmore').addEventListener('click',function(e){
-      e.stopPropagation(); menuEl.classList.toggle('open'); });
+      e.stopPropagation();
+      if (menuEl.classList.contains('open')) { menuEl.classList.remove('open'); return; }
+      /* 2026-11-30 用户反馈：菜单原来固定 right:10px/top:52px，会弹到屏幕最顶上，
+         离面板头部那个 ⋯ 按钮十万八千里。改为每次打开时按按钮 rect 现场定位，
+         锚定在 ⋯ 按钮正下方、右对齐（sheet 定宽居中时按钮位置随视口算）。 */
+      try{
+        var r=this.getBoundingClientRect();
+        menuEl.style.top=Math.round(r.bottom+6)+'px';
+        var vw=document.documentElement.clientWidth||window.innerWidth||0;
+        menuEl.style.right=Math.max(8,Math.round(vw-r.right))+'px';
+      }catch(e2){}
+      menuEl.classList.add('open');
+    });
     document.addEventListener('click',function(e){
       if(menuEl&&menuEl.classList.contains('open')&&!menuEl.contains(e.target)) menuEl.classList.remove('open'); });
     menuEl.addEventListener('click',function(e){
@@ -1487,7 +1499,10 @@ function renderSys(d,lat){
    +'<div class="d">处理器占用</div></div>'
    +'<div class="stat"><div class="lb"><span class="ic o">'+SVG.mem+'</span>内存</div>'
    +'<div class="v">'+(memP==null?'—':Math.round(memP)+'<small>%</small>')+'</div>'
-   +'<div class="d">'+esc(fmtBytes(g.memTotal-g.memFree))+' / '+esc(fmtBytes(g.memTotal))+'</div></div>'
+   /* 2026-11-30:Win32_OperatingSystem 内存单位是 KB,此前 fmtBytes 漏乘 1024,
+      15.7 GB 一直显示成「15.7 MB」(App 截图实锤);App 原生面板已同批修正。 */
+   +'<div class="d">'+(g.memTotal&&g.memFree!=null
+      ?esc(fmtBytes((g.memTotal-g.memFree)*1024))+' / '+esc(fmtBytes(g.memTotal*1024)):'—')+'</div></div>'
    +'<div class="stat"><div class="lb"><span class="ic k">'+SVG.gpu+'</span>显卡</div>'
    +'<div class="v">'+(g.gpu==null?'—':Math.round(g.gpu)+'<small>%</small>')+'</div>'
    +'<div class="d">'+esc(fmtBytes(g.gpuMem))+' 专用显存</div></div>'
@@ -2219,6 +2234,13 @@ function hardReload(){
   }).catch(function(){}).then(go,go);
 }
 window.__dshSysToggle=function(){ if(opened) closeP(); else openP(); };
+/* 2026-11-30:App 原生状态面板(SysPanelSheet)的「用量/取文件」页签经此直开对应页签
+   (只展开不 toggle;App 原生面板自己兜了「状态」页签,网页面板专职这两个重页签)。 */
+window.__dshSysOpen=function(t){
+  ensure();
+  if(!opened){ opened=true; mask.classList.add('open'); }
+  setTab((t==='u'||t==='f')?t:'sys');
+};
 }catch(e){}
 })();"""
 _SYS_PANEL_TAG = b'<script>' + _SYS_PANEL_JS.encode('utf-8') + b'</script>'
@@ -5100,6 +5122,7 @@ def _process_kicks():
 # 数据落盘 browserctl_usage.json（运行态，已 gitignore；增量扫描按会话 lastSeq 续传）。
 
 import datetime as _dt
+import urllib.request as _urlreq  # noqa: F401  (模块自持:不依赖宿主块已 import urllib.request)
 from decimal import Decimal as _Dec, ROUND_HALF_UP as _RD
 
 USAGE_DATA_FILE = HERE / "browserctl_usage.json"
@@ -5114,6 +5137,24 @@ USAGE_RPC_TIMEOUT = 90
 USAGE_COST_SCHEMA_VERSION = 1
 USAGE_UNKNOWN_MODEL = "未知模型（历史记录缺少路由）"
 USAGE_MODELS_DEV_URL = "https://models.dev/api.json"
+# 官方 vendor 前缀→目录 provider 映射(照搬原插件 OFFICIAL_PROVIDER_RULES):
+# 供应商镜像(nano-gpt/nearai/...)对同一模型挂着不同价目,按官方 vendor 过滤后才唯一。
+USAGE_OFFICIAL_PROVIDER_RULES = [
+    (("gpt-", "o1", "o3", "o4", "o5"), ("openai",)),
+    (("claude-",), ("anthropic",)),
+    (("gemini-", "gemma-"), ("google",)),
+    (("grok-",), ("xai",)),
+    (("deepseek-",), ("deepseek", "deepseek-official")),
+    (("kimi-", "moonshot-"), ("moonshotai", "moonshot")),
+    (("qwen",), ("qwen", "alibaba")),
+    (("glm-", "chatglm-"), ("zai", "zhipuai", "zhipu")),
+    (("minimax-",), ("minimax",)),
+    (("mistral-", "mixtral-"), ("mistral",)),
+    (("llama-", "meta-llama"), ("meta",)),
+    (("command-",), ("cohere",)),
+    (("jamba-",), ("ai21",)),
+    (("ernie-",), ("baidu",)),
+]
 
 _usage_lock = threading.RLock()
 _usage_scan_wake = threading.Event()
@@ -5729,26 +5770,54 @@ def _usage_catalog_ensure_async():
     threading.Thread(target=_fetch, name="bc-usage-catalog", daemon=True).start()
 
 
+def _usage_official_providers(candidates):
+    """模型 id → 官方 vendor provider 集合(规则见 USAGE_OFFICIAL_PROVIDER_RULES)。"""
+    provs = set()
+    for cand in candidates:
+        c = (cand or "").strip().lower()
+        if not c:
+            continue
+        for prefixes, providers in USAGE_OFFICIAL_PROVIDER_RULES:
+            for prefix in prefixes:
+                if c.startswith(prefix):
+                    provs.update(providers)
+                    break
+    return provs
+
+
 def _usage_resolve_price(identity):
     """照搬原插件 resolvePricing 的主干口径：手动覆盖 > 目录精确 > 目录前缀；
     多个不同价目并判 ambiguous（宁可不定也不猜）。"""
-    key = identity.get("k") if isinstance(identity, dict) else json.dumps(identity, ensure_ascii=False)
+    key = None
+    if isinstance(identity, dict):
+        key = identity.get("k")
+        if not key:
+            key = json.dumps(identity, ensure_ascii=False, sort_keys=True)
+    else:
+        key = json.dumps(identity, ensure_ascii=False, sort_keys=True)
     with _usage_lock:
         hit = _usage_price_cache.get(key)
     if hit is not None:
         return hit
     candidates = []
     for v in (identity.get("am"), identity.get("rm")) if isinstance(identity, dict) else ():
-        if isinstance(v, str) and v.strip() and v.strip() not in candidates:
-            candidates.append(v.strip())
+        if isinstance(v, str) and v.strip():
+            nv = v.strip().lower()
+            if nv not in candidates:
+                candidates.append(nv)
     if not candidates and isinstance(identity, dict):
         label = identity.get("l") or ""
         if " / " in label:
-            tail = label.split(" / ", 1)[1].strip()
+            tail = label.split(" / ", 1)[1].strip().lower()
             if tail:
                 candidates.append(tail)
     if not candidates:
         candidates = [identity.get("l") or USAGE_UNKNOWN_MODEL] if isinstance(identity, dict) else [USAGE_UNKNOWN_MODEL]
+    # 目录侧 id 常带点分版本号差异(.5 与 -5 同族),补一族点号替换候选
+    dotted = [c.replace(".", "-") for c in candidates if "." in c]
+    for c in dotted:
+        if c not in candidates:
+            candidates.append(c)
 
     def rate_text(r):
         return json.dumps([str(r["input"]), str(r["output"]), str(r["cacheRead"]), str(r["cacheWrite"])])
@@ -5761,8 +5830,9 @@ def _usage_resolve_price(identity):
         for ov in overrides:
             if not isinstance(ov, dict):
                 continue
-            mid = str(ov.get("modelId") or "")
-            if mid != cand and mid.rsplit("/", 1)[-1] != cand.rsplit("/", 1)[-1]:
+            mid = str(ov.get("modelId") or "").strip()
+            mid_l = mid.lower()
+            if mid_l != cand and mid_l.rsplit("/", 1)[-1] != cand.rsplit("/", 1)[-1]:
                 continue
             rates = _usage_rate_set(ov)
             if rates is None:
@@ -5774,22 +5844,40 @@ def _usage_resolve_price(identity):
             break
         if resolved:
             break
-    # ② 目录：精确 id，再前缀(id+ '-')；官方 provider 名义上的条目全部视为候选
+    # ② 目录：精确 id，再前缀(id+ '-')；先按官方 vendor 过滤(供应商镜像同 id 不同价
+    #    目的歧义由官方 vendor 唯一化),官方规则没覆盖的模型才退回全量 provider 池。
     if resolved is None:
         with _usage_lock:
             entries = _usage["catalog"].get("entries") or []
+        official = _usage_official_providers(candidates)
         exact_by_id = {}
         for e in entries:
             exact_by_id.setdefault(e.get("id"), []).append(e)
-        for cand in candidates:
+
+        def pick_pool(cand):
             pool = list(exact_by_id.get(cand) or [])
-            prefix_ids = set()
-            for e in entries:
-                eid = e.get("id") or ""
-                if eid.startswith(cand + "-"):
-                    prefix_ids.add(eid)
-            if prefix_ids and not pool:
-                pool = [e for e in entries if (e.get("id") or "") in prefix_ids]
+            if not pool:
+                prefix_ids = set()
+                for e in entries:
+                    eid = e.get("id") or ""
+                    if eid.startswith(cand + "-"):
+                        prefix_ids.add(eid)
+                if prefix_ids:
+                    pool = [e for e in entries if (e.get("id") or "") in prefix_ids]
+            # 0 元「coding-plan」套餐挂牌不是计量单价,只会在歧义判定里投噪音票;
+            # 全 0 价目剔除,除非剔除后一格不剩。
+            nonzero = [e for e in pool if not (_Dec(e["i"]) == 0 and _Dec(e["o"]) == 0
+                                               and _Dec(e["cr"]) == 0 and _Dec(e["cw"]) == 0)]
+            if nonzero:
+                pool = nonzero
+            if official:
+                filtered = [e for e in pool if str(e.get("p") or "").lower() in official]
+                if filtered:
+                    return filtered
+            return pool
+
+        for cand in candidates:
+            pool = pick_pool(cand)
             if not pool:
                 continue
             same = {}
@@ -5937,6 +6025,15 @@ def _usage_valid_date(s):
 def _usage_build_query(start, end):
     """聚合区间 [start,end]（本地日期）。热路径全量扫行，成本解析按 identity 缓存。"""
     _usage_catalog_ensure_async()
+    # 目录还没到位时稍等片刻(冷启动首屏就有价,而不是全 0),最多 4s,超时照常返回
+    with _usage_lock:
+        have_catalog = bool(_usage["catalog"].get("entries"))
+    if not have_catalog:
+        for _ in range(8):
+            time.sleep(0.5)
+            with _usage_lock:
+                if _usage["catalog"].get("entries"):
+                    break
     same_day = (start == end)
     today = _usage_today()
     hour_now = _usage_hour_of(int(time.time() * 1000)) if same_day and start == today else 23
@@ -8462,8 +8559,13 @@ color:#fff;text-decoration:none;font-size:14px}
         # kind 参数让 App 扫码时能识别这张码是「临时配对」还是「长期配对」:
         # pair      → 一次性会话(App 不保存 Cookie,关掉需重扫)
         # long_pair → 登记设备,App 保存 Cookie,下次免扫码直连
-        return ("https://%s/p/%d/browserctl-gate/pair/claim?g=%s&kind=%s"
-                % (public_host(), port, grant, kind))
+        # 实例标识(2026-11-29 防呆):同一账号可能有多个闸机副本同时在线(如
+        # 生产位 3080 + 工作区测试 3081),服务器注册表按 uid 只登记一个端口,
+        # claim 可能被路由到另一台副本——那台没有这个 grant,旧逻辑只会回
+        # "配对链接已失效"误导用户反复重扫。把生成机的 remote_port 写进 URL,
+        # claim 侧就能明确回 wrong_instance(见 _gate_pair_claim)。
+        return ("https://%s/p/%d/browserctl-gate/pair/claim?g=%s&kind=%s&inst=%d"
+                % (public_host(), port, grant, kind, port))
 
     def _gate_pair_create(self):
         if not self._is_admin_call():
@@ -8480,6 +8582,11 @@ color:#fff;text-decoration:none;font-size:14px}
             uses = int((q.get("uses") or ["1"])[0])
         except Exception:
             long_pair = False
+        # 本机实例标识(2026-11-29):面板卡片可展示,方便和 App 报错里的实例对照
+        try:
+            inst = int((read_state() or {}).get("remote_port") or 0)
+        except Exception:
+            inst = 0
         if long_pair:
             grant = pair_create_long()
             try:
@@ -8489,7 +8596,8 @@ color:#fff;text-decoration:none;font-size:14px}
                 return
             self._send_json(200, {"ok": True, "url": url,
                                   "ttl": LONG_PAIR_GRANT_TTL, "long": True,
-                                  "uses": 1, "remaining": 1, "grant": grant, "kind": "long_pair"})
+                                  "uses": 1, "remaining": 1, "grant": grant, "kind": "long_pair",
+                                  "inst": inst})
             return
         grant = pair_create(uses=uses)
         try:
@@ -8499,7 +8607,8 @@ color:#fff;text-decoration:none;font-size:14px}
             return
         self._send_json(200, {"ok": True, "url": url,
                               "ttl": PAIR_GRANT_TTL, "uses": uses,
-                              "remaining": uses, "grant": grant, "kind": "pair"})
+                              "remaining": uses, "grant": grant, "kind": "pair",
+                              "inst": inst})
 
     def _gate_pair_status(self):
         """查询配对码剩余次数(本地面板轮询:检测到有人扫码 → 自动换码)。"""
@@ -8589,7 +8698,12 @@ color:#fff;text-decoration:none;font-size:14px}
 
     def _gate_pair_claim(self):
         if not claim_allowed(self._client_ip()):
-            self._send_json(429, {"ok": False, "error": "尝试过于频繁,请稍后再试"})
+            # 2026-11-29 防呆:限流也要能被 App 区分(避免被误报成"二维码过期"),
+            # 并记一条事件——每次扫码被拒都该在事件页签留痕。
+            _append_event("pair", "claim 拒绝 code=too_many_attempts ip=%s"
+                          % self._mask_ip(self._client_ip()))
+            self._send_json(429, {"ok": False, "error": "尝试过于频繁,请稍后再试"},
+                            headers=[("X-Gate-Claim-Err", "too_many_attempts")])
             return
         # 解析 ?g=
         from urllib.parse import urlsplit, parse_qs
@@ -8606,6 +8720,11 @@ color:#fff;text-decoration:none;font-size:14px}
             _rec = _grants.get(grant)
             if _rec is not None:
                 kind = _rec.get("kind", "pair")
+        # 实例防呆(2026-11-29):必须在 pair_claim 之前判——pair_claim 是"先删后验",
+        # 一旦消费 grant 就没了。码里的 inst=<生成机 remote_port> 与本机不符时
+        # 说明它属于另一台闸机副本,直接拒绝且**不消费**(那张码在它的机器上仍然有效)。
+        if self._claim_wrong_instance(query):
+            return
         # 幂等重试（2026-11-24）：手机弱网丢响应后会重试同一个 ?g=。
         # 命中回执 = 同一 devid 上一次真的领取成功过，直接放行，
         # 不再报「链接已失效」把用户赶去重扫二维码（kb/06 反复出现的投诉）。
@@ -8629,9 +8748,8 @@ color:#fff;text-decoration:none;font-size:14px}
             if grant and self._gate_claim_idem_pass(
                     (query.get("kind") or [""])[0], _devid_q):
                 return
-            self._send(403, self.PAIR_PAGE % ("配对链接已失效",
-                                              "链接是一次性的,有效期内只能使用一次。请在电脑端重新生成配对二维码。", ""),
-                       )
+            self._claim_deny(403, "expired_or_used", "配对链接已失效",
+                             "链接是一次性的,有效期内只能使用一次。请在电脑端重新生成配对二维码。")
             return
         if kind == "long_pair":
             # 手机 App 长期配对:用户在本机 DSH 面板上主动授权 → 直接登记设备会话
@@ -8641,6 +8759,68 @@ color:#fff;text-decoration:none;font-size:14px}
         # 临时配对(浏览器):30 天 remember-me Cookie 进面板。
         # 临时配对被手机 App 扫到:只发 1 小时短时 Cookie,防止被 App 长期占用。
         self._issue_cookie_and_redirect(session_only=self._is_app_ua())
+
+    def _claim_wrong_instance(self, query):
+        """claim 实例防呆(2026-11-29):码里的 inst 与本机 remote_port 不符时,
+        记事件 + 回 wrong_instance 并返回 True;inst 缺失(历史码)或匹配返回 False。"""
+        try:
+            inst_q = (query.get("inst") or [""])[0].strip()
+        except Exception:
+            inst_q = ""
+        if not inst_q:
+            return False
+        own = 0
+        try:
+            own = int((read_state() or {}).get("remote_port") or 0)
+        except Exception:
+            own = 0
+        if own <= 0:
+            return False
+        try:
+            inst_n = int(inst_q)
+        except Exception:
+            inst_n = -1
+        if inst_n == own:
+            return False
+        self._claim_deny(403, "wrong_instance", "不是这台电脑的配对码",
+                         "这张码由另一台闸机实例(端口 %s)生成,本机是 %s。"
+                         "请回到要连接的那台电脑重新生成二维码,再扫一次。"
+                         % (inst_q, own))
+        return True
+
+    def _mask_ip(self, ip):
+        """事件日志里的 IP 打码:保留前两段,后两段 x(与知识库脱敏口径一致)。"""
+        try:
+            parts = str(ip or "").split(".")
+            if len(parts) == 4:
+                return ".".join(parts[:2] + ["x", "x"])
+        except Exception:
+            pass
+        return str(ip or "")
+
+    def _claim_deny(self, code, err_code, title, detail):
+        """claim 拒绝统一出口(2026-11-29 防呆):事件留痕 + 拒绝页 + 错误码头。
+
+        事件只放 grant 前 4 位与打码 IP,不把可用凭据/真实地址写进 events.json;
+        X-Gate-Claim-Err 给 App 做分档文案,旧客户端忽略该头即可。"""
+        try:
+            from urllib.parse import urlsplit, parse_qs
+            q = parse_qs(urlsplit(self.path).query)
+            grant = (q.get("g") or [""])[0]
+            inst_q = (q.get("inst") or [""])[0]
+            own = 0
+            try:
+                own = int((read_state() or {}).get("remote_port") or 0)
+            except Exception:
+                own = 0
+            _append_event("pair", "claim 拒绝 code=%s grant=%s… inst=%s 本机=%s ip=%s ua=%s"
+                          % (err_code, (grant or "")[:4], inst_q or "-", own or "-",
+                             self._mask_ip(self._client_ip()),
+                             (self.headers.get("User-Agent") or "")[:36]))
+        except BaseException:
+            pass
+        self._send(code, self.PAIR_PAGE % (title, detail, ""),
+                   headers=[("X-Gate-Claim-Err", err_code)])
 
     def _gate_claim_idem_pass(self, kind_hint, devid_q):
         """防呆 A(2026-11-28,§7.5):claim 撞已消费 grant + 请求自带有效 bc-gate
@@ -8783,7 +8963,8 @@ color:#fff;text-decoration:none;font-size:14px}
         st = gate_state()
         link_secret = st.get("link_secret")
         if not link_secret:
-            self._send(403, self.PAIR_PAGE % ("未初始化", "缺少链接密钥;请在电脑端运行 browserctl.py nginx", ""))
+            self._send(403, self.PAIR_PAGE % ("未初始化", "缺少链接密钥;请在电脑端运行 browserctl.py nginx", ""),
+                       headers=[("X-Gate-Claim-Err", "not_initialized")])
             return
         try:
             query = parse_qs(urlsplit(self.path).query)
@@ -8796,7 +8977,8 @@ color:#fff;text-decoration:none;font-size:14px}
         payload = verify_bootstrap_token(link_secret, token)
         if payload is None:
             self._send(403, self.PAIR_PAGE % ("链接无效或已过期",
-                                              "引导链接有有效期(默认 24 小时);请在电脑端重新生成二维码。", ""))
+                                              "引导链接有有效期(默认 24 小时);请在电脑端重新生成二维码。", ""),
+                       headers=[("X-Gate-Claim-Err", "link_invalid")])
             return
         # 使用次数限制:旧 token 没有 u 字段时按"单次"处理(宁可收紧,不可放松)。
         try:
@@ -8808,7 +8990,8 @@ color:#fff;text-decoration:none;font-size:14px}
         if not ok:
             self._send(403, self.PAIR_PAGE % (
                 "链接已用完",
-                "该引导链接最多可用 %d 次(已用 %d 次);请在电脑端重新生成。" % (limit, used), ""))
+                "该引导链接最多可用 %d 次(已用 %d 次);请在电脑端重新生成。" % (limit, used), ""),
+                headers=[("X-Gate-Claim-Err", "link_invalid")])
             return
         self._issue_cookie_and_redirect()
 
