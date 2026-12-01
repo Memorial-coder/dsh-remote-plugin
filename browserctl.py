@@ -766,6 +766,447 @@ PWA_MANIFEST = """{
 # iOS 重新点开图标又常是冻结恢复旧页面而非重新加载,隐藏状态会被一直带走。
 # 所以隐藏不是永久的:切回前台(visibilitychange)或 pageshow(persisted) 自动恢复显示。
 # 返回逻辑 = history.back();若 900ms 后仍停留在本页(无历史可退)则兜底跳官网 /app。
+# ---- 旧内核兼容层(2026-12-01,工单 T-20261130-0fefbe / c4d0c8) ----
+# 内容 = shared/bc-polyfill.js 逐字副本(docs/tools/check_polyfill_sync.py 校验)。
+# 为什么它必须最先注入:DSH 2.0.24-next 的连接层(@deepseek-ai/dsh-api-gateway)
+# 直接用 AbortSignal.any(Chrome 116)/Promise.withResolvers(Chrome 119),而页面里
+# 更早的执行点有两处——body 收尾前的内联 boot-ready 脚本、head 里 parser-blocking
+# 的 /plugins/?? 组合包——所以任何 client 插件形式的 polyfill 都来不及。华为 ArkWeb
+# (UA 自报 Chrome/114)这类旧内核一进面板就抛 TypeError,事件流建不起来 -> 无限重连
+# + 自动整页重载,用户看到的就是「没法连接 / 显示有问题」。
+# 与 App 侧 ShimInjector 注入同一份,靠 window.__bcPolyfill 幂等,重复注入无害。
+_BC_POLYFILL_JS = r"""
+/* bc-polyfill.js — 旧内核兼容层（Chromium < 119 / Safari < 17.4），2026-12-01。
+ *
+ * 为什么需要它：DSH 2.0.24-next 的 @deepseek-ai/dsh-api-gateway 客户端在**连接层**
+ * 直接调用 Promise.withResolvers（Chrome 119）和 AbortSignal.any（Chrome 116）。
+ * 华为 / 荣耀 ArkWeb（UA 自报 Chrome/114.0.5735.196）、长期未升级的 Android System
+ * WebView、iOS 17.4 之前的 Safari 进远控页就会抛
+ *   TypeError: AbortSignal.any is not a function
+ *   TypeError: Promise.withResolvers is not a function
+ * 前者让远端事件流永远建不起来 → [connection] connection lost 无限重试 →
+ * 「回前台重连卡死，两轮复查无恢复，已自动重载兜底」→ 整页重载死循环，
+ * 用户看到的就是「没法连接 / 显示有问题」（工单 T-20261130-0fefbe / T-20261130-c4d0c8）。
+ *
+ * 为什么必须注入在**文档最前面**：出错的两个位置
+ *   1) dsh-host-webserver 在 body 收尾前塞的内联脚本
+ *      (globalThis.__DSH_BOOT_READY__ ??= Promise.withResolvers()).resolve()
+ *   2) <head> 里 parser-blocking 的 /plugins/?? 组合包
+ * 都早于任何 client 插件执行，所以 dsh-plugin-js-polyfills 这类插件永远来不及。
+ * 注入点只有两处能赢：App 的 ShimInjector（<head> 之后）与闸机的 _inject_pwa_tags。
+ *
+ * 嵌入约定（改本文件前先读）：
+ *   - 本文件被逐字嵌入 mobile/.../BcPolyfill.java 的文本块与 gate/inject_html.py 的
+ *     字面量，**禁止出现反斜杠字符**（Java 文本块会当转义符，编译直接炸），
+ *     **禁止出现脚本闭合标签的尖括号序列**（会把注入用的 script 元素提前截断）。
+ *     字符串换行一律用 String.fromCharCode(10)。
+ *   - 语法保持 ES5（var / function），不用箭头函数 / 模板字符串 / class，
+ *     以便连更老的内核也能安全解析。
+ *   - 全部特性检测：新内核上一个原型都不碰，完全 inert。
+ *   - pdf.js 的预览 Worker 是 new Blob([pdf.worker 源, marker]) 拼出来的独立 realm，
+ *     这里沿用 dsh-plugin-js-polyfills 的办法：真打了补丁才包一层 Blob，把同一份
+ *     bcPatch 源码前置进带 dsh-pdf-worker-ready 标记的 Blob。
+ *
+ * 用 python docs/tools/check_polyfill_sync.py 校验两份嵌入副本与本文件一致。
+ */
+(function () {
+  'use strict';
+  if (window.__bcPolyfill) return;
+  window.__bcPolyfill = 1;
+
+  /* 只在 realm 无关的全局上工作：这段源码还会被塞进 pdf.js 的 Worker Blob，
+     所以绝不能引用 window / document / location。 */
+  function bcPatch() {
+    var needs = false;
+
+    function def(target, name, value) {
+      try {
+        Object.defineProperty(target, name, {
+          value: value, writable: true, configurable: true, enumerable: false
+        });
+      } catch (e) {
+        try { target[name] = value; } catch (e2) {}
+      }
+    }
+
+    function each(iterable, fn) {
+      if (iterable == null) return;
+      if (typeof iterable[Symbol.iterator] === 'function') {
+        for (var it = iterable[Symbol.iterator](), st = it.next(); !st.done; st = it.next()) fn(st.value);
+        return;
+      }
+      for (var i = 0; i < iterable.length; i++) fn(iterable[i]);
+    }
+
+    /* ---- 连接层两个致命缺口的本体 ---- */
+    if (typeof Promise === 'function' && typeof Promise.withResolvers !== 'function') {
+      def(Promise, 'withResolvers', function withResolvers() {
+        var out = {};
+        out.promise = new Promise(function (resolve, reject) {
+          out.resolve = resolve;
+          out.reject = reject;
+        });
+        return out;
+      });
+      needs = true;
+    }
+    if (typeof Promise === 'function' && typeof Promise.try !== 'function') {
+      def(Promise, 'try', function (fn) {
+        var args = Array.prototype.slice.call(arguments, 1);
+        return new Promise(function (resolve) { resolve(fn.apply(undefined, args)); });
+      });
+      needs = true;
+    }
+    if (typeof AbortSignal === 'function' && typeof AbortSignal.any !== 'function') {
+      def(AbortSignal, 'any', function any(signals) {
+        var out = new AbortController();
+        var list = [];
+        each(signals, function (s) { if (s) list.push(s); });
+        for (var i = 0; i < list.length; i++) {
+          if (list[i].aborted) {
+            try { out.abort(list[i].reason); } catch (e) { out.abort(); }
+            return out.signal;
+          }
+        }
+        var onAbort = function () {
+          for (var j = 0; j < list.length; j++) {
+            try { list[j].removeEventListener('abort', onAbort); } catch (e) {}
+          }
+          try { out.abort(this.reason); } catch (e2) { out.abort(); }
+        };
+        for (var k = 0; k < list.length; k++) list[k].addEventListener('abort', onAbort);
+        return out.signal;
+      });
+      needs = true;
+    }
+    if (typeof AbortSignal === 'function' && typeof AbortSignal.timeout !== 'function') {
+      def(AbortSignal, 'timeout', function timeout(ms) {
+        var out = new AbortController();
+        setTimeout(function () { try { out.abort(); } catch (e) {} }, ms);
+        return out.signal;
+      });
+      needs = true;
+    }
+
+    /* ---- 分组工具（Chrome 117） ---- */
+    function groupBy(plainObject, collection, iteratee) {
+      var out = plainObject ? Object.create(null) : new Map();
+      var index = 0;
+      each(collection, function (item) {
+        var key = iteratee(item, index);
+        index = index + 1;
+        if (plainObject) {
+          if (!Object.prototype.hasOwnProperty.call(out, key)) out[key] = [];
+          out[key].push(item);
+        } else {
+          var bucket = out.get(key);
+          if (bucket === undefined) { bucket = []; out.set(key, bucket); }
+          bucket.push(item);
+        }
+      });
+      return out;
+    }
+    if (typeof Object.groupBy !== 'function') {
+      def(Object, 'groupBy', function (collection, iteratee) {
+        return groupBy(true, collection, iteratee);
+      });
+      needs = true;
+    }
+    if (typeof Map === 'function' && typeof Map.groupBy !== 'function') {
+      def(Map, 'groupBy', function (collection, iteratee) {
+        return groupBy(false, collection, iteratee);
+      });
+      needs = true;
+    }
+
+    /* ---- Set 集合运算（Chrome 122；DSH 的 remote-access / remotes 客户端在用） ---- */
+    if (typeof Set === 'function') {
+      var sp = Set.prototype;
+      if (typeof sp.union !== 'function') {
+        def(sp, 'union', function (other) {
+          var out = new Set(this);
+          each(other, function (v) { out.add(v); });
+          return out;
+        });
+        needs = true;
+      }
+      if (typeof sp.intersection !== 'function') {
+        def(sp, 'intersection', function (other) {
+          var out = new Set();
+          var self = this;
+          each(other, function (v) { if (self.has(v)) out.add(v); });
+          return out;
+        });
+        needs = true;
+      }
+      if (typeof sp.difference !== 'function') {
+        def(sp, 'difference', function (other) {
+          var out = new Set(this);
+          each(other, function (v) { out.delete(v); });
+          return out;
+        });
+        needs = true;
+      }
+      if (typeof sp.symmetricDifference !== 'function') {
+        def(sp, 'symmetricDifference', function (other) {
+          var out = new Set(this);
+          var self = this;
+          each(other, function (v) {
+            if (self.has(v)) out.delete(v); else out.add(v);
+          });
+          return out;
+        });
+        needs = true;
+      }
+      if (typeof sp.isSubsetOf !== 'function') {
+        def(sp, 'isSubsetOf', function (other) {
+          var target = other instanceof Set ? other : new Set(other);
+          var ok = true;
+          this.forEach(function (v) { if (!target.has(v)) ok = false; });
+          return ok;
+        });
+        needs = true;
+      }
+      if (typeof sp.isSupersetOf !== 'function') {
+        def(sp, 'isSupersetOf', function (other) {
+          var self = this;
+          var ok = true;
+          each(other, function (v) { if (!self.has(v)) ok = false; });
+          return ok;
+        });
+        needs = true;
+      }
+      if (typeof sp.isDisjointFrom !== 'function') {
+        def(sp, 'isDisjointFrom', function (other) {
+          var target = other instanceof Set ? other : new Set(other);
+          var ok = true;
+          this.forEach(function (v) { if (target.has(v)) ok = false; });
+          return ok;
+        });
+        needs = true;
+      }
+    }
+
+    /* ---- 不可变数组方法（Chrome 110；老 Safari 仍缺） ---- */
+    if (typeof Array.prototype.toSorted !== 'function') {
+      def(Array.prototype, 'toSorted', function (compare) {
+        var copy = Array.prototype.slice.call(this);
+        copy.sort(compare);
+        return copy;
+      });
+      needs = true;
+    }
+    if (typeof Array.prototype.toReversed !== 'function') {
+      def(Array.prototype, 'toReversed', function () {
+        return Array.prototype.slice.call(this).reverse();
+      });
+      needs = true;
+    }
+    if (typeof Array.prototype.toSpliced !== 'function') {
+      def(Array.prototype, 'toSpliced', function (start, deleteCount) {
+        var copy = Array.prototype.slice.call(this);
+        var extra = Array.prototype.slice.call(arguments, 2);
+        var args = [start, deleteCount].concat(extra);
+        Array.prototype.splice.apply(copy, args);
+        return copy;
+      });
+      needs = true;
+    }
+    if (typeof Array.prototype.with !== 'function') {
+      def(Array.prototype, 'with', function (index, value) {
+        var copy = Array.prototype.slice.call(this);
+        var i = index < 0 ? copy.length + index : index;
+        if (i < 0 || i >= copy.length) throw new RangeError('Array.with: index out of range');
+        copy[i] = value;
+        return copy;
+      });
+      needs = true;
+    }
+    if (typeof Array.prototype.findLast !== 'function') {
+      def(Array.prototype, 'findLast', function (fn, thisArg) {
+        for (var i = this.length - 1; i >= 0; i--) {
+          if (fn.call(thisArg, this[i], i, this)) return this[i];
+        }
+        return undefined;
+      });
+      needs = true;
+    }
+    if (typeof Array.prototype.findLastIndex !== 'function') {
+      def(Array.prototype, 'findLastIndex', function (fn, thisArg) {
+        for (var i = this.length - 1; i >= 0; i--) {
+          if (fn.call(thisArg, this[i], i, this)) return i;
+        }
+        return -1;
+      });
+      needs = true;
+    }
+    if (typeof Object.hasOwn !== 'function') {
+      def(Object, 'hasOwn', function (object, key) {
+        return Object.prototype.hasOwnProperty.call(object, key);
+      });
+      needs = true;
+    }
+
+    /* ---- pdf.js 预览链路（Chrome 140/147） ---- */
+    if (typeof Math === 'object' && Math && typeof Math.sumPrecise !== 'function') {
+      def(Math, 'sumPrecise', function sumPrecise(numbers) {
+        if (numbers == null || typeof numbers[Symbol.iterator] !== 'function') {
+          throw new TypeError('Math.sumPrecise: argument must be iterable');
+        }
+        var sum = 0;
+        for (var it = numbers[Symbol.iterator](), st = it.next(); !st.done; st = it.next()) {
+          var n = st.value;
+          if (typeof n !== 'number') throw new TypeError('Math.sumPrecise: non-number element');
+          sum = sum + n;
+        }
+        return sum;
+      });
+      needs = true;
+    }
+    if (typeof Map === 'function' && typeof Map.prototype.getOrInsert !== 'function') {
+      def(Map.prototype, 'getOrInsert', function (key, value) {
+        if (!this.has(key)) this.set(key, value);
+        return this.get(key);
+      });
+      needs = true;
+    }
+    if (typeof Map === 'function' && typeof Map.prototype.getOrInsertComputed !== 'function') {
+      def(Map.prototype, 'getOrInsertComputed', function (key, callback) {
+        if (typeof callback !== 'function') throw new TypeError('Map.getOrInsertComputed: callback must be a function');
+        if (!this.has(key)) this.set(key, callback(key));
+        return this.get(key);
+      });
+      needs = true;
+    }
+    if (typeof WeakMap === 'function' && typeof WeakMap.prototype.getOrInsert !== 'function') {
+      def(WeakMap.prototype, 'getOrInsert', function (key, value) {
+        if (!this.has(key)) this.set(key, value);
+        return this.get(key);
+      });
+      needs = true;
+    }
+    if (typeof WeakMap === 'function' && typeof WeakMap.prototype.getOrInsertComputed !== 'function') {
+      def(WeakMap.prototype, 'getOrInsertComputed', function (key, callback) {
+        if (typeof callback !== 'function') throw new TypeError('WeakMap.getOrInsertComputed: callback must be a function');
+        if (!this.has(key)) this.set(key, callback(key));
+        return this.get(key);
+      });
+      needs = true;
+    }
+
+    var B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+    if (typeof Uint8Array === 'function' && typeof Uint8Array.fromBase64 !== 'function') {
+      def(Uint8Array, 'fromBase64', function fromBase64(source) {
+        var s = String(source);
+        var out = [];
+        var buffer = 0;
+        var bits = 0;
+        for (var i = 0; i < s.length; i++) {
+          var code = s.charCodeAt(i);
+          if (code <= 32 || code === 61) continue;              /* 空白与 '=' 填充 */
+          var ch = s.charAt(i);
+          var v;
+          if (ch === '+' || ch === '-') v = 62;
+          else if (ch === '/' || ch === '_') v = 63;
+          else v = B64.indexOf(ch);
+          if (v < 0) throw new SyntaxError('Uint8Array.fromBase64: invalid character');
+          buffer = ((buffer & 0x3f) << 6) | v;
+          bits = bits + 6;
+          buffer = buffer & 0xfff;
+          if (bits >= 8) {
+            bits = bits - 8;
+            out.push((buffer >> bits) & 0xff);
+          }
+        }
+        if (bits > 0 && (buffer & ((1 << bits) - 1)) !== 0) {
+          throw new SyntaxError('Uint8Array.fromBase64: invalid final bits');
+        }
+        return new Uint8Array(out);
+      });
+      needs = true;
+    }
+    var HEX_DIGITS = '0123456789abcdefABCDEF';
+    if (typeof Uint8Array === 'function' && typeof Uint8Array.fromHex !== 'function') {
+      def(Uint8Array, 'fromHex', function fromHex(source) {
+        var s = String(source);
+        if (s.length % 2 !== 0) throw new SyntaxError('Uint8Array.fromHex: odd length');
+        var out = [];
+        for (var i = 0; i < s.length; i += 2) {
+          var hi = HEX_DIGITS.indexOf(s.charAt(i));
+          var lo = HEX_DIGITS.indexOf(s.charAt(i + 1));
+          if (hi < 0 || lo < 0) throw new SyntaxError('Uint8Array.fromHex: invalid character');
+          out.push(((hi % 16) << 4) | (lo % 16));
+        }
+        return new Uint8Array(out);
+      });
+      needs = true;
+    }
+    if (typeof Uint8Array === 'function' && typeof Uint8Array.prototype.toHex !== 'function') {
+      def(Uint8Array.prototype, 'toHex', function toHex() {
+        var HEX = '0123456789abcdef';
+        var out = '';
+        for (var i = 0; i < this.length; i++) out += HEX[this[i] >> 4] + HEX[this[i] & 15];
+        return out;
+      });
+      needs = true;
+    }
+    if (typeof Uint8Array === 'function' && typeof Uint8Array.prototype.toBase64 !== 'function') {
+      def(Uint8Array.prototype, 'toBase64', function toBase64() {
+        var binary = '';
+        for (var i = 0; i < this.length; i++) binary += String.fromCharCode(this[i]);
+        if (typeof btoa === 'function') return btoa(binary);
+        var out = '';
+        for (var j = 0; j < this.length; j += 3) {
+          var a = this[j];
+          var b = j + 1 < this.length ? this[j + 1] : -1;
+          var c = j + 2 < this.length ? this[j + 2] : -1;
+          out += B64.charAt(a >> 2);
+          out += B64.charAt(((a & 3) << 4) | (b < 0 ? 0 : b >> 4));
+          out += b < 0 ? '=' : B64.charAt(((b & 15) << 2) | (c < 0 ? 0 : c >> 6));
+          out += c < 0 ? '=' : B64.charAt(c & 63);
+        }
+        return out;
+      });
+      needs = true;
+    }
+
+    return needs;
+  }
+
+  var patched = bcPatch();
+  if (!patched) return;   /* 新内核：一个原型都不碰 */
+
+  /* pdf.js 的预览 Worker 是 new Blob([pdf.worker 源, dsh-pdf-worker-ready 标记]) 拼出来的
+     独立 realm，页面里的补丁进不去。只有真打过补丁才包 Blob：带标记的 Blob 把同一份
+     bcPatch 前置，其它 Blob（HTML/Excel/媒体/下载）原样放行。 */
+  var MARKER = 'dsh-pdf-worker-ready';
+  var WORKER_TEXT = '(' + bcPatch.toString() + ')();';
+  if (typeof Blob === 'function') {
+    var NativeBlob = Blob;
+    if (!NativeBlob.__bcPolyfillWrapped) {
+      var PatchedBlob = function bcPatchedBlob(parts, options) {
+        if (Array.isArray(parts)) {
+          for (var i = 0; i < parts.length; i++) {
+            var part = parts[i];
+            if (typeof part === 'string' && part.indexOf(MARKER) !== -1) {
+              var copy = parts.slice();
+              copy[0] = WORKER_TEXT + (copy.length > 0 ? copy[0] : '');
+              return new NativeBlob(copy, options);
+            }
+          }
+        }
+        return new NativeBlob(parts, options);
+      };
+      PatchedBlob.prototype = NativeBlob.prototype;
+      PatchedBlob.__bcPolyfillWrapped = true;
+      try { window.Blob = PatchedBlob; } catch (e) {}
+    }
+  }
+})();
+"""
+
+_BC_POLYFILL_TAG = b"<script>" + _BC_POLYFILL_JS.encode("utf-8") + b"</script>"
+
 _MOBILE_TOOLBAR_JS = """(function(){
 try{
 if (window.__dshMbBar) return;
@@ -9054,6 +9495,15 @@ color:#fff;text-decoration:none;font-size:14px}
         if path.endswith("/pair/status"):
             self._gate_pair_status()
             return
+        # ---- 同账号网页一键配对（webpair）----
+        # claim 必须在 /pair/claim 之前判：/webpair/claim 也以 /claim 结尾，
+        # 但用 endswith("/pair/claim") 不会误命中，这里显式前置更稳妥。
+        if path.endswith("/webpair/claim"):
+            self._gate_webpair_claim()
+            return
+        if path.endswith("/webpair/admin"):
+            self._gate_webpair_admin()
+            return
         if path.endswith("/pair/claim"):
             self._gate_pair_claim()
             return
@@ -9242,6 +9692,248 @@ color:#fff;text-decoration:none;font-size:14px}
         self._send_json(404, {"ok": False,
                               "error": "闸机无此接口(版本较旧或请求走错隧道)"})
 
+    # ---- 同账号网页一键配对（webpair） ----
+    # 契约：docs/notes/同账号网页一键配对-设计.md
+    #
+    # 安全边界（放宽任何一条之前先读设计 §6）：
+    #   票据 = base64url(payload) + "." + base64url(HMAC-SHA256(link_secret, "webpair\n" + payload))
+    #   验签通过后**还必须**过：exp 时间窗 / v / uid 格式 / port==本机 / inst==本机 /
+    #   本地已同意账号表 / nonce 一次性 / 总开关。任何一条不过一律 403，不种 Cookie。
+    #   总开关 webpair_enabled 默认关；打开它本身就是一次电脑侧同意。
+
+    _WEBPAIR_NONCE = OrderedDict()   # nonce -> 过期时刻（验签通过后才登记，防预烧）
+    _WEBPAIR_NONCE_MAX = 400
+    _WEBPAIR_NONCE_TTL = 180         # 票据 60s + 时钟偏差余量
+
+    def _webpair_enabled(self):
+        return bool(gate_state().get("webpair_enabled"))
+
+    def _webpair_bindings(self):
+        rows = gate_state().get("webpair_bindings")
+        if not isinstance(rows, list):
+            return []
+        return [r for r in rows if isinstance(r, dict) and r.get("uid")]
+
+    def _webpair_inst(self):
+        """本机稳定实例 id：首次生成后永久落 state（端口会变，绑定按它索引）。"""
+        st = gate_state()
+        inst = str(st.get("inst_id") or "").strip()
+        if re.match(r"^[A-Za-z0-9_-]{8,64}$", inst):
+            return inst
+        inst = _secrets.token_hex(16)
+        # 字段级写，避免覆盖并发写者
+        update_state(lambda s: s if s.get("inst_id") else {**s, "inst_id": inst})
+        return inst
+
+    def _webpair_nonce_take(self, nonce):
+        """票据 nonce 一次性：已见过直接拒。登记发生在全部校验通过之后。"""
+        now = time.time()
+        with _gate_lock:
+            for k in [k for k, v in self._WEBPAIR_NONCE.items() if v <= now]:
+                self._WEBPAIR_NONCE.pop(k, None)
+            if nonce in self._WEBPAIR_NONCE:
+                return False
+            self._WEBPAIR_NONCE[nonce] = now + self._WEBPAIR_NONCE_TTL
+            while len(self._WEBPAIR_NONCE) > self._WEBPAIR_NONCE_MAX:
+                self._WEBPAIR_NONCE.popitem(last=False)
+        return True
+
+    def _webpair_verify(self, token):
+        """验签 + 全部语义校验。返回 (payload, "") 或 (None, 错误码)。"""
+        st = gate_state()
+        secret = str(st.get("link_secret") or "")
+        if not secret:
+            return None, "not_initialized"
+        s = str(token or "")
+        dot = s.find(".")
+        if dot <= 0 or dot >= len(s) - 1:
+            return None, "bad_ticket"
+        body, sig = s[:dot], s[dot + 1:]
+        try:
+            want = base64.urlsafe_b64encode(
+                hmac.new(secret.encode("utf-8"), ("webpair\n" + body).encode("utf-8"),
+                         hashlib.sha256).digest()).decode("ascii").rstrip("=")
+        except Exception:
+            return None, "bad_ticket"
+        if not hmac.compare_digest(sig, want):
+            return None, "bad_sig"
+        try:
+            raw = body + "=" * (-len(body) % 4)
+            payload = json.loads(base64.urlsafe_b64decode(raw.encode("ascii")).decode("utf-8"))
+        except Exception:
+            return None, "bad_ticket"
+        if not isinstance(payload, dict) or payload.get("v") != 1:
+            return None, "bad_ticket"
+        now = time.time()
+        try:
+            exp = float(payload.get("exp") or 0) / 1000.0
+        except (TypeError, ValueError):
+            return None, "bad_ticket"
+        if exp <= now:
+            return None, "expired"
+        # 签发端只给 60s；超过 180s 的一律视为伪造（防"长效票据"绕过一次性语义）
+        if exp > now + 180:
+            return None, "bad_ticket"
+        uid = str(payload.get("uid") or "")
+        if not re.match(r"^u[a-f0-9]{16}$", uid):
+            return None, "bad_ticket"
+        # 绑实例：票据只能在本机用（别的闸机副本拿到也没用）
+        if str(payload.get("inst") or "") != self._webpair_inst():
+            return None, "wrong_instance"
+        try:
+            port = int(payload.get("port") or 0)
+            own = int((read_state() or {}).get("remote_port") or 0)
+        except (TypeError, ValueError):
+            return None, "bad_ticket"
+        if port <= 0 or port != own:
+            return None, "wrong_port"
+        if not self._webpair_enabled():
+            return None, "disabled"
+        bound = {str(b.get("uid") or "") for b in self._webpair_bindings()}
+        if uid not in bound:
+            return None, "not_bound"
+        nonce = str(payload.get("nonce") or "")
+        if not re.match(r"^[a-f0-9]{16,64}$", nonce):
+            return None, "bad_ticket"
+        if not self._webpair_nonce_take(nonce):
+            return None, "replay"
+        return payload, ""
+
+    @staticmethod
+    def _webpair_err_text(code):
+        return {
+            "not_initialized": "本机闸机尚未初始化，请先在电脑端启动一次控制。",
+            "bad_ticket": "配对票据格式不正确，请在网页重新点击「连接」。",
+            "bad_sig": "配对票据签名无效，可能被篡改，请重新发起。",
+            "expired": "配对票据已过期（有效期 60 秒），请回到网页重新点击「连接」。",
+            "wrong_instance": "这张票据不是给这台电脑的，请确认当前连接的设备。",
+            "wrong_port": "电脑端口已变化，请回到网页重新点击「连接」。",
+            "disabled": "这台电脑未开启「允许同账号网页配对」，请在电脑面板打开后再试。",
+            "not_bound": "这个账号还没有获得本机授权，请先在网页发起配对并在电脑端同意。",
+            "replay": "配对票据已使用过（一次性），请重新发起。",
+        }.get(code, "配对失败，请回到网页重新发起。")
+
+    def _gate_webpair_claim(self):
+        """网页一键配对入口：验票 → 种 DSH + bc-gate 双 Cookie → 302 进面板。"""
+        if not claim_allowed(self._client_ip()):
+            _append_event("webpair", "网页配对票据拒绝 code=too_many_attempts ip=%s"
+                          % self._mask_ip(self._client_ip()))
+            self._send_json(429, {"ok": False, "error": "尝试过于频繁,请稍后再试"},
+                            headers=[("X-Gate-Claim-Err", "too_many_attempts")])
+            return
+        from urllib.parse import urlsplit, parse_qs
+        try:
+            token = (parse_qs(urlsplit(self.path).query).get("t") or [""])[0]
+        except Exception:
+            token = ""
+        payload, err = self._webpair_verify(token)
+        if payload is None:
+            _append_event("webpair", "网页配对票据拒绝 code=%s ip=%s"
+                          % (err, self._mask_ip(self._client_ip())))
+            self._send(403, self.PAIR_PAGE % ("网页配对失败", self._webpair_err_text(err), ""),
+                       "text/html; charset=utf-8", headers=[("X-Gate-Claim-Err", err)])
+            return
+        self._webpair_issue_cookie(payload)
+
+    def _webpair_issue_cookie(self, payload):
+        """种 Cookie（仅本次=会话级 / 记住 30 天=持久），失败也不影响主流程。"""
+        ttl_days = 30 if int(payload.get("ttlDays") or 0) == 30 else 0
+        uid = str(payload.get("uid") or "")
+        email = str(payload.get("email") or "")[:120]
+        # 先消费挂起的「踢全部」：claim 不经过 _gate_ok，否则新会话下一请求即被清掉
+        _process_kicks()
+        ip = self._client_ip()
+        ua = self.headers.get("User-Agent", "")[:120]
+        name = _friendly_device_name(ua) or "网页浏览器"
+        dev = _secrets.token_hex(8)
+        now = time.time()
+        with _gate_lock:
+            _sessions[dev] = {"ip": ip, "ua": ua, "name": name, "kind": "web",
+                              "webpair": True, "since": now, "ts": now}
+            _sess_snapshot = dict(_sessions.get(dev) or {})
+        st = gate_state()
+        secret = st.get("link_secret")
+        headers = [("Referrer-Policy", "no-referrer")]
+        try:
+            _device_ensure(dev, _sess_snapshot)
+            _dump_sessions()
+        except Exception as e:
+            print("[gate] webpair 设备登记异常(不影响下发 Cookie): %r" % (e,), flush=True)
+        try:
+            # DSH 签名 Cookie：ttlDays=0 时 header 不带 max-age → 浏览器会话级
+            cname, cvalue, _ = mint_cookie(days=_session_days())
+            max_attr = ("; max-age=%d" % (_session_days() * 86400)) if ttl_days == 30 else ""
+            headers.append(("Set-Cookie", "%s=%s; path=/;%s SameSite=Lax%s"
+                            % (cname, cvalue, self._cookie_secure(), max_attr)))
+            update_state(lambda s: s.update({"cookie_name": cname, "cookie_value": cvalue}))
+            if secret:
+                bc = gate_mint_cookie(secret, dev, ip, ua)
+                bc_max = ("; Max-Age=%d" % _gate_max_age()) if ttl_days == 30 else ""
+                headers.append(("Set-Cookie",
+                                "%s=%s%s; Path=/; HttpOnly; SameSite=Lax%s"
+                                % (GATE_COOKIE, bc, bc_max, self._cookie_secure())))
+        except Exception as e:
+            print("[gate] webpair 种 Cookie 失败: %r" % (e,), flush=True)
+        try:
+            _append_event("webpair", "网页配对成功 uid=%s ttlDays=%d ip=%s UA=%s"
+                          % (uid[:12], ttl_days, self._mask_ip(ip), ua[:40]))
+            _notify_once("system", "网页配对成功: %s" % (email or uid[:12]),
+                         "账号 %s 已通过网页一键配对连接本机（%s）· IP %s · 有异常请到「日志」页签踢出"
+                         % (email or uid[:12], "记住 30 天" if ttl_days == 30 else "仅本次",
+                            self._mask_ip(ip)),
+                         cat=NOTIF_CAT_SECURITY,
+                         seen_key="webpair|%s|%s" % (uid, ip))
+        except BaseException:
+            pass
+        if not st.get("totp_enabled"):
+            self._send(302, "redirecting…", "text/html; charset=utf-8",
+                       headers=headers + [("Location", "../..")])
+            return
+        self._send(200, GATE_HTML, "text/html; charset=utf-8", headers=headers)
+
+    def _gate_webpair_admin(self):
+        """面板/插件用：GET 读状态；POST 开关、同意/拒绝待绑定申请。仅本机管理员。"""
+        if not self._is_admin_call():
+            self._send_json(403, {"ok": False, "error": "仅限本机管理员调用"})
+            return
+        if self.command == "GET":
+            st = gate_state()
+            self._send_json(200, {
+                "ok": True,
+                "enabled": bool(st.get("webpair_enabled")),
+                "inst": self._webpair_inst(),
+                "bindings": self._webpair_bindings(),
+                "pending": st.get("webpair_pending") if isinstance(st.get("webpair_pending"), list) else [],
+            })
+            return
+        body = self._read_json_body()
+        if body is None:
+            return          # 413/400 已由 _read_json_body 发出
+        if not isinstance(body, dict):
+            self._send_json(400, {"ok": False, "error": "请求格式错误"})
+            return
+        action = str(body.get("action") or "").strip()
+        if action == "toggle":
+            enabled = bool(body.get("enabled"))
+            update_state(lambda s: {**s, "webpair_enabled": enabled})
+            _append_event("webpair", "网页配对开关 %s" % ("开启" if enabled else "关闭"))
+            self._send_json(200, {"ok": True, "enabled": enabled})
+            return
+        if action not in ("approve", "deny", "revoke"):
+            self._send_json(400, {"ok": False, "error": "未知操作"})
+            return
+        uid = str(body.get("uid") or "").strip()
+        if not re.match(r"^u[a-f0-9]{16}$", uid):
+            self._send_json(400, {"ok": False, "error": "缺少申请账号"})
+            return
+        ok, msg = _webpair_gate_approve(action, uid)
+        if not ok:
+            self._send_json(502, {"ok": False, "error": msg or "服务器未响应"})
+            return
+        _append_event("webpair", "网页配对 %s uid=%s"
+                      % ({"approve": "已同意", "deny": "已拒绝", "revoke": "已移除授权"}[action],
+                         uid[:12]))
+        self._send_json(200, {"ok": True, "action": action, "uid": uid})
     # ---- 消息推送 ----
 
     def _gate_push_config_read(self):
@@ -10771,11 +11463,17 @@ color:#fff;text-decoration:none;font-size:14px}
         end = html.find(b">", idx)
         if end < 0:
             return html
-        html = html[:end + 1] + tags + html[end + 1:]
+        # 旧内核兼容层必须是 <head> 后的第一段脚本(2026-12-01):DSH 的内联 boot-ready
+        # 脚本和 <head> 里 parser-blocking 的 /plugins/?? 组合包都早于任何 client 插件,
+        # 这一处是网页版唯一能赢的注入点(详见 _BC_POLYFILL_JS 头上注释)。
+        html = html[:end + 1] + _BC_POLYFILL_TAG + tags + html[end + 1:]
         # 加载动效:在 </body> 前插入全屏 spinner(仅根页 + 非 App 注入;
         # 非根页是站内跳转,再盖一层开屏会闪一下,工具条本身已够用)
+        # rfind 而不是 find(2026-12-01):<head> 里现在会先注入旧内核兼容层(十几 KB JS),
+        # 万一脚本/注释里出现 </body> 字样,find 会把开屏塞进脚本中间、把兼容层截断。
+        # 取最后一个 </body> 才是真正的文档收尾。
         if not is_app and not toolbar_only:
-            body_end = html.lower().find(b"</body>")
+            body_end = html.lower().rfind(b"</body>")
             if body_end >= 0:
                 html = html[:body_end] + _LOADING_SPLASH_TAG + html[body_end:]
         return html
@@ -11466,6 +12164,10 @@ def _gate_heartbeat_tick():
             "secret": secret,
             "activeSeconds": acc,
             "devices": devices[:20],
+            # webpair（同账号网页一键配对）：稳定实例 id + 主机名。
+            # 服务端据此维护「我的电脑」列表并按 inst 下发待同意申请/已同意账号表。
+            "inst": _gate_inst_id(),
+            "hostname": _gate_hostname(),
         }).encode("utf-8")
         req = urllib.request.Request(
             "https://%s/dsh-remote/api/gate/heartbeat" % public_host(),
@@ -11482,8 +12184,128 @@ def _gate_heartbeat_tick():
         except Exception:
             _hb_data = {}
         _gate_announce_tick(_hb_data.get("announce") if isinstance(_hb_data, dict) else None)
+        _webpair_sync_tick(_hb_data if isinstance(_hb_data, dict) else {})
     except Exception:
         pass
+
+
+def _gate_inst_id():
+    """本机稳定实例 id：首次生成后永久落 state。
+
+    端口会变（claim-port 每次重分配），绑定关系不能按端口存 —— 服务端用这个
+    id 索引「这台电脑」。格式对齐服务端 webpair.validInst。
+    """
+    try:
+        st = read_state()
+        inst = str(st.get("inst_id") or "").strip()
+        if re.match(r"^[A-Za-z0-9_-]{8,64}$", inst):
+            return inst
+        inst = _secrets.token_hex(16)
+        update_state(lambda s: s if s.get("inst_id") else {**s, "inst_id": inst})
+        return inst
+    except Exception:
+        return ""
+
+
+def _gate_hostname():
+    """电脑名（面板/网页「我的电脑」显示用；失败给空串，不影响心跳）。"""
+    try:
+        return str(socket.gethostname() or "")[:40]
+    except Exception:
+        return ""
+
+
+def _webpair_sync_tick(hb):
+    """把心跳响应里的「已同意账号表 / 待同意申请」落到 state。
+
+    服务端是绑定表的权威源 —— 远程解绑后下一次心跳本地就同步移除（覆盖写）。
+    新出现的待同意申请推一条安全通知，提醒用户回面板「网页配对」点同意。
+    """
+    try:
+        bindings = hb.get("webpair_bindings")
+        pending = hb.get("webpair_pending")
+        st = read_state()
+        new_bindings = []
+        if isinstance(bindings, list):
+            for b in bindings[:20]:
+                if not isinstance(b, dict):
+                    continue
+                uid = str(b.get("uid") or "")
+                if not re.match(r"^u[a-f0-9]{16}$", uid):
+                    continue
+                new_bindings.append({"uid": uid,
+                                     "email": str(b.get("email") or "")[:120],
+                                     "approvedAt": int(b.get("approvedAt") or 0)})
+        new_pending = []
+        if isinstance(pending, list):
+            for x in pending[:20]:
+                if not isinstance(x, dict):
+                    continue
+                uid = str(x.get("uid") or "")
+                if not re.match(r"^u[a-f0-9]{16}$", uid):
+                    continue
+                new_pending.append({"uid": uid,
+                                    "email": str(x.get("email") or "")[:120],
+                                    "createdAt": int(x.get("createdAt") or 0)})
+        old_pending = st.get("webpair_pending") if isinstance(st.get("webpair_pending"), list) else []
+        old_bindings = st.get("webpair_bindings") if isinstance(st.get("webpair_bindings"), list) else []
+        old_pending_keys = {str(x.get("uid") or "") for x in old_pending if isinstance(x, dict)}
+        # 只在内容真的变化时写盘（心跳每分钟一次，避免无谓的整份 state 回写）
+        key = lambda rows, fields: json.dumps(
+            [{k: r.get(k) for k in fields} for r in rows if isinstance(r, dict)], sort_keys=True)
+        changed = (key(new_bindings, ("uid", "email", "approvedAt"))
+                   != key(old_bindings, ("uid", "email", "approvedAt"))
+                   or key(new_pending, ("uid", "email", "createdAt"))
+                   != key(old_pending, ("uid", "email", "createdAt")))
+        if changed:
+            update_state(lambda s: {**s, "webpair_bindings": new_bindings,
+                                    "webpair_pending": new_pending})
+        for x in new_pending:
+            if x["uid"] in old_pending_keys:
+                continue
+            _push_notify("security", "网页请求配对",
+                         "%s 请求通过网页连接本机。打开电脑面板「网页配对」，点同意后网页自动进入。"
+                         % (x["email"] or x["uid"][:12]))
+    except Exception:
+        pass
+
+
+def _webpair_gate_approve(action, uid):
+    """闸机点同意/拒绝 → 回调服务端（port+linkSecret 鉴权，凭据走 body）。
+
+    返回 (ok, err)。服务端是绑定表权威源：这里只是把「电脑侧同意」这一事实送上去，
+    同意后服务端写申请者的绑定表，下一次心跳本地同步到新绑定。
+    """
+    try:
+        st = read_state()
+        port = int(st.get("remote_port") or 0)
+        secret = st.get("link_secret")
+        if port <= 0 or not secret:
+            return False, "本机尚未建立隧道"
+        body = json.dumps({
+            "port": port,
+            "secret": secret,
+            "inst": _gate_inst_id(),
+            "uid": uid,
+            "action": action if action in ("approve", "deny", "revoke") else "approve",
+        }).encode("utf-8")
+        req = urllib.request.Request(
+            "https://%s/dsh-remote/api/gate/webpair/approve" % public_host(),
+            data=body,
+            headers={"Content-Type": "application/json", "User-Agent": "browserctl-webpair/1"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=10) as r:
+            _raw = r.read()
+        try:
+            j = json.loads(_raw.decode("utf-8")) if _raw else {}
+        except Exception:
+            j = {}
+        if isinstance(j, dict) and j.get("ok"):
+            return True, ""
+        return False, str((j or {}).get("error") or "服务端拒绝")
+    except Exception as e:
+        return False, "回调服务器失败: %s" % str(e)[:120]
 
 
 def _gate_announce_tick(ann):

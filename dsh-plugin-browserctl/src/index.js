@@ -1788,6 +1788,44 @@ export function apply(ctx, config = {}) {
           }
           return
         }
+        // ---- 同账号网页一键配对(webpair) ----
+        // 契约: docs/notes/同账号网页一键配对-设计.md(工作区)
+        // GET 读闸机状态(开关/已授权账号/待同意申请);POST 切开关、同意/拒绝/移除授权。
+        // 闸机侧只认本机管理员令牌,这里代持转发,不缓存、不解释。
+        if (route === '/browserctl/api/webpair') {
+          const target = 'http://127.0.0.1:' + gatePort() + '/browserctl-gate/webpair/admin'
+          if (req.method !== 'POST') {
+            try {
+              const r = await fetch(target, { method: 'GET', headers: adminHeaders(), signal: AbortSignal.timeout(5000) })
+              const j = await r.json().catch(() => ({}))
+              sendJson(res, j && j.ok ? 200 : (r.status === 200 ? 503 : r.status),
+                j && j.ok ? j : { ok: false, error: (j && j.error) || '闸机未响应' })
+            } catch (e) {
+              sendJson(res, 503, { ok: false, error: '闸机未运行或不可达' })
+            }
+            return
+          }
+          let wpBody = {}
+          try { wpBody = JSON.parse((await readRawBody(req)).toString('utf-8') || '{}') } catch { wpBody = {} }
+          if (!wpBody || typeof wpBody !== 'object' ||
+              !['toggle', 'approve', 'deny', 'revoke'].includes(String(wpBody.action || ''))) {
+            sendJson(res, 400, { ok: false, error: '未知操作' })
+            return
+          }
+          try {
+            const r = await fetch(target, {
+              method: 'POST',
+              headers: { ...adminHeaders(), 'content-type': 'application/json' },
+              body: JSON.stringify(wpBody),
+              signal: AbortSignal.timeout(12000),
+            })
+            const j = await r.json().catch(() => ({}))
+            sendJson(res, r.status, j && typeof j === 'object' ? j : { ok: false, error: '闸机返回异常' })
+          } catch (e) {
+            sendJson(res, 503, { ok: false, error: '闸机未运行或不可达' })
+          }
+          return
+        }
         // ---- 官方多用户账号(设备授权流:登录/注册走浏览器官网授权页,轮询换 token)----
         // 流程:client → /server/oauth/begin 拿 device_code → /server/oauth/open 打开
         // 浏览器授权页 → 用户在网页登录/注册并确认 → client 轮询 /server/oauth/poll

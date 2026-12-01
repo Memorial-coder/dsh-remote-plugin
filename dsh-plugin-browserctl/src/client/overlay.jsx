@@ -16,6 +16,7 @@ import { IosGuideCard } from './cards/ios-guide.jsx'
 import { TotpCard } from './cards/totp.jsx'
 import { SessionDaysCard } from './cards/session.jsx'
 import { SigEnforceCard } from './cards/sig-enforce.jsx'
+import { WebpairCard } from './cards/webpair.jsx'
 import { SysinfoCard } from './cards/sysinfo.jsx'
 import { PushCard } from './cards/push.jsx'
 import { UpdateApplyButton } from './cards/update.jsx'
@@ -709,6 +710,8 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
               <TotpCard t={t} reloadToken={reloadToken} onRefresh={() => setReloadToken(x => x + 1)} disabled={gating} />
               <SessionDaysCard t={t} disabled={gating} />
               <SigEnforceCard t={t} reloadToken={reloadToken} />
+              {/* 同账号网页一键配对：总开关 + 待同意申请 + 已授权账号（电脑侧同意是唯一授权入口） */}
+              <WebpairCard t={t} reloadToken={reloadToken} disabled={gating} />
             </>
           )}
           {tab === 'push' && (

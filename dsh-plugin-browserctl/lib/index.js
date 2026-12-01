@@ -4625,7 +4625,7 @@ function adminHeaders() {
   }
   return {};
 }
-var VERSION = true ? "1.0.88" : "dev";
+var VERSION = true ? "1.0.89" : "dev";
 var sessionTunnel = false;
 var ensureRunning = null;
 var lastEnsureError = "";
@@ -6097,6 +6097,46 @@ function apply(ctx, config = {}) {
           sendJson(res, r.status, j && j.ok ? j : { ok: false, error: j && j.error || "\u95F8\u673A\u8FD4\u56DE " + r.status });
         } catch (e) {
           sendJson(res, 503, { ok: false, error: "\u95F8\u673A\u672A\u8FD0\u884C\u6216\u4E0D\u53EF\u8FBE: " + String(e) });
+        }
+        return;
+      }
+      if (route === "/browserctl/api/webpair") {
+        const target = "http://127.0.0.1:" + gatePort() + "/browserctl-gate/webpair/admin";
+        if (req.method !== "POST") {
+          try {
+            const r = await fetch(target, { method: "GET", headers: adminHeaders(), signal: AbortSignal.timeout(5e3) });
+            const j = await r.json().catch(() => ({}));
+            sendJson(
+              res,
+              j && j.ok ? 200 : r.status === 200 ? 503 : r.status,
+              j && j.ok ? j : { ok: false, error: j && j.error || "\u95F8\u673A\u672A\u54CD\u5E94" }
+            );
+          } catch (e) {
+            sendJson(res, 503, { ok: false, error: "\u95F8\u673A\u672A\u8FD0\u884C\u6216\u4E0D\u53EF\u8FBE" });
+          }
+          return;
+        }
+        let wpBody = {};
+        try {
+          wpBody = JSON.parse((await readRawBody(req)).toString("utf-8") || "{}");
+        } catch {
+          wpBody = {};
+        }
+        if (!wpBody || typeof wpBody !== "object" || !["toggle", "approve", "deny", "revoke"].includes(String(wpBody.action || ""))) {
+          sendJson(res, 400, { ok: false, error: "\u672A\u77E5\u64CD\u4F5C" });
+          return;
+        }
+        try {
+          const r = await fetch(target, {
+            method: "POST",
+            headers: { ...adminHeaders(), "content-type": "application/json" },
+            body: JSON.stringify(wpBody),
+            signal: AbortSignal.timeout(12e3)
+          });
+          const j = await r.json().catch(() => ({}));
+          sendJson(res, r.status, j && typeof j === "object" ? j : { ok: false, error: "\u95F8\u673A\u8FD4\u56DE\u5F02\u5E38" });
+        } catch (e) {
+          sendJson(res, 503, { ok: false, error: "\u95F8\u673A\u672A\u8FD0\u884C\u6216\u4E0D\u53EF\u8FBE" });
         }
         return;
       }
