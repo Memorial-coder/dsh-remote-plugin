@@ -4112,7 +4112,12 @@ _SIG_NONCE_TTL = 180
 # 会话数/开关)——enforce ON 时若被验签 401 拦截,外部监控(1Panel/uptime)会把
 # 「闸机活着」误报成宕机(kb/31 §31.3 #5),必须豁免。
 _SIG_EXEMPT = ("/dev-bind", "/dev-boot", "/pair/claim", "/bootstrap", "/verify",
-                "/app", "/app/version", "/livez")
+                "/app", "/app/version", "/livez",
+                # 同账号网页一键配对：浏览器从官网点「连接」直接导航过来，此刻还没有
+                # 任何设备密钥（这正是它要拿 Cookie 的入口），必须免签名。
+                # 不放行会落到引导页 401「正在验证设备」，网页永远配不上对。
+                # 安全性不靠签名：票据本身是 link_secret 的 HMAC + 60s 一次性 + nonce + 实例绑定。
+                "/webpair/claim")
 
 # 内容寻址静态资源(URL 即内容指纹)判定:与 GateHandler._cache_policy 的
 # 可缓存分类同判据(哈希文件名 / plugins?rev= 指纹),供 L1 验签豁免使用。
