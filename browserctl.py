@@ -1711,6 +1711,75 @@ var css='#dshSysMask{--bg:#f8fafc;--card:#ffffff;--line:#eef2f7;--line2:#f1f5f9;
  +'#dshSysMask .empty b{display:block;font-size:13px;color:var(--tx2);font-weight:600;margin-bottom:4px}'
  +'#dshSysMask .spin{width:22px;height:22px;border:2.5px solid var(--inputbd);border-top-color:var(--acc);border-radius:50%;animation:dshSp .7s linear infinite;margin:0 auto 8px}'
  +'#dshSysMask .err{background:var(--errbg);border:1px solid var(--errbd);border-radius:10px;padding:10px 12px;font-size:12px;color:var(--errtx);margin-bottom:8px}'
+ /* 文件预览(2026-12-02 对齐 DSH 原生 documentpreview) */
+ +'#dshDocPv{--bg:#f8fafc;--card:#ffffff;--line:#eef2f7;--line2:#f1f5f9;--tx:#0f172a;--tx2:#64748b;--tx3:#94a3b8;--btn:#f1f5f9;--btnTx:#334155;--acc:#3b82f6;'
+ +'position:fixed;inset:0;z-index:2147483300;background:var(--bg);display:none;flex-direction:column;font-family:inherit}'
+ +'#dshDocPv.open{display:flex}'
+ +'#dshDocPv.img{background:#0b0b0d}'
+ +'#dshDocPv .dphead{display:flex;align-items:center;gap:8px;padding:10px 12px;background:var(--card);border-bottom:1px solid var(--line);flex:0 0 auto}'
+ +'#dshDocPv.img .dphead{background:rgba(18,18,20,.92);border-bottom:1px solid rgba(255,255,255,.08)}'
+ +'#dshDocPv .dpbk{width:32px;height:32px;border:0;border-radius:9px;background:var(--btn);color:var(--btnTx);font-size:18px;line-height:1;cursor:pointer;flex:0 0 auto;font-family:inherit}'
+ +'#dshDocPv.img .dpbk,#dshDocPv.img .dpt{background:rgba(255,255,255,.14);color:#fff}'
+ +'#dshDocPv .dptt{flex:1;min-width:0}'
+ +'#dshDocPv .dptt .n{font-size:13px;font-weight:600;color:var(--tx);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
+ +'#dshDocPv.img .dptt .n{color:#fff}'
+ +'#dshDocPv .dptt .p{font-size:10px;color:var(--tx3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:1px;direction:rtl;text-align:left}'
+ +'#dshDocPv.img .dptt .p{color:rgba(255,255,255,.45)}'
+ +'#dshDocPv .dptag{flex:0 0 auto;font-size:9px;font-weight:700;color:var(--tx3);background:var(--btn);border-radius:5px;padding:2px 5px}'
+ +'#dshDocPv.img .dptag{background:rgba(255,255,255,.14);color:rgba(255,255,255,.7)}'
+ +'#dshDocPv .dpt{height:30px;padding:0 10px;border:0;border-radius:8px;background:var(--btn);color:var(--btnTx);font-size:12px;font-weight:600;cursor:pointer;flex:0 0 auto;font-family:inherit}'
+ +'#dshDocPv .dpt.on{background:var(--acc);color:#fff}'
+ +'#dshDocPv .dpbody{flex:1;min-height:0;position:relative;overflow:auto;-webkit-overflow-scrolling:touch}'
+ +'#dshDocPv.img .dpbody{overflow:hidden}'
+ +'#dshDocPv .dpempty{padding:60px 20px;text-align:center;color:var(--tx3);font-size:13px}'
+ +'#dshDocPv.img .dpempty{color:rgba(255,255,255,.5)}'
+ +'#dshDocPv .dpempty .pab{margin-top:14px}'
+ +'#dshDocPv .dpico{width:64px;height:64px;margin:0 auto 12px;border-radius:16px;background:var(--btn);color:var(--tx2);display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:800;letter-spacing:.04em}'
+ +'#dshDocPv.img .dpico{background:rgba(255,255,255,.1);color:rgba(255,255,255,.6)}'
+ +'#dshDocPv .dzscroll{position:absolute;inset:0;overflow:auto;-webkit-overflow-scrolling:touch}'
+ +'#dshDocPv .dzsurface{transform-origin:0 0;padding:12px;width:max-content;max-width:100%}'
+ +'#dshDocPv .dzsurface img{display:block;max-width:100%;height:auto;border-radius:4px}'
+ +'#dshDocPv .dppdf{position:absolute;inset:0;width:100%;height:100%;border:0;background:#1a1a1e}'
+ +'#dshDocPv .dzpill{position:absolute;left:50%;bottom:calc(14px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);display:none;align-items:center;gap:2px;background:rgba(28,28,32,.92);border:1px solid rgba(255,255,255,.12);border-radius:12px;padding:3px;box-shadow:0 6px 22px rgba(0,0,0,.35);z-index:3}'
+ +'#dshDocPv .dzpill button{border:0;background:none;color:#fff;font-size:14px;font-weight:600;height:30px;min-width:32px;border-radius:9px;cursor:pointer;font-family:inherit;display:flex;align-items:center;justify-content:center;gap:3px}'
+ +'#dshDocPv .dzpill button:active{background:rgba(255,255,255,.14)}'
+ +'#dshDocPv .dzpill .zv{font-size:12px;font-variant-numeric:tabular-nums}'
+ +'#dshDocPv .dzpill i{font-style:normal;font-size:9px;opacity:.7}'
+ +'#dshDocPv .dzmenu{position:absolute;left:50%;bottom:calc(56px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:rgba(28,28,32,.97);border:1px solid rgba(255,255,255,.12);border-radius:12px;padding:4px;display:none;z-index:4;box-shadow:0 8px 26px rgba(0,0,0,.4)}'
+ +'#dshDocPv .dzmenu.open{display:block}'
+ +'#dshDocPv .dzmenu button{display:block;width:130px;text-align:left;border:0;background:none;color:#fff;font-size:12.5px;padding:9px 12px;border-radius:8px;cursor:pointer;font-family:inherit}'
+ +'#dshDocPv .dzmenu button:active{background:rgba(255,255,255,.12)}'
+ +'#dshDocPv .dpgal{position:absolute;left:0;right:0;top:50%;transform:translateY(-50%);display:none;align-items:center;justify-content:space-between;padding:0 10px;pointer-events:none;z-index:2}'
+ +'#dshDocPv .dpgal button{pointer-events:auto;width:42px;height:42px;border:0;border-radius:50%;background:rgba(28,28,32,.6);color:#fff;font-size:20px;cursor:pointer;font-family:inherit}'
+ +'#dshDocPv .dpgal .gc{pointer-events:auto;background:rgba(28,28,32,.6);color:#fff;font-size:11px;border-radius:999px;padding:4px 10px;font-variant-numeric:tabular-nums}'
+ +'#dshDocPv .dptext{padding:10px 0 24px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:12px;line-height:1.55;color:var(--tx)}'
+ +'#dshDocPv.img .dptext{color:#d6d6dc}'
+ +'#dshDocPv .dptext ol{margin:0;padding:0;list-style:none;counter-reset:lin}'
+ +'#dshDocPv .dptext li{padding:0 12px;white-space:pre;overflow:hidden}'
+ +'#dshDocPv .dptext.wrap li{white-space:pre-wrap;word-break:break-all}'
+ +'#dshDocPv .dptext li::before{content:counter(lin);counter-increment:lin;display:inline-block;width:46px;padding-right:10px;text-align:right;color:var(--tx3);opacity:.65;user-select:none;font-size:10.5px;vertical-align:top}'
+ +'#dshDocPv .dpmore{display:block;width:calc(100% - 24px);margin:10px 12px;height:38px;border:0;border-radius:10px;background:var(--btn);color:var(--btnTx);font-size:12.5px;font-weight:600;cursor:pointer;font-family:inherit}'
+ +'#dshDocPv .dpnote{padding:8px 14px 16px;font-size:10.5px;color:var(--tx3);text-align:center}'
+ +'#dshDocPv .dpmd{padding:14px 16px 30px;font-size:14px;line-height:1.7;color:var(--tx);max-width:760px;margin:0 auto;overflow-wrap:break-word}'
+ +'#dshDocPv .dpmd h1,#dshDocPv .dpmd h2{border-bottom:1px solid var(--line);padding-bottom:6px}'
+ +'#dshDocPv .dpmd h1{font-size:21px}#dshDocPv .dpmd h2{font-size:18px}#dshDocPv .dpmd h3{font-size:16px}'
+ +'#dshDocPv .dpmd code{background:var(--btn);border-radius:5px;padding:1px 5px;font-size:12.5px;font-family:ui-monospace,monospace}'
+ +'#dshDocPv .dpmd pre.dpcode{background:#16181d;color:#dbe2ea;border-radius:10px;padding:12px;overflow-x:auto;font-size:12px;line-height:1.55;font-family:ui-monospace,monospace}'
+ +'#dshDocPv .dpmd pre.dpcode code{background:none;color:inherit;padding:0}'
+ +'#dshDocPv .dpmd blockquote{border-left:3px solid var(--acc);margin:8px 0;padding:2px 12px;color:var(--tx2);background:var(--btn);border-radius:0 8px 8px 0}'
+ +'#dshDocPv .dpmd a{color:var(--acc)}'
+ +'#dshDocPv .dpmd ul,#dshDocPv .dpmd ol{padding-left:22px;margin:6px 0}'
+ +'#dshDocPv .dpsheets{display:flex;gap:6px;padding:10px 12px 2px;overflow-x:auto}'
+ +'#dshDocPv .dpsheets button{flex:0 0 auto;height:30px;padding:0 12px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--tx2);font-size:12px;font-weight:600;cursor:pointer;font-family:inherit}'
+ +'#dshDocPv .dpsheets button.on{background:var(--acc);border-color:var(--acc);color:#fff}'
+ +'#dshDocPv .dptblwrap{overflow:visible;padding:10px 12px 24px}'
+ +'#dshDocPv .dptbl{border-collapse:collapse;font-size:11.5px;max-width:100%}'
+ +'#dshDocPv .dptbl th,#dshDocPv .dptbl td{border:1px solid var(--line);padding:5px 8px;text-align:left;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:220px}'
+ +'#dshDocPv .dptbl th{background:var(--btn);position:sticky;top:0;font-weight:700;color:var(--tx2);z-index:1}'
+ +'#dshDocPv .dptbl tbody tr:nth-child(even){background:var(--line2)}'
+ +'#dshDocPv .dpdoc{padding:16px 18px 30px;font-size:14px;line-height:1.75;color:var(--tx);max-width:760px;margin:0 auto}'
+ +'#dshDocPv .dpdoc p{margin:0 0 10px}'
+ +'#dshDocPv .dpdoc p.gap{height:6px}'
  +'@keyframes dshSp{to{transform:rotate(360deg)}}';
 function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){
   return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
@@ -1819,7 +1888,7 @@ var tab='sys';
 var uTab='ov', uRange='day', uChart='line', uData=null, uLoading=false;
 var logRange='day', logModel='', logItems=null, logCursor=null, logHasMore=false, logBusy=false, logQ=null;
 var prData=null, prTok='', prBusy=false;
-var fb={path:null,view:'grid',inited:false};
+var fb={path:null,view:'grid',inited:false,files:[]};
 var IMG_EXT={png:1,jpg:1,jpeg:1,webp:1,gif:1,bmp:1,avif:1};
 function extOf(n){ var i=String(n||'').lastIndexOf('.'); return i<0?'':String(n).slice(i+1).toLowerCase(); }
 function rangeDates(r){
@@ -1909,7 +1978,7 @@ function setTab(t){
     if(opened&&!timer) timer=setInterval(function(){ if(opened&&tab==='sys') loadSys(false); },1000);
   } else if(timer){ clearInterval(timer); timer=null; }
   if(t==='u'){ setHint('用量统计 · 数据聚合自本机 DSH 会话记录（闸机直取）'); if(!uData&&!uLoading) loadUsageSub(false); }
-  else if(t==='f'){ setHint('浏览这台电脑的文件，点文件下载到手机'); if(!fb.inited) fbGo(null,false); }
+  else if(t==='f'){ setHint('浏览这台电脑的文件，点文件在线预览（图片/文本/MD/表格/PDF），也可下载'); if(!fb.inited) fbGo(null,false); }
   else setHint('实时采样 · 每 1 秒自动同步 · 网络只统计经闸机的远程消耗');
 }
 /* ============ 状态页(原遥测,浅色重排) ============ */
@@ -2540,7 +2609,7 @@ function renderFb(j,p){
      +'<div class="card"><div class="ct">常用位置</div><div class="fgrid2">'+chips+'</div></div>'
      +'<div class="card"><div class="ct">磁盘</div><div class="fgrid2">'+dv+'</div></div>';
   } else if(fb.view==='grid'){
-    var dirs='',files='',imgs=[];
+    var dirs='',files='',all=[];
     (j.items||[]).forEach(function(it){
       if(!it||!it.name) return;
       if(it.dir){
@@ -2548,8 +2617,8 @@ function renderFb(j,p){
       } else {
         var e0=extOf(it.name);
         var isImg=!!IMG_EXT[e0];
-        if(isImg) imgs.push(it);
-        files+='<a class="ftile" href="'+(isImg?'#':GBASE+'browserctl-gate/file?path='+encodeURIComponent(it.path))+'"'+(isImg?(' data-img="'+imgs.length+'"'):' data-dl="1"')+'>'
+        all.push(it);
+        files+='<a class="ftile" href="#" data-fb="'+(all.length-1)+'">'
          +'<div class="th">'+(isImg?'<img loading="lazy" src="'+GBASE+'browserctl-gate/files/thumb?path='+encodeURIComponent(it.path)+'&w=240" alt=""><span class="fico" style="display:none">'+esc(e0.toUpperCase())+'</span>':'<span class="fico">'+esc(e0.toUpperCase().slice(0,4))+'</span>')+'</div>'
          +'<div class="cap"><div class="fn">'+esc(it.name)+'</div><div class="fm">'+esc(fmtBytes(it.size))+' · '+esc(fmtMtime(it.mtime))+'</div></div></a>';
       }
@@ -2560,16 +2629,15 @@ function renderFb(j,p){
      +(dirs?'<div class="card"><div class="ct">文件夹</div><div class="fgrid2">'+dirs+'</div></div>':'')
      +'<div class="card"><div class="ct">文件'+((j.items||[]).length?' ('+j.items.length+')':'')+'</div>'
      +(files?'<div class="fgrid2">'+files+'</div>':'<div class="empty">空目录</div>')+trunc+'</div>';
-    fb.imgs=imgs;
+    fb.files=all;
   } else {
-    var rows='',imgs2=[];
+    var rows='',all2=[];
     (j.items||[]).forEach(function(it){
       if(!it||!it.name) return;
       var e0=extOf(it.name);
       var isImg=!!IMG_EXT[e0];
-      if(isImg) imgs2.push(it);
-      rows+='<a class="fl" href="'+(it.dir?'#':(isImg?'#':GBASE+'browserctl-gate/file?path='+encodeURIComponent(it.path)))+'"'
-       +(it.dir?(' data-p="'+esc(it.path)+'"'):(isImg?(' data-img="'+(imgs2.length)+'"'):' data-dl="1"'))+'>'
+      if(!it.dir) all2.push(it);
+      rows+='<a class="fl" href="#"'+(it.dir?(' data-p="'+esc(it.path)+'"'):(' data-fb="'+(all2.length-1)+'"'))+'>'
        +'<span class="fico2">'+(isImg?'<img loading="lazy" src="'+GBASE+'browserctl-gate/files/thumb?path='+encodeURIComponent(it.path)+'&w=120" alt="">':(it.dir?'<span style="color:#3b82f6">DIR</span>':'<span>'+esc(e0.toUpperCase().slice(0,3))+'</span>'))+'</span>'
        +'<span class="fn2">'+esc(it.name)+'</span>'
        +'<span class="fm2">'+(it.dir?'':esc(fmtBytes(it.size))+' · ')+esc(fmtMtime(it.mtime))+'</span>'
@@ -2578,7 +2646,7 @@ function renderFb(j,p){
     var trunc2=j.truncated?'<div class="empty" style="padding:6px">目录太大，只显示前 '+((j.items||[]).length)+' 项</div>':'';
     fbdEl.innerHTML='<div class="fbar2">'+seg+'<span class="crumb2">'+esc(p)+'</span></div>'
      +'<div class="card">'+(rows||'<div class="empty">空目录</div>')+trunc2+'</div>';
-    fb.imgs=imgs2;
+    fb.files=all2;
   }
   /* 缩略图加载失败回退到扩展名徽标 */
   fbdEl.querySelectorAll('.ftile .th img,.fl .fico2 img').forEach(function(img){
@@ -2605,61 +2673,414 @@ function renderFb(j,p){
       fbGo(p0===''?null:p0,false);
     });
   });
-  /* 图片预览 */
-  fbdEl.querySelectorAll('a[data-img]').forEach(function(a){
+  /* 文件预览(2026-12-02 起全类型,对齐 DSH 原生 documentpreview) */
+  fbdEl.querySelectorAll('a[data-fb]').forEach(function(a){
     a.addEventListener('click',function(e){
       e.preventDefault();
-      var idx=parseInt(a.getAttribute('data-img'),10);
-      openPv(fb.imgs||[],idx);
+      var idx=parseInt(a.getAttribute('data-fb'),10);
+      var it=(fb.files||[])[idx];
+      if(it) openDoc(it,fb.files,idx);
     });
   });
 }
-/* ============ 图片全屏预览 ============ */
-var pvEl=null,pvIdx=0,pvZoom=1;
-function openPv(imgs,idx){
-  if(!imgs||!imgs.length) return;
-  if(!pvEl){
-    pvEl=document.createElement('div'); pvEl.id='dshSysPv';
-    pvEl.innerHTML='<div class="pvtop"><span class="n"></span><span class="c" style="color:#94a3b8"></span>'
-     +'<button data-a="zoom" type="button">缩放</button><button data-a="close" type="button">关闭</button></div>'
-     +'<div class="pvbody"><img alt=""></div>'
-     +'<div style="display:flex;gap:8px;padding:10px 14px calc(10px + env(safe-area-inset-bottom,0px));background:rgba(0,0,0,.5)">'
-     +'<button data-a="prev" type="button" style="flex:1">上一张</button>'
-     +'<button data-a="next" type="button" style="flex:1">下一张</button></div>';
-    document.documentElement.appendChild(pvEl);
-    pvEl.addEventListener('click',function(e){
-      var b=e.target.closest('button');
-      if(b){
-        var a0=b.getAttribute('data-a');
-        if(a0==='close') closePv();
-        else if(a0==='prev') pvNav(-1);
-        else if(a0==='next') pvNav(1);
-        else if(a0==='zoom'){ pvZoom=pvZoom>1?1:2.2; pvApply(); }
+/* ============ 文件预览(2026-12-02 对齐 DSH 原生 documentpreview) ============ */
+/* 交互对齐原生右栏预览:头部=文件名+路径+工具(换行/源码/刷新/下载),
+   底部悬浮缩放胶囊(− [29% ▾] +,菜单含 适应宽度/25/50/100/150/200%),
+   图片默认适应宽度、双指锚点缩放、双击 1↔2.5x;文本分页加载;
+   pdf 走闸机内嵌 pdf.js viewer;xlsx/docx/csv 服务端解析成表格。 */
+var DZ={min:0.25,max:4,step:0.25,presets:[0.25,0.5,1,1.5,2]};
+var TEXT_EXT={txt:1,log:1,json:1,xml:1,yml:1,yaml:1,ini:1,cfg:1,conf:1,toml:1,properties:1,
+  py:1,js:1,mjs:1,cjs:1,ts:1,jsx:1,tsx:1,css:1,scss:1,less:1,vue:1,svelte:1,java:1,kt:1,
+  c:1,h:1,cpp:1,hpp:1,cc:1,cs:1,go:1,rs:1,rb:1,php:1,pl:1,lua:1,sh:1,bash:1,zsh:1,bat:1,cmd:1,ps1:1,
+  sql:1,r:1,m:1,swift:1,dart:1,gradle:1,cmake:1,mk:1,dockerfile:1,gitignore:1,editorconfig:1,
+  srt:1,vtt:1,ass:1,tex:1,bib:1,graphql:1,proto:1,tf:1};
+var BINARY_EXT={apk:1,aab:1,jar:1,zip:1,'7z':1,rar:1,gz:1,tgz:1,bz2:1,xz:1,tar:1,iso:1,img:1,
+  exe:1,dll:1,msi:1,so:1,dylib:1,bin:1,dat:1,db:1,sqlite:1,sqlite3:1,pyc:1,class:1,o:1,obj:1,lib:1,a:1,
+  mp4:1,mov:1,avi:1,mkv:1,webm:1,flv:1,wmv:1,mp3:1,wav:1,flac:1,ogg:1,m4a:1,aac:1,
+  psd:1,ai:1,sketch:1,xd:1,ttf:1,otf:1,woff:1,woff2:1,eot:1,doc:1,xls:1,ppt:1,pptx:1,vsd:1};
+function fileCat(name){
+  var e=extOf(name);
+  if(IMG_EXT[e]) return 'image';
+  if(e==='svg') return 'image';
+  if(e==='pdf') return 'pdf';
+  if(e==='md'||e==='markdown') return 'md';
+  if(e==='xlsx') return 'xlsx';
+  if(e==='csv'||e==='tsv') return 'csv';
+  if(e==='docx') return 'docx';
+  if(e==='html'||e==='htm') return 'html';
+  if(BINARY_EXT[e]) return null;
+  return 'text'; /* 未知扩展名按文本试:服务端嗅探二进制会 415 → 落「不支持」 */
+}
+var dpEl=null,dp=null,dpBody=null,pinch=null;
+function ensureDp(){
+  if(dpEl&&dpEl.isConnected) return;
+  if(!dpEl){
+    dpEl=document.createElement('div'); dpEl.id='dshDocPv';
+    dpEl.innerHTML='<div class="dphead"><button class="dpbk" data-a="close" type="button">‹</button>'
+     +'<div class="dptt"><div class="n"></div><div class="p"></div></div>'
+     +'<span class="dptag"></span>'
+     +'<button class="dpt" data-a="wrap" type="button" style="display:none">换行</button>'
+     +'<button class="dpt" data-a="mdsrc" type="button" style="display:none">源码</button>'
+     +'<button class="dpt" data-a="refresh" type="button">刷新</button>'
+     +'<button class="dpt" data-a="dl" type="button">下载</button></div>'
+     +'<div class="dpbody"></div>'
+     +'<div class="dpgal"><button data-a="prev" type="button">‹</button><span class="gc"></span><button data-a="next" type="button">›</button></div>'
+     +'<div class="dzpill"><button data-z="out" type="button">&minus;</button>'
+     +'<button data-z="menu" type="button"><span class="zv">100%</span><i>&#9662;</i></button>'
+     +'<button data-z="in" type="button">+</button></div>'
+     +'<div class="dzmenu"></div>';
+    document.documentElement.appendChild(dpEl);
+    dpBody=dpEl.querySelector('.dpbody');
+    dpEl.addEventListener('click',dpClick,false);
+    dpBody.addEventListener('touchstart',dpTouchStart,{passive:false});
+    dpBody.addEventListener('touchmove',dpTouchMove,{passive:false});
+    dpBody.addEventListener('touchend',dpTouchEnd,{passive:false});
+    dpBody.addEventListener('dblclick',function(){
+      if(!dp||dp.mode!=='image') return;
+      dpSetZoom(dp.zoom>1.01?1:2.5,true);
+    });
+  } else { document.documentElement.appendChild(dpEl); }
+}
+function openDoc(it,files,idx){
+  if(!it||it.dir) return;
+  ensureDp();
+  dp={it:it,files:files&&files.length?files:[it],idx:(idx==null?0:idx),
+      mode:fileCat(it.name),zoom:1,fit:true,wrap:true,mdSrc:false,
+      page:0,lines:[],eof:false,busy:false,sheet:0,mdText:null,mdEof:true};
+  dpEl.classList.add('open');
+  dpEl.classList.toggle('img',dp.mode==='image');
+  dpEl.querySelector('.dptt .n').textContent=it.name;
+  dpEl.querySelector('.dptt .p').textContent=it.path||'';
+  dpEl.querySelector('.dptag').textContent=(extOf(it.name)||'?').toUpperCase();
+  var wb=dpEl.querySelector('[data-a="wrap"]');
+  wb.style.display=(dp.mode==='text')?'':'none';
+  wb.className='dpt on';
+  var mb=dpEl.querySelector('[data-a="mdsrc"]');
+  mb.style.display=(dp.mode==='md')?'':'none';
+  mb.className='dpt'; mb.textContent='源码';
+  var gal=dpEl.querySelector('.dpgal');
+  if(dp.mode==='image'&&dp.files.length>1){
+    gal.style.display='flex';
+    dpEl.querySelector('.dpgal .gc').textContent=(dp.idx+1)+'/'+dp.files.length;
+  } else gal.style.display='none';
+  dpEl.querySelector('.dzpill').style.display=(dp.mode==='image')?'flex':'none';
+  dpEl.querySelector('.dzmenu').classList.remove('open');
+  dpBody.innerHTML='<div class="dpempty"><div class="spin"></div>加载中…</div>';
+  pvRoute();
+}
+function closeDoc(){ if(dpEl) dpEl.classList.remove('open'); dp=null; }
+function dpClick(e){
+  var b=e.target.closest('button'); if(!b||!dp) return;
+  var a=b.getAttribute('data-a'), z=b.getAttribute('data-z');
+  if(z){
+    if(z==='in') dpSetZoom(dpStep(dp.zoom,1),true);
+    else if(z==='out') dpSetZoom(dpStep(dp.zoom,-1),true);
+    else if(z==='menu'){
+      var mn=dpEl.querySelector('.dzmenu');
+      if(mn.classList.contains('open')) mn.classList.remove('open');
+      else{
+        var h='<button data-pz="fit" type="button">适应宽度</button>';
+        DZ.presets.forEach(function(v){ h+='<button data-pz="'+v+'" type="button">'+Math.round(v*100)+'%</button>'; });
+        mn.innerHTML=h; mn.classList.add('open');
       }
-    });
-    pvEl.querySelector('.pvbody img').addEventListener('dblclick',function(){
-      pvZoom=pvZoom>1?1:2.2; pvApply();
-    });
+    }
+    return;
   }
-  pvIdx=idx; pvZoom=1;
-  pvShow();
-  pvEl.classList.add('open');
+  var pz=b.getAttribute('data-pz');
+  if(pz){
+    dpEl.querySelector('.dzmenu').classList.remove('open');
+    if(pz==='fit') dpFitZoom(); else dpSetZoom(parseFloat(pz),true);
+    return;
+  }
+  if(a==='close') closeDoc();
+  else if(a==='refresh') pvRoute();
+  else if(a==='dl'){
+    var dl=document.createElement('a');
+    dl.href=GBASE+'browserctl-gate/file?path='+encodeURIComponent(dp.it.path);
+    dl.download=dp.it.name; document.body.appendChild(dl); dl.click(); dl.remove();
+  }
+  else if(a==='wrap'){
+    dp.wrap=!dp.wrap;
+    b.className='dpt'+(dp.wrap?' on':'');
+    var t0=dpBody.querySelector('.dptext');
+    if(t0) t0.classList.toggle('wrap',dp.wrap);
+  }
+  else if(a==='mdsrc'){
+    dp.mdSrc=!dp.mdSrc;
+    b.className='dpt'+(dp.mdSrc?' on':'');
+    b.textContent=dp.mdSrc?'渲染':'源码';
+    if(dp.mdText!=null){ if(dp.mdSrc) renderMdSource(); else renderMdHtml(); }
+    else pvRoute();
+  }
+  else if(a==='prev') dpNav(-1);
+  else if(a==='next') dpNav(1);
 }
-function pvShow(){
-  var it=(fb.imgs||[])[pvIdx];
-  if(!it) return;
-  pvEl.querySelector('.n').textContent=it.name;
-  pvEl.querySelector('.c').textContent=(pvIdx+1)+'/'+fb.imgs.length;
-  var img=pvEl.querySelector('.pvbody img');
-  img.src=GBASE+'browserctl-gate/file?path='+encodeURIComponent(it.path);
-  pvApply();
+function dpNav(d){
+  if(!dp||dp.mode!=='image') return;
+  var n=dp.files.length; if(n<2) return;
+  dp.idx=(dp.idx+d+n)%n; dp.it=dp.files[dp.idx];
+  dpEl.querySelector('.dptt .n').textContent=dp.it.name;
+  dpEl.querySelector('.dptt .p').textContent=dp.it.path||'';
+  dpEl.querySelector('.dptag').textContent=(extOf(dp.it.name)||'?').toUpperCase();
+  dpEl.querySelector('.dpgal .gc').textContent=(dp.idx+1)+'/'+n;
+  pvRoute();
 }
-function pvApply(){ var img=pvEl.querySelector('.pvbody img'); img.style.transform='scale('+pvZoom+')'; }
-function pvNav(d){
-  var n0=(fb.imgs||[]).length; if(!n0) return;
-  pvIdx=(pvIdx+d+n0)%n0; pvZoom=1; pvShow();
+function dpTouchStart(e){
+  if(!dp) return;
+  if(e.touches.length===2&&dp.mode==='image'){
+    var dx=e.touches[0].clientX-e.touches[1].clientX, dy=e.touches[0].clientY-e.touches[1].clientY;
+    pinch={d0:Math.sqrt(dx*dx+dy*dy)||1,z0:dp.zoom};
+    e.preventDefault();
+  } else if(e.touches.length===1){
+    pinch={x0:e.touches[0].clientX,y0:e.touches[0].clientY,t:Date.now()};
+  }
 }
-function closePv(){ if(pvEl) pvEl.classList.remove('open'); }
+function dpTouchMove(e){
+  if(!dp||!pinch||e.touches.length!==2||dp.mode!=='image') return;
+  var dx=e.touches[0].clientX-e.touches[1].clientX, dy=e.touches[0].clientY-e.touches[1].clientY;
+  var d=Math.sqrt(dx*dx+dy*dy)||1;
+  dpSetZoom(Math.min(DZ.max,Math.max(DZ.min,pinch.z0*d/pinch.d0)),false);
+  e.preventDefault();
+}
+function dpTouchEnd(e){
+  if(!dp) return;
+  if(pinch&&pinch.t&&e.changedTouches&&e.changedTouches.length===1
+     &&dp.mode==='image'&&dp.zoom<=1.01){
+    var dx=e.changedTouches[0].clientX-pinch.x0, dy=e.changedTouches[0].clientY-pinch.y0;
+    if(Date.now()-pinch.t<600&&Math.abs(dx)>70&&Math.abs(dx)>Math.abs(dy)*1.5) dpNav(dx<0?1:-1);
+  }
+  if(e.touches.length===0) pinch=null;
+}
+function dpSetZoom(next){
+  if(!dp) return;
+  next=Math.min(DZ.max,Math.max(DZ.min,next));
+  if(!(next>0)) return;
+  var sc=dpEl.querySelector('.dzsurface'), scroll=dpEl.querySelector('.dzscroll');
+  if(sc&&scroll){
+    var prev=dp.zoom||1, ratio=next/prev;
+    var sl=scroll.scrollLeft, st=scroll.scrollTop;
+    var cx=scroll.clientWidth/2, cy=scroll.clientHeight/2;
+    sc.style.transform='scale('+next+')';
+    scroll.scrollLeft=(sl+cx)*ratio-cx;
+    scroll.scrollTop=(st+cy)*ratio-cy;
+  } else if(sc) sc.style.transform='scale('+next+')';
+  dp.zoom=next; dp.fit=false;
+  var zv=dpEl.querySelector('.zv');
+  if(zv) zv.textContent=Math.round(next*100)+'%';
+}
+function dpStep(z,d){
+  var step=d===-1?Math.ceil(z/DZ.step-1e-9)-1:Math.floor(z/DZ.step+1e-9)+1;
+  return Math.min(DZ.max,Math.max(DZ.min,step*DZ.step));
+}
+function dpFitZoom(){
+  if(!dp||dp.mode!=='image') return;
+  var img=dpBody.querySelector('.dzsurface img'), scroll=dpEl.querySelector('.dzscroll');
+  var sc=dpEl.querySelector('.dzsurface');
+  if(!img||!scroll||!sc||!img.naturalWidth){ dpSetZoom(1); return; }
+  var z=Math.min(1,Math.max(1,scroll.clientWidth-24)/img.naturalWidth);
+  sc.style.transform='scale('+z+')';
+  dp.zoom=z; dp.fit=true;
+  var zv=dpEl.querySelector('.zv');
+  if(zv) zv.textContent=Math.round(z*100)+'%';
+  scroll.scrollLeft=0; scroll.scrollTop=0;
+}
+function pvRoute(){
+  if(!dp) return;
+  var cat=dp.mode;
+  if(cat==='image') pvImage();
+  else if(cat==='pdf') pvPdf();
+  else if(cat==='xlsx'||cat==='csv') pvTable();
+  else if(cat==='docx') pvDocx();
+  else if(cat==='html') pvHtml();
+  else if(cat==='md') pvMd();
+  else if(cat==='text'){ dp.page=0; dp.lines=[]; dp.eof=false; loadTextPage(1); }
+  else pvUnsupported('');
+}
+function pvUnsupported(msg){
+  if(!dp) return;
+  dpBody.innerHTML='<div class="dpempty"><div class="dpico">'+esc((extOf(dp.it.name)||'?').toUpperCase().slice(0,4))+'</div>'
+   +'<p>'+(esc(msg)||'此文件类型暂不支持在线预览')+'</p>'
+   +'<button class="pab" data-a="dl" type="button">下载到手机</button></div>';
+  dpEl.querySelector('.dzpill').style.display='none';
+}
+function pvImage(){
+  var url=GBASE+'browserctl-gate/file?path='+encodeURIComponent(dp.it.path);
+  dpBody.innerHTML='<div class="dzscroll"><div class="dzsurface"><img alt=""></div></div>';
+  var img=dpBody.querySelector('img');
+  img.onload=function(){ dpFitZoom(); };
+  img.onerror=function(){ pvUnsupported('图片加载失败'); };
+  img.src=url;
+}
+function pvPdf(){
+  dpBody.innerHTML='<iframe class="dppdf" title="PDF" src="'+GBASE
+   +'browserctl-gate/files/pdfview?path='+encodeURIComponent(dp.it.path)+'"></iframe>';
+}
+function pvTable(){
+  fetchJson(GBASE+'browserctl-gate/files/doc?path='+encodeURIComponent(dp.it.path))
+  .then(function(j){
+    if(!dp) return;
+    if(!j.ok) throw new Error(j.error||'解析失败');
+    if(dp.mode==='csv') renderTables([{name:'',rows:j.rows||[],truncated:j.truncated}],false);
+    else { dp.sheets=j.sheets||[]; dp.sheet=0; renderTables(dp.sheets,true); }
+  })
+  .catch(function(e){ if(dp) pvUnsupported(e&&e.message||e); });
+}
+function colName(i){ var s=''; i++; while(i>0){ var m0=(i-1)%26; s=String.fromCharCode(65+m0)+s; i=(i-m0-1)/26; } return s; }
+function renderTables(sheets,isX){
+  if(!dp) return;
+  var cur=sheets[dp.sheet]||sheets[0]||{rows:[]};
+  var rows=cur.rows||[], cols=0;
+  rows.forEach(function(r){ if(r.length>cols) cols=r.length; });
+  var h='';
+  if(isX&&sheets.length>1){
+    h+='<div class="dpsheets">';
+    sheets.forEach(function(s,i){
+      h+='<button data-sh="'+i+'" type="button"'+(i===dp.sheet?' class="on"':'')+'>'+esc(s.name)+'</button>';
+    });
+    h+='</div>';
+  }
+  h+='<div class="dptblwrap"><table class="dptbl"><thead><tr>';
+  for(var c=0;c<cols;c++) h+='<th>'+(isX?esc(colName(c)):String(c+1))+'</th>';
+  h+='</tr></thead><tbody>';
+  rows.forEach(function(r){
+    h+='<tr>';
+    for(var c2=0;c2<cols;c2++) h+='<td>'+(r[c2]!=null?esc(String(r[c2])):'')+'</td>';
+    h+='</tr>';
+  });
+  h+='</tbody></table></div>';
+  if(cur.truncated) h+='<div class="dpnote">表格过大，仅显示前 '+rows.length+' 行 × '+cols+' 列</div>';
+  else if(!rows.length) h='<div class="dpempty">空表格</div>';
+  dpBody.innerHTML=h;
+  dpBody.querySelectorAll('.dpsheets button').forEach(function(b){
+    b.addEventListener('click',function(){
+      dp.sheet=parseInt(b.getAttribute('data-sh'),10)||0;
+      renderTables(sheets,isX);
+    });
+  });
+}
+function pvDocx(){
+  fetchJson(GBASE+'browserctl-gate/files/doc?path='+encodeURIComponent(dp.it.path))
+  .then(function(j){
+    if(!dp) return;
+    if(!j.ok) throw new Error(j.error||'解析失败');
+    var h='<div class="dpdoc">';
+    (j.paragraphs||[]).forEach(function(p0){
+      h+=p0?'<p>'+esc(p0)+'</p>':'<p class="gap"></p>';
+    });
+    h+='</div>'+(j.truncated?'<div class="dpnote">文档过长，仅显示前部分内容</div>':'');
+    dpBody.innerHTML=h||'<div class="dpempty">空文档</div>';
+  })
+  .catch(function(e){ if(dp) pvUnsupported(e&&e.message||e); });
+}
+function loadTextPage(n){
+  if(!dp||dp.busy) return;
+  dp.busy=true;
+  if(n===1) dpBody.innerHTML='<div class="dpempty"><div class="spin"></div>加载中…</div>';
+  fetchJson(GBASE+'browserctl-gate/files/text?path='+encodeURIComponent(dp.it.path)+'&page='+n)
+  .then(function(j){
+    if(!dp) return;
+    if(!j.ok) throw new Error(j.error||'读取失败');
+    if(j.binary){ dp.mode=null; pvUnsupported('二进制文件不支持文本预览'); return; }
+    dp.page=n; dp.eof=j.eof; dp.size=j.size; dp.mtime=j.mtime;
+    dp.lines=(n===1)?(j.lines||[]):dp.lines.concat(j.lines||[]);
+    renderText();
+  })
+  .catch(function(e){ if(dp) dpBody.innerHTML='<div class="dpempty">'+esc(e&&e.message||e)+'</div>'; })
+  .then(function(){ if(dp) dp.busy=false; });
+}
+function renderText(){
+  var ol='';
+  for(var i=0;i<dp.lines.length;i++){
+    ol+='<li>'+(dp.lines[i]?esc(dp.lines[i]):'&nbsp;')+'</li>';
+  }
+  var h='<div class="dptext'+(dp.wrap?' wrap':'')+'"><ol>'+ol+'</ol></div>';
+  if(!dp.eof) h+='<button class="dpmore" data-a="more" type="button">加载更多（第 '+(dp.lines.length+1)+' 行起）</button>';
+  else h+='<div class="dpnote">共 '+dp.lines.length+' 行 · '+esc(fmtBytes(dp.size))+(dp.mtime?(' · '+esc(fmtMtime(dp.mtime))):'')+'</div>';
+  dpBody.innerHTML=h;
+  var more=dpBody.querySelector('[data-a="more"]');
+  if(more) more.addEventListener('click',function(){ loadTextPage(dp.page+1); });
+  dpBody.scrollTop=0;
+}
+function pvHtml(){
+  fetchJson(GBASE+'browserctl-gate/files/text?path='+encodeURIComponent(dp.it.path)+'&page=1')
+  .then(function(j){
+    if(!dp) return;
+    if(!j.ok||j.binary) throw new Error(j.error||'读取失败');
+    var fr=document.createElement('iframe');
+    fr.className='dppdf';
+    fr.setAttribute('sandbox','allow-scripts');
+    fr.srcdoc=j.lines.join('\n');
+    dpBody.innerHTML='';
+    dpBody.appendChild(fr);
+    if(!j.eof){
+      var note=document.createElement('div');
+      note.className='dpnote';
+      note.textContent='文件较大，仅预览前 1000 行';
+      dpBody.appendChild(note);
+    }
+  })
+  .catch(function(e){ if(dp) pvUnsupported(e&&e.message||e); });
+}
+function pvMd(){
+  if(dp.mdText!=null){ if(dp.mdSrc) renderMdSource(); else renderMdHtml(); return; }
+  dpBody.innerHTML='<div class="dpempty"><div class="spin"></div>加载中…</div>';
+  fetchJson(GBASE+'browserctl-gate/files/text?path='+encodeURIComponent(dp.it.path)+'&page=1')
+  .then(function(j){
+    if(!dp) return;
+    if(!j.ok) throw new Error(j.error||'读取失败');
+    if(j.binary) throw new Error('二进制文件不支持预览');
+    dp.mdText=j.lines.join('\n'); dp.mdEof=j.eof;
+    if(dp.mdSrc) renderMdSource(); else renderMdHtml();
+  })
+  .catch(function(e){ if(dp) pvUnsupported(e&&e.message||e); });
+}
+function renderMdSource(){
+  var parts=dp.mdText.split('\n'), ol='';
+  for(var i=0;i<parts.length;i++) ol+='<li>'+(parts[i]?esc(parts[i]):'&nbsp;')+'</li>';
+  dpBody.innerHTML='<div class="dptext wrap"><ol>'+ol+'</ol></div>'
+   +(dp.mdEof?'':'<div class="dpnote">文件较大，仅显示前 1000 行</div>');
+  dpBody.scrollTop=0;
+}
+function renderMdHtml(){
+  dpBody.innerHTML='<div class="dpmd">'+mdToHtml(dp.mdText)+'</div>'
+   +(dp.mdEof?'':'<div class="dpnote">文件较大，仅渲染前 1000 行</div>');
+  dpBody.scrollTop=0;
+}
+function mdToHtml(src){
+  var lines=String(src).split('\n'), out=[], inCode=false, codeBuf=[], listMode='';
+  function inline(s){
+    s=esc(s);
+    s=s.replace(/`([^`]+)`/g,'<code>$1</code>');
+    s=s.replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>');
+    s=s.replace(/(^|[^*])\*([^*\n]+)\*/g,'$1<i>$2</i>');
+    s=s.replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g,'<a href="$2" target="_blank" rel="noopener">$1</a>');
+    return s;
+  }
+  function flushList(){ if(listMode){ out.push(listMode==='ul'?'</ul>':'</ol>'); listMode=''; } }
+  for(var i=0;i<lines.length;i++){
+    var L=lines[i];
+    if(/^```/.test(L)){
+      if(inCode){ out.push('<pre class="dpcode"><code>'+esc(codeBuf.join('\n'))+'</code></pre>'); codeBuf=[]; inCode=false; }
+      else { flushList(); inCode=true; }
+      continue;
+    }
+    if(inCode){ codeBuf.push(L); continue; }
+    var h=L.match(/^(#{1,6})\s+(.*)$/);
+    if(h){ flushList(); out.push('<h'+h[1].length+'>'+inline(h[2])+'</h'+h[1].length+'>'); continue; }
+    if(/^\s*([-*_])\s*\1\s*\1[\s\-*_]*$/.test(L)){ flushList(); out.push('<hr>'); continue; }
+    var q=L.match(/^\s*>\s?(.*)$/);
+    if(q){ flushList(); out.push('<blockquote>'+inline(q[1])+'</blockquote>'); continue; }
+    var ul=L.match(/^\s*[-*+]\s+(.*)$/);
+    var ol=L.match(/^\s*\d+[.)]\s+(.*)$/);
+    if(ul){ if(listMode!=='ul'){ flushList(); out.push('<ul>'); listMode='ul'; } out.push('<li>'+inline(ul[1])+'</li>'); continue; }
+    if(ol){ if(listMode!=='ol'){ flushList(); out.push('<ol>'); listMode='ol'; } out.push('<li>'+inline(ol[1])+'</li>'); continue; }
+    if(!L.trim()){ flushList(); continue; }
+    flushList(); out.push('<p>'+inline(L)+'</p>');
+  }
+  if(inCode&&codeBuf.length) out.push('<pre class="dpcode"><code>'+esc(codeBuf.join('\n'))+'</code></pre>');
+  flushList();
+  return out.join('');
+}
 /* ============ 重新加载页面 ============ */
 function hardReload(){
   setBtnState('刷新中…','on');
@@ -3723,6 +4144,203 @@ _THUMB_CACHE_ORDER = []
 _THUMB_CACHE_MAX = 150
 _THUMB_LOCK = threading.Lock()
 _THUMB_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
+
+# 「取文件」在线预览(2026-12-02,对齐 DSH 原生 documentpreview):
+# 文本分页读取 / xlsx·docx·csv 结构化解析 / pdf.js 内嵌 viewer 的限额与资源目录。
+# 限额口径对齐 native(documentpreview/src/config.ts:excel maxBytes=16MB、
+# maxCells=250k),文本分页每页 1000 行由前端「加载更多」翻页。
+_TEXT_PAGE_LINES = 1000          # 每页行数
+_TEXT_MAX_LINES = 200_000        # 全文件行数上限,超出按 eof 截断
+_TEXT_MAX_LINE_CHARS = 2000      # 单行截断(防 minified 超长行卡死渲染)
+_TEXT_MAX_BYTES = 64 * 1024 * 1024
+_DOC_MAX_BYTES = 16 * 1024 * 1024
+_DOC_MAX_SHEETS = 8
+_DOC_MAX_ROWS = 500
+_DOC_MAX_COLS = 40
+_DOC_MAX_CELLS = 250_000
+_DOCX_MAX_PARAS = 5000
+_PDFJS_DIR = PWA_DIR / "pdfjs"   # 内嵌 pdf.js(legacy build,插件离线自带)
+_PDFJS_MIME = {
+    "pdf.min.mjs": "text/javascript; charset=utf-8",
+    "pdf.worker.min.mjs": "text/javascript; charset=utf-8",
+}
+_PDFVIEW_HTML = r"""<!doctype html>
+<html><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>PDF 预览</title>
+<style>
+html,body{margin:0;height:100%;background:#1a1a1e;color:#e8e8ec;font-family:system-ui,-apple-system,'Segoe UI',Roboto,'PingFang SC','Microsoft YaHei',sans-serif}
+#vp{position:absolute;inset:0;overflow:auto;-webkit-overflow-scrolling:touch}
+#vp .pg{margin:10px auto;box-shadow:0 3px 14px rgba(0,0,0,.5);background:#fff;border-radius:3px;width:480px}
+#vp canvas{display:block;border-radius:3px}
+#load{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#9a9aa4;font-size:13px}
+#err{position:absolute;inset:0;display:none;align-items:center;justify-content:center;flex-direction:column;gap:12px;color:#9a9aa4;font-size:13px;text-align:center;padding:20px}
+#pill{position:fixed;left:50%;bottom:calc(14px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);display:flex;align-items:center;gap:2px;background:rgba(28,28,32,.92);border:1px solid rgba(255,255,255,.12);border-radius:12px;padding:3px;box-shadow:0 6px 22px rgba(0,0,0,.35);z-index:3}
+#pill button{border:0;background:none;color:#fff;font-size:13px;font-weight:600;height:30px;min-width:32px;border-radius:9px;cursor:pointer;font-family:inherit;display:flex;align-items:center;justify-content:center;gap:3px}
+#pill button:active{background:rgba(255,255,255,.14)}
+#zmenu{position:fixed;left:50%;bottom:calc(56px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:rgba(28,28,32,.97);border:1px solid rgba(255,255,255,.12);border-radius:12px;padding:4px;display:none;z-index:4;box-shadow:0 8px 26px rgba(0,0,0,.4)}
+#zmenu.open{display:block}
+#zmenu button{display:block;width:130px;text-align:left;border:0;background:none;color:#fff;font-size:12.5px;padding:9px 12px;border-radius:8px;cursor:pointer;font-family:inherit}
+#zmenu button:active{background:rgba(255,255,255,.12)}
+</style></head>
+<body>
+<div id="vp"></div>
+<div id="load">正在加载 PDF…</div>
+<div id="err"></div>
+<div id="pill"><button id="zo">&minus;</button><button id="zm"><span id="zv">100%</span> <i style="font-style:normal;font-size:9px;opacity:.7">&#9662;</i></button><button id="zi">+</button></div>
+<div id="zmenu"></div>
+<script type="module">
+const PATH = __PATH__;
+const DZ = {min:0.25, max:4, step:0.25, presets:[0.25,0.5,1,1.5,2]};
+const vp = document.getElementById('vp');
+const load = document.getElementById('load');
+const err = document.getElementById('err');
+const zv = document.getElementById('zv');
+const zmenu = document.getElementById('zmenu');
+let pdf = null, scale = 1, fitScale = 1;
+const rendered = new Set(), busy = new Set(), baseDims = {};
+let renderSeq = 0;
+function showErr(m){
+  load.style.display = 'none';
+  err.style.display = 'flex';
+  err.innerHTML = '<div></div>';
+  err.firstChild.textContent = m;
+  const b = document.createElement('button');
+  b.textContent = '重试';
+  b.style.cssText = 'border:0;background:rgba(255,255,255,.14);color:#fff;border-radius:8px;height:34px;padding:0 16px;font-size:13px';
+  b.addEventListener('click', function(){ location.reload(); });
+  err.appendChild(b);
+}
+function dzStep(z, d){
+  const step = d === -1 ? Math.ceil(z / DZ.step - 1e-9) - 1 : Math.floor(z / DZ.step + 1e-9) + 1;
+  return Math.min(DZ.max, Math.max(DZ.min, step * DZ.step));
+}
+function applyScale(next){
+  scale = Math.min(DZ.max, Math.max(DZ.min, next));
+  if (!(scale > 0) || !pdf) return;
+  renderSeq++; rendered.clear(); busy.clear();
+  const span = Math.max(1, vp.scrollHeight - vp.clientHeight);
+  const keep = span > 0 ? vp.scrollTop / span : 0;
+  vp.querySelectorAll('.pg').forEach(function(d){
+    const b = baseDims[d.dataset.p];
+    if (!b) return;
+    d.innerHTML = '';
+    d.style.width = Math.round(b.w * scale) + 'px';
+    const ph = document.createElement('div');
+    ph.style.paddingTop = (b.hr * 100) + '%';
+    d.appendChild(ph);
+  });
+  zv.textContent = Math.round(scale * 100) + '%';
+  requestAnimationFrame(function(){
+    vp.scrollTop = keep * Math.max(0, vp.scrollHeight - vp.clientHeight);
+  });
+}
+async function renderPage(i){
+  if (rendered.has(i) || busy.has(i)) return;
+  busy.add(i);
+  const mySeq = renderSeq;
+  try {
+    const page = await pdf.getPage(i);
+    if (mySeq !== renderSeq) { busy.delete(i); return; }
+    const v1 = page.getViewport({scale: 1});
+    const out = page.getViewport({scale: scale * (window.devicePixelRatio || 1)});
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.floor(out.width);
+    canvas.height = Math.floor(out.height);
+    canvas.style.width = Math.floor(v1.width * scale) + 'px';
+    canvas.style.height = Math.floor(v1.height * scale) + 'px';
+    await page.render({canvasContext: canvas.getContext('2d'), viewport: out}).promise;
+    if (mySeq !== renderSeq) { busy.delete(i); return; }
+    const d = vp.querySelector('.pg[data-p="' + i + '"]');
+    if (d) { d.innerHTML = ''; d.appendChild(canvas); }
+    rendered.add(i);
+  } catch (e) { /* 单页失败不拖垮整体 */ }
+  busy.delete(i);
+}
+try {
+  const base = new URL('.', location).href;
+  const pdfjs = await import(base + 'pdfjs/pdf.min.mjs');
+  pdfjs.GlobalWorkerOptions.workerSrc = base + 'pdfjs/pdf.worker.min.mjs';
+  const furl = new URL('../../file', location).href + '?path=' + encodeURIComponent(PATH);
+  const buf = await (await fetch(furl, {cache: 'no-store'})).arrayBuffer();
+  pdf = await pdfjs.getDocument({data: buf}).promise;
+  load.style.display = 'none';
+  const p0 = await pdf.getPage(1);
+  const v0 = p0.getViewport({scale: 1});
+  fitScale = Math.min(2, Math.max(0.2, (vp.clientWidth - 24) / v0.width));
+  scale = fitScale;
+  const total = pdf.numPages;
+  const list = [];
+  for (let i = 1; i <= Math.min(total, 300); i++) list.push(i);
+  list.forEach(function(i){
+    baseDims[i] = {w: v0.width, hr: v0.height / v0.width};
+    const d = document.createElement('div');
+    d.className = 'pg'; d.dataset.p = i;
+    d.style.width = Math.round(v0.width * scale) + 'px';
+    const ph = document.createElement('div');
+    ph.style.paddingTop = (v0.height / v0.width * 100) + '%';
+    d.appendChild(ph);
+    vp.appendChild(d);
+  });
+  if (total > 300) {
+    const n = document.createElement('div');
+    n.style.cssText = 'padding:14px;text-align:center;color:#9a9aa4;font-size:12px';
+    n.textContent = '仅渲染前 300 页（共 ' + total + ' 页）';
+    vp.appendChild(n);
+  }
+  zv.textContent = Math.round(scale * 100) + '%';
+  const io = new IntersectionObserver(function(es){
+    es.forEach(function(en){
+      if (en.isIntersecting) renderPage(parseInt(en.target.dataset.p, 10));
+    });
+  }, {root: vp, rootMargin: '600px 0px'});
+  list.forEach(function(i){
+    const d = vp.querySelector('.pg[data-p="' + i + '"]');
+    if (d) io.observe(d);
+  });
+  document.getElementById('zi').addEventListener('click', function(){ applyScale(dzStep(scale, 1)); });
+  document.getElementById('zo').addEventListener('click', function(){ applyScale(dzStep(scale, -1)); });
+  const zm = document.getElementById('zm');
+  zm.addEventListener('click', function(){
+    if (zmenu.classList.contains('open')) { zmenu.classList.remove('open'); return; }
+    let h = '<button data-z="fit">适应宽度</button>';
+    DZ.presets.forEach(function(v){ h += '<button data-z="' + v + '">' + Math.round(v * 100) + '%</button>'; });
+    zmenu.innerHTML = h;
+    zmenu.classList.add('open');
+  });
+  zmenu.addEventListener('click', function(e){
+    const b = e.target.closest('button');
+    if (!b) return;
+    zmenu.classList.remove('open');
+    const v = b.getAttribute('data-z');
+    applyScale(v === 'fit' ? fitScale : parseFloat(v));
+  });
+  let pinch = null;
+  vp.addEventListener('touchstart', function(e){
+    if (e.touches.length === 2) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      pinch = {d0: Math.sqrt(dx * dx + dy * dy) || 1, s0: scale};
+      e.preventDefault();
+    }
+  }, {passive: false});
+  vp.addEventListener('touchmove', function(e){
+    if (pinch && e.touches.length === 2) {
+      const dx = e.touches[0].clientX - e.touches[1].clientX;
+      const dy = e.touches[0].clientY - e.touches[1].clientY;
+      const d = Math.sqrt(dx * dx + dy * dy) || 1;
+      const next = Math.min(DZ.max, Math.max(DZ.min, pinch.s0 * d / pinch.d0));
+      if (Math.abs(next - scale) / scale > 0.06) applyScale(next);
+      e.preventDefault();
+    }
+  }, {passive: false});
+  vp.addEventListener('touchend', function(){
+    if (pinch) { applyScale(scale); pinch = null; }
+  }, {passive: true});
+} catch (e) {
+  showErr('PDF 加载失败：' + (e && e.message || e));
+}
+</script></body></html>"""
 
 
 def _download_denied(path):
@@ -9565,6 +10183,23 @@ color:#fff;text-decoration:none;font-size:14px}
             # 远控端「取文件」图片缩略图(2026-11-28):Pillow 现场生成 + LRU
             self._gate_files_thumb()
             return
+        if path.endswith("/files/text"):
+            # 远控端「取文件」文本/代码分页预览(2026-12-02,对齐原生 documentpreview)
+            self._gate_file_text()
+            return
+        if path.endswith("/files/doc"):
+            # 远控端「取文件」xlsx/docx/csv/tsv 结构化预览(2026-12-02)
+            self._gate_file_doc()
+            return
+        if path.endswith("/files/pdfview"):
+            # 远控端「取文件」PDF 内嵌 viewer(pdf.js,2026-12-02)
+            self._gate_pdf_view()
+            return
+        m = re.search(r"/files/pdfjs/([A-Za-z0-9._-]+)$", path)
+        if m:
+            # pdf.js 静态资源(文件名白名单,2026-12-02)
+            self._gate_pdfjs_asset(m.group(1))
+            return
         if path.endswith("/usage/query"):
             # 用量聚合(2026-11-29):数据源=DSH 本体 RPC,不再依赖第三方用量插件
             self._gate_usage_query()
@@ -10240,6 +10875,269 @@ color:#fff;text-decoration:none;font-size:14px}
             self.wfile.write(body)
         except (ConnectionError, OSError):
             pass
+
+    # ---- 取文件在线预览(2026-12-02,对齐 DSH 原生 documentpreview) ----
+    # 与 /file 同一把锁(_gate_ok)+同一套安全闸(_resolve_download_by_path:
+    # 凭据名单 + 敏感根拒绝,不过按「没找到」同口径 404)。预览只读,不落盘。
+
+    def _preview_target(self):
+        """预览端点共用的路径解析:query ?path= → 安全闸 → (Path,size,mtime) 或 None。"""
+        from urllib.parse import urlsplit, parse_qs
+        q = parse_qs(urlsplit(self.path).query)
+        raw = (q.get("path") or [""])[0].strip()
+        target = _resolve_download_by_path(raw) if raw else None
+        if target is None or not target.is_file():
+            return None
+        try:
+            st = target.stat()
+        except OSError:
+            return None
+        return target, st.st_size, int(st.st_mtime)
+
+    def _gate_file_text(self):
+        """取文件·文本/代码分页预览:?path=&page=N。
+        每页 1000 行(前端「加载更多」翻页),单行 2000 字符截断;
+        前 8KB 嗅探到 NUL 判二进制回 415,前端落「不支持预览」。"""
+        if not (self._gate_ok() or self._is_admin_call()):
+            self._send_json(401, {"ok": False, "error": "未通过验证"})
+            return
+        from urllib.parse import urlsplit, parse_qs
+        q = parse_qs(urlsplit(self.path).query)
+        try:
+            page = max(1, int((q.get("page") or ["1"])[0]))
+        except ValueError:
+            page = 1
+        got = self._preview_target()
+        if got is None:
+            self._send_json(404, {"ok": False, "error": "文件不存在或不可预览"})
+            return
+        target, size, mtime = got
+        if size > _TEXT_MAX_BYTES:
+            self._send_json(413, {"ok": False, "error": "文件超过 64MB，不支持文本预览"})
+            return
+        try:
+            with open(target, "rb") as f0:
+                if b"\x00" in f0.read(8192):
+                    self._send_json(415, {"ok": False, "binary": True,
+                                          "error": "二进制文件不支持文本预览"})
+                    return
+            lines_out = []
+            start_line = (page - 1) * _TEXT_PAGE_LINES + 1
+            eof, truncated = True, False
+            with open(target, "r", encoding="utf-8", errors="replace",
+                      newline="") as f:
+                for i, ln in enumerate(f, 1):
+                    if i > _TEXT_MAX_LINES:
+                        truncated = True
+                        break
+                    if i < start_line:
+                        continue
+                    if i >= start_line + _TEXT_PAGE_LINES:
+                        eof = False
+                        break
+                    ln = ln.rstrip("\r\n")
+                    if len(ln) > _TEXT_MAX_LINE_CHARS:
+                        ln = ln[:_TEXT_MAX_LINE_CHARS] + " …"
+                    lines_out.append(ln)
+            self._send_json(200, {"ok": True, "page": page, "startLine": start_line,
+                                  "lines": lines_out, "eof": eof,
+                                  "truncated": truncated, "size": size, "mtime": mtime})
+        except OSError:
+            self._send_json(500, {"ok": False, "error": "文件读取失败"})
+
+    def _gate_file_doc(self):
+        """取文件·表格/文档结构化预览:xlsx / docx / csv / tsv → JSON。
+        只用标准库(zipfile + ElementTree + csv);限额对齐 native excel
+        (16MB / 500 行 × 40 列 / 25 万格),超出带 truncated 标记。"""
+        if not (self._gate_ok() or self._is_admin_call()):
+            self._send_json(401, {"ok": False, "error": "未通过验证"})
+            return
+        got = self._preview_target()
+        if got is None:
+            self._send_json(404, {"ok": False, "error": "文件不存在或不可预览"})
+            return
+        target, size, _mtime = got
+        ext = target.suffix.lower()
+        if ext == ".xlsx":
+            return self._doc_xlsx(target)
+        if ext == ".docx":
+            return self._doc_docx(target)
+        if ext in (".csv", ".tsv"):
+            return self._doc_csv(target, ext)
+        self._send_json(415, {"ok": False, "error": "该类型不支持结构化预览"})
+
+    def _doc_xlsx(self, target):
+        import zipfile
+        import xml.etree.ElementTree as ET
+        NS = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
+        RNS = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+        PRNS = "{http://schemas.openxmlformats.org/package/2006/relationships}"
+
+        def col_index(ref):
+            col = 0
+            for ch in ref:
+                if ch.isalpha():
+                    col = col * 26 + (ord(ch.upper()) - 64)
+                else:
+                    break
+            return col - 1
+        try:
+            if target.stat().st_size > _DOC_MAX_BYTES:
+                self._send_json(413, {"ok": False, "error": "表格超过 16MB，不支持预览"})
+                return
+            with zipfile.ZipFile(target) as z:
+                names = set(z.namelist())
+                shared = []
+                if "xl/sharedStrings.xml" in names:
+                    root = ET.fromstring(z.read("xl/sharedStrings.xml"))
+                    for si in root.findall(NS + "si"):
+                        shared.append("".join(t.text or "" for t in si.iter(NS + "t")))
+                wb = ET.fromstring(z.read("xl/workbook.xml"))
+                rel_map = {}
+                if "xl/_rels/workbook.xml.rels" in names:
+                    rels = ET.fromstring(z.read("xl/_rels/workbook.xml.rels"))
+                    for rel in rels.iter(PRNS + "Relationship"):
+                        rel_map[rel.get("Id")] = rel.get("Target") or ""
+                sheets = []
+                for sh in wb.iter(NS + "sheet"):
+                    tgt = rel_map.get(sh.get(RNS + "id") or "", "")
+                    if tgt.startswith("/"):
+                        tname = tgt.lstrip("/")
+                    elif tgt.startswith("xl/"):
+                        tname = tgt
+                    else:
+                        tname = "xl/" + tgt
+                    sheets.append((sh.get("name") or "Sheet", tname))
+                out, total_cells = [], 0
+                for name, tname in sheets[:_DOC_MAX_SHEETS]:
+                    if tname not in names:
+                        continue
+                    sx = ET.fromstring(z.read(tname))
+                    rows, seen, tr, total_rows = [], 0, False, 0
+                    for row in sx.iter(NS + "row"):
+                        total_rows += 1
+                        if len(rows) >= _DOC_MAX_ROWS or total_cells >= _DOC_MAX_CELLS:
+                            tr = True
+                            break
+                        grid, width = {}, 0
+                        for c in row.findall(NS + "c"):
+                            ci = col_index(c.get("r") or "")
+                            if ci < 0 or ci >= _DOC_MAX_COLS:
+                                continue
+                            t = c.get("t")
+                            if t == "inlineStr":
+                                val = "".join(tt.text or "" for tt in c.iter(NS + "t"))
+                            else:
+                                v = c.find(NS + "v")
+                                if v is None or v.text is None:
+                                    val = ""
+                                elif t == "s":
+                                    try:
+                                        val = shared[int(v.text)]
+                                    except (ValueError, IndexError):
+                                        val = ""
+                                elif t == "b":
+                                    val = "FALSE" if v.text in ("0", "") else "TRUE"
+                                else:
+                                    val = v.text
+                            grid[ci] = val
+                            width = max(width, ci + 1)
+                            seen += 1
+                            total_cells += 1
+                        rows.append([grid.get(i, "") for i in range(width)])
+                    out.append({"name": name, "rows": rows, "truncated": tr,
+                                "totalRows": total_rows})
+            self._send_json(200, {"ok": True, "kind": "xlsx", "sheets": out})
+        except Exception:
+            self._send_json(415, {"ok": False, "error": "表格解析失败（不是有效的 xlsx?）"})
+
+    def _doc_docx(self, target):
+        import zipfile
+        import xml.etree.ElementTree as ET
+        WNS = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
+        try:
+            if target.stat().st_size > _DOC_MAX_BYTES:
+                self._send_json(413, {"ok": False, "error": "文档超过 16MB，不支持预览"})
+                return
+            with zipfile.ZipFile(target) as z:
+                root = ET.fromstring(z.read("word/document.xml"))
+            paras, tr = [], False
+            for p in root.iter(WNS + "p"):
+                if len(paras) >= _DOCX_MAX_PARAS:
+                    tr = True
+                    break
+                paras.append("".join(t.text or "" for t in p.iter(WNS + "t")))
+            self._send_json(200, {"ok": True, "kind": "docx",
+                                  "paragraphs": paras, "truncated": tr})
+        except Exception:
+            self._send_json(415, {"ok": False, "error": "文档解析失败（不是有效的 docx?）"})
+
+    def _doc_csv(self, target, ext):
+        import csv as _csv
+        import io
+        try:
+            with open(target, "rb") as f:
+                raw = f.read(4 * 1024 * 1024)
+        except OSError:
+            self._send_json(500, {"ok": False, "error": "文件读取失败"})
+            return
+        text = raw.decode("utf-8-sig", "replace")
+        delim = "\t" if ext == ".tsv" else ","
+        if ext == ".csv":
+            head = text.splitlines()[:1]
+            if head and head[0].count(";") > head[0].count(","):
+                delim = ";"
+        rows, tr = [], False
+        try:
+            for row in _csv.reader(io.StringIO(text), delimiter=delim):
+                if len(rows) >= _DOC_MAX_ROWS:
+                    tr = True
+                    break
+                rows.append([c[:500] for c in row[:_DOC_MAX_COLS]])
+        except csv.Error:
+            pass
+        self._send_json(200, {"ok": True, "kind": ext.lstrip("."), "rows": rows,
+                              "truncated": tr})
+
+    def _gate_pdfjs_asset(self, name):
+        """pdf.js 静态资源(白名单两文件,legacy build 离线自带)。
+        鉴权用会话:viewer 在同源 iframe 里,cookie 自动携带。"""
+        if not (self._gate_ok() or self._is_admin_call()):
+            self._send_json(401, {"ok": False, "error": "未通过验证"})
+            return
+        ctype = _PDFJS_MIME.get(name)
+        if ctype is None:
+            self._send_json(404, {"ok": False, "error": "no such asset"})
+            return
+        try:
+            data = (_PDFJS_DIR / name).read_bytes()
+        except OSError:
+            self._send_json(404, {"ok": False,
+                                  "error": "pdf.js 资源缺失(browserctl_pwa/pdfjs/)"})
+            return
+        self._send(200, data, ctype,
+                   headers=[("Cache-Control", "public, max-age=86400")])
+
+    def _gate_pdf_view(self):
+        """取文件·PDF 内嵌 viewer:同源 iframe 文档,加载 pdf.js 渲染分页画布。
+        页内自带缩放胶囊(适应宽度/预设/±/双指),与外层预览壳同观感。"""
+        if not (self._gate_ok() or self._is_admin_call()):
+            self._send_json(401, {"ok": False, "error": "未通过验证"})
+            return
+        got = self._preview_target()
+        if got is None:
+            self._send_json(404, {"ok": False, "error": "文件不存在或不可预览"})
+            return
+        target = got[0]
+        if target.suffix.lower() != ".pdf":
+            self._send_json(415, {"ok": False, "error": "不是 PDF 文件"})
+            return
+        path_json = json.dumps(str(target), ensure_ascii=False).replace("</", "<\\/")
+        self._send(200, _PDFVIEW_HTML.replace("__PATH__", path_json),
+                   "text/html; charset=utf-8",
+                   headers=[("Cache-Control", "no-store")])
+
+
 
     # ---- 用量聚合端点（数据源 = DSH 本体 RPC，聚合引擎见 gate/usage.py）----
     # 与 files/list 同级同锁（_gate_ok 会话鉴权）；供手机端「主机状态 → 用量」页调用。
