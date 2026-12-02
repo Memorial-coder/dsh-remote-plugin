@@ -1780,6 +1780,20 @@ var css='#dshSysMask{--bg:#f8fafc;--card:#ffffff;--line:#eef2f7;--line2:#f1f5f9;
  +'#dshDocPv .dpdoc{padding:16px 18px 30px;font-size:14px;line-height:1.75;color:var(--tx);max-width:760px;margin:0 auto}'
  +'#dshDocPv .dpdoc p{margin:0 0 10px}'
  +'#dshDocPv .dpdoc p.gap{height:6px}'
+ +'#dshDocPv .dpfmask{position:absolute;inset:0;background:rgba(0,0,0,.38);opacity:0;pointer-events:none;transition:opacity .2s;z-index:5}'
+ +'#dshDocPv .dpfmask.open{opacity:1;pointer-events:auto}'
+ +'#dshDocPv .dpfiles{position:absolute;top:0;right:0;bottom:0;width:min(320px,84%);background:var(--card);border-left:1px solid var(--line);transform:translateX(102%);transition:transform .22s cubic-bezier(.2,.7,.3,1);z-index:6;display:flex;flex-direction:column}'
+ +'#dshDocPv .dpfiles.open{transform:translateX(0)}'
+ +'#dshDocPv.img .dpfiles{background:#16161b;border-left-color:rgba(255,255,255,.08)}'
+ +'#dshDocPv .dpfh{flex:0 0 auto;padding:10px 12px;font-size:11.5px;color:var(--tx2);border-bottom:1px solid var(--line);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
+ +'#dshDocPv.img .dpfh{color:rgba(255,255,255,.5)}'
+ +'#dshDocPv .dpfl{flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch;padding:4px 0 10px}'
+ +'#dshDocPv .dpfl button{display:flex;align-items:center;gap:8px;width:100%;text-align:left;border:0;background:none;padding:9px 12px;font-size:12.5px;color:var(--tx);cursor:pointer;font-family:inherit}'
+ +'#dshDocPv .dpfl button:active{background:var(--btn)}'
+ +'#dshDocPv .dpfl button.on{background:var(--ici);color:var(--ictx-i);font-weight:600}'
+ +'#dshDocPv .dpfl .e{flex:0 0 auto;font-size:9px;font-weight:700;color:var(--tx3);background:var(--btn);border-radius:5px;padding:2px 5px;min-width:36px;text-align:center;letter-spacing:.03em}'
+ +'#dshDocPv .dpfl button.on .e{background:rgba(59,130,246,.18);color:var(--ictx-i)}'
+ +'#dshDocPv .dpfl .nm{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}'
  +'@keyframes dshSp{to{transform:rotate(360deg)}}';
 function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){
   return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
@@ -2697,7 +2711,7 @@ var TEXT_EXT={txt:1,log:1,json:1,xml:1,yml:1,yaml:1,ini:1,cfg:1,conf:1,toml:1,pr
 var BINARY_EXT={apk:1,aab:1,jar:1,zip:1,'7z':1,rar:1,gz:1,tgz:1,bz2:1,xz:1,tar:1,iso:1,img:1,
   exe:1,dll:1,msi:1,so:1,dylib:1,bin:1,dat:1,db:1,sqlite:1,sqlite3:1,pyc:1,class:1,o:1,obj:1,lib:1,a:1,
   mp4:1,mov:1,avi:1,mkv:1,webm:1,flv:1,wmv:1,mp3:1,wav:1,flac:1,ogg:1,m4a:1,aac:1,
-  psd:1,ai:1,sketch:1,xd:1,ttf:1,otf:1,woff:1,woff2:1,eot:1,doc:1,xls:1,ppt:1,pptx:1,vsd:1};
+  psd:1,ai:1,sketch:1,xd:1,ttf:1,otf:1,woff:1,woff2:1,eot:1,doc:1,xls:1,ppt:1,pptx:1,vsd:1,lnk:1,url:1};
 function fileCat(name){
   var e=extOf(name);
   if(IMG_EXT[e]) return 'image';
@@ -2722,8 +2736,11 @@ function ensureDp(){
      +'<button class="dpt" data-a="wrap" type="button" style="display:none">换行</button>'
      +'<button class="dpt" data-a="mdsrc" type="button" style="display:none">源码</button>'
      +'<button class="dpt" data-a="refresh" type="button">刷新</button>'
+     +'<button class="dpt" data-a="files" type="button" style="display:none">文件</button>'
      +'<button class="dpt" data-a="dl" type="button">下载</button></div>'
      +'<div class="dpbody"></div>'
+     +'<div class="dpfmask"></div>'
+     +'<div class="dpfiles"><div class="dpfh"></div><div class="dpfl"></div></div>'
      +'<div class="dpgal"><button data-a="prev" type="button">‹</button><span class="gc"></span><button data-a="next" type="button">›</button></div>'
      +'<div class="dzpill"><button data-z="out" type="button">&minus;</button>'
      +'<button data-z="menu" type="button"><span class="zv">100%</span><i>&#9662;</i></button>'
@@ -2739,6 +2756,7 @@ function ensureDp(){
       if(!dp||dp.mode!=='image') return;
       dpSetZoom(dp.zoom>1.01?1:2.5,true);
     });
+    dpEl.querySelector('.dpfmask').addEventListener('click',function(){ dpShowFiles(false); });
   } else { document.documentElement.appendChild(dpEl); }
 }
 function openDoc(it,files,idx){
@@ -2763,6 +2781,14 @@ function openDoc(it,files,idx){
     gal.style.display='flex';
     dpEl.querySelector('.dpgal .gc').textContent=(dp.idx+1)+'/'+dp.files.length;
   } else gal.style.display='none';
+  /* 文件抽屉:同目录多文件(常见=多图连选)时给「文件」按钮,右侧滑出全部条目,
+     点任意条目直接切换预览——不再被「只能左右翻」限制在图片队列里(2026-12-02)。 */
+  var multi=dp.files.length>1;
+  var fbtn=dpEl.querySelector('[data-a="files"]');
+  fbtn.style.display=multi?'':'none';
+  if(multi) dpRenderFileList();
+  dpEl.querySelector('.dpfiles').classList.remove('open');
+  dpEl.querySelector('.dpfmask').classList.remove('open');
   dpEl.querySelector('.dzpill').style.display=(dp.mode==='image')?'flex':'none';
   dpEl.querySelector('.dzmenu').classList.remove('open');
   dpBody.innerHTML='<div class="dpempty"><div class="spin"></div>加载中…</div>';
@@ -2793,6 +2819,7 @@ function dpClick(e){
     return;
   }
   if(a==='close') closeDoc();
+  else if(a==='files') dpShowFiles(!dpEl.querySelector('.dpfiles').classList.contains('open'));
   else if(a==='refresh') pvRoute();
   else if(a==='dl'){
     var dl=document.createElement('a');
@@ -2815,15 +2842,61 @@ function dpClick(e){
   else if(a==='prev') dpNav(-1);
   else if(a==='next') dpNav(1);
 }
-function dpNav(d){
-  if(!dp||dp.mode!=='image') return;
-  var n=dp.files.length; if(n<2) return;
-  dp.idx=(dp.idx+d+n)%n; dp.it=dp.files[dp.idx];
+function dpShowFiles(open){
+  dpEl.querySelector('.dpfiles').classList.toggle('open',open);
+  dpEl.querySelector('.dpfmask').classList.toggle('open',open);
+}
+function dpRenderFileList(){
+  if(!dp) return;
+  var box=dpEl.querySelector('.dpfl'); if(!box) return;
+  var h='';
+  for(var i=0;i<dp.files.length;i++){
+    var f=dp.files[i], e=(extOf(f.name)||'?').toUpperCase().slice(0,4);
+    h+='<button type="button" data-fi="'+i+'"'+(i===dp.idx?' class="on"':'')+'>'
+      +'<span class="e">'+esc(e)+'</span><span class="nm">'+esc(f.name)+'</span></button>';
+  }
+  box.innerHTML=h;
+  dpEl.querySelector('.dpfh').textContent=dp.files.length+' 个文件';
+  box.querySelectorAll('button[data-fi]').forEach(function(b){
+    b.addEventListener('click',function(){
+      dpShowFiles(false);
+      var i=parseInt(b.getAttribute('data-fi'),10)||0;
+      if(dp&&i!==dp.idx) dpSetFile(i);
+    });
+  });
+}
+/* 抽屉点选切换:类型可能跨图片↔其它(lnk/文档混排),按 openDoc 同口径重算整套 chrome。 */
+function dpSetFile(i){
+  if(!dp||!dp.files.length) return;
+  var n=dp.files.length;
+  dp.idx=((i%n)+n)%n; dp.it=dp.files[dp.idx];
+  dp.mode=fileCat(dp.it.name);
+  dp.page=0; dp.lines=[]; dp.eof=false; dp.sheet=0; dp.mdText=null; dp.mdEof=true; dp.zoom=1; dp.fit=true;
+  dpEl.classList.toggle('img',dp.mode==='image');
   dpEl.querySelector('.dptt .n').textContent=dp.it.name;
   dpEl.querySelector('.dptt .p').textContent=dp.it.path||'';
   dpEl.querySelector('.dptag').textContent=(extOf(dp.it.name)||'?').toUpperCase();
-  dpEl.querySelector('.dpgal .gc').textContent=(dp.idx+1)+'/'+n;
+  var wb=dpEl.querySelector('[data-a="wrap"]');
+  wb.style.display=(dp.mode==='text')?'':'none';
+  wb.className='dpt on';
+  var mb=dpEl.querySelector('[data-a="mdsrc"]');
+  mb.style.display=(dp.mode==='md')?'':'none';
+  mb.className='dpt'; mb.textContent='源码';
+  var gal=dpEl.querySelector('.dpgal');
+  if(dp.mode==='image'&&dp.files.length>1){
+    gal.style.display='flex';
+    dpEl.querySelector('.dpgal .gc').textContent=(dp.idx+1)+'/'+dp.files.length;
+  } else gal.style.display='none';
+  dpEl.querySelector('.dzpill').style.display=(dp.mode==='image')?'flex':'none';
+  dpRenderFileList();
+  dpBody.innerHTML='<div class="dpempty"><div class="spin"></div>加载中…</div>';
   pvRoute();
+}
+function dpNav(d){
+  if(!dp||dp.files.length<2) return;
+  /* 翻页交给 dpSetFile:目录列表是混合类型(图片+lnk+文档),跨类型时要按新文件
+     重算整套 chrome(模式/胶囊/页签),否则落进「按图片加载 lnk」的黑屏(2026-12-02 实测)。 */
+  dpSetFile(dp.idx+d);
 }
 function dpTouchStart(e){
   if(!dp) return;
