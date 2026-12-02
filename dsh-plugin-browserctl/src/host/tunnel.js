@@ -1,0 +1,449 @@
+/**
+ * host/tunnel.js — 隧道生命周期(批次②a 自 src/index.js L407-547/755-772/853-924/
+ * 1086-1240 纯搬运):tunnelReady(含 frpc 日志自愈)/tunnelGuard/buildTunnel/
+ * waitTunnelReady/portOpen/gatePort/runBrowserctl(Async)/startLogFd/startLogTail/
+ * lastSuccessPort + 日志逐行转码 decodeLog*(GBK/UTF-8 混排自愈)。
+ * sessionTunnel 读写收敛为 host/tunnel-state.js 的 tunnelState(唯一允许的重构)。
+ */
+import { spawn } from 'node:child_process'
+import net from 'node:net'
+import { closeSync, existsSync, openSync, readFileSync, readSync, statSync, truncateSync } from 'node:fs'
+import path from 'node:path'
+import {
+  FRPC_LOG,
+  OFFICIAL_API_BASE,
+  ROOT,
+  SCRIPT_PATH,
+  START_LOG,
+  START_LOG_MAX,
+  coreNotFoundError,
+} from './const.js'
+import { pidAlive, readSecrets, readState, writeSecrets, writeState } from './state-io.js'
+import { PY_NOT_FOUND, resolvePython } from './elevate.js'
+import { sendJson } from './auth.js'
+import { tunnelState } from './tunnel-state.js'
+
+// ---- 隧道就绪门禁 ----------------------------------------------------------
+// 二维码只有在内网转发 + frp 隧道真正连通后才有意义:否则用户扫到的链接打开就是 502
+// (公网入口在,但背后 frpc 没连上)。闸机(新版 browserctl.py)在 state 里落
+// tunnel_ok / tunnel_error / tunnel_ts / frpc_pid,这里据此在**生成二维码之前**拦截。
+// tunnel_ok 的判定依据是 frpc 日志出现 `start proxy success`(远端端口已注册到 frps),
+// 不是「进程活着」—— 所以有 tunnel_ok 时以它为准,frpc_pid 只做辅助展示。
+// 兼容旧闸机(state 无 tunnel_ok):按 remote_port > 0 && frpc_pid 存活判定;
+// 两个字段都没有 → 允许(保持旧行为,绝不因为升级插件把老环境一刀切拒掉)。
+
+// 日志文件编码自愈(2026-11-09 用户实测导出仍有方块):
+// 中文 Windows 上 Python 子进程默认按 ANSI/GBK 写日志(browserctl_fwd/start/watch.log 实测全是 GBK),
+// 而 frpc.exe(Go)写 UTF-8 —— 同一份诊断导出里两种编码混着。Buffer.toString('utf8') 遇 GBK 字节
+// 会把失效序列替换成 U+FFFD,任何查看器都渲染成 □(记事本也救不了)。对策:按行解码,先 utf8 严格
+// (fatal),失败退 GBK,再失败才让 utf8 宽松兜底出 U+FFFD。GBK 多字节对的尾字节 ≥0x40,不可能是
+// \n(0x0A),所以按 \n 切行不会劈开一个 GBK/UTF-8 编码单元。TextDecoder('gbk') 依赖 ICU,
+// Node/Electron 默认全量 ICU;个别精简构建拿不到时跳过 GBK 档(退回旧行为)。
+const DIAG_UTF8_STRICT = new TextDecoder('utf-8', { fatal: true })
+let DIAG_GBK_DECODER = null
+try { DIAG_GBK_DECODER = new TextDecoder('gbk') } catch { DIAG_GBK_DECODER = null }
+
+/** 单行字节 → 文本:utf8 严格 → GBK → utf8 宽松(兜底 U+FFFD)。 */
+function decodeLogLine(lineBuf) {
+  try { return DIAG_UTF8_STRICT.decode(lineBuf) } catch { /* 试下一档 */ }
+  if (DIAG_GBK_DECODER) {
+    try { return DIAG_GBK_DECODER.decode(lineBuf) } catch { /* 试兜底档 */ }
+  }
+  return lineBuf.toString('utf8')
+}
+
+/** 日志字节流按 \n 切行逐行转码(换行原样保留)。 */
+function decodeLogBuffer(buf) {
+  let out = ''
+  let i = 0
+  const n = buf.length
+  while (i < n) {
+    let j = buf.indexOf(0x0a, i)
+    if (j < 0) j = n
+    out += decodeLogLine(buf.subarray(i, j < n ? j + 1 : n))
+    i = j < n ? j + 1 : n
+  }
+  return out
+}
+
+/** 读文本文件尾部(最多 maxBytes)。读不到返回 ''。 */
+function readTextTail(file, maxBytes = 65536) {
+  try {
+    const info = statSync(file)
+    if (!info.isFile() || info.size <= 0) return ''
+    const start = Math.max(0, info.size - maxBytes)
+    const len = info.size - start
+    const fd = openSync(file, 'r')
+    try {
+      const buf = Buffer.alloc(len)
+      readSync(fd, buf, 0, len, start)
+      return decodeLogBuffer(buf)
+    } finally {
+      closeSync(fd)
+    }
+  } catch {
+    return ''
+  }
+}
+
+/** 日志里最后一条 `start proxy success` 对应的远端端口;取不到返回 0。 */
+function lastSuccessPort(text) {
+  let port = 0
+  for (const line of String(text || '').split('\n')) {
+    if (!line.includes('start proxy success')) continue
+    const m = line.match(/dsh_web_(\d+)/)
+    if (m) port = parseInt(m[1], 10) || 0
+  }
+  return port
+}
+
+/** 这些措辞都是「闸机正在自愈」的瞬时态:面板应当自动重试,而不是直接报错让人再点一次。 */
+const TRANSIENT_TUNNEL_RE = /正在启动|正在重拉|等待端口注册|正在按新端口重启|正在重建/
+
+/** 隧道是否就绪。返回 {ok:true,tunnel:{...}} 或 {ok:false, error:'可读原因', tunnel:{pending}}。导出供测试。 */
+function tunnelReady() {
+  const st = readState()
+  const pid = Number(st.frpc_pid) || 0
+  const want = Number(st.remote_port) || 0
+  const tunnel = {
+    ok: false,
+    error: '',
+    port: want,
+    pid,
+    ts: Number(st.tunnel_ts) || 0,
+    pending: false,
+  }
+  const hasFlag = Object.prototype.hasOwnProperty.call(st, 'tunnel_ok')
+  // 自愈:state 说隧道没就绪,但 frpc 进程活着、且日志里最后一条 start proxy success
+  // 正是当前端口 → 隧道其实在服务。典型来源:claim 换端口后的竞态、看门狗刚重拉完、
+  // 上次判定被重复 frpc 的 "already exists" 带偏(state 指向失败的那份进程)。
+  // 闸机看门狗要 5 秒一拍才会纠正,这 5 秒里面板已经白屏报错、用户只能"再点一次";
+  // 所以插件这边先按日志自查一次,顺手把 state 修正回来。
+  if ((!hasFlag || st.tunnel_ok !== true) && pid > 0 && pidAlive(pid)) {
+    if (want > 0 && lastSuccessPort(readTextTail(FRPC_LOG)) === want) {
+      try {
+        writeState({ ...st, tunnel_ok: true, tunnel_error: '', tunnel_ts: Date.now() / 1000 })
+      } catch {}
+      return { ok: true, tunnel: { ...tunnel, ok: true } }
+    }
+  }
+  if (hasFlag) {
+    if (st.tunnel_ok === true) {
+      // 陈旧就绪复核(2026-12-02 用户现场):state.tunnel_ok 是**上一次**成功的快照,
+      // frpc 被安全软件杀掉 / start 半途被打断时它不会自己变回 false。
+      // 实测:DSH 冷启动 fwd 绑端口花了 31s,旧探活窗口提前判死 → start 在
+      // ensure_forwarder 就退出,frpc 与看门狗都没拉起,而 state 里还留着昨天的
+      // tunnel_ok=true、remote_port=15391(frpc 日志最后成功的是 20799)。
+      // 面板横幅据此显示「隧道就绪」→「开始控制」按钮被隐藏,二维码却报
+      // 「端口不一致,请点开始控制」→ 死锁,只能手动重启 DSH。
+      // 判据只认「实证性陈旧」,没有证据时仍以 flag 为准(兼容老闸机/精简 state):
+      //   ① 日志最后一条 start proxy success 的端口 ≠ remote_port(旧端口残留);
+      //   ② state 记了 frpc_pid 但进程已死。
+      // ①② 任一成立 → 未就绪;若看门狗/frpc 还有活着的(自愈链在跑)给 pending=true,
+      // 前端自动重试;全死 → pending=false,直接把错误和「重建隧道」按钮摆出来。
+      const watchdogPid = Number(st.watchdog_pid) || 0
+      const watchdogUp = watchdogPid > 0 && pidAlive(watchdogPid)
+      const frpcUp = pid > 0 && pidAlive(pid)
+      const logPort = want > 0 ? lastSuccessPort(readTextTail(FRPC_LOG)) : 0
+      const portMismatch = logPort > 0 && want > 0 && logPort !== want
+      const frpcStale = pid > 0 && !frpcUp
+      if (portMismatch || frpcStale) {
+        const error = portMismatch
+          ? ('隧道端口不一致(本机 frpc 注册的是 ' + logPort + ',服务器分配的应是 ' + want + '):'
+             + (watchdogUp || frpcUp ? '看门狗正在按新端口重建,请稍候' : '点「重建隧道」重新拉起 frpc'))
+          : ('隧道进程已退出(frpc pid=' + pid + '):'
+             + (watchdogUp ? '看门狗正在重拉,请稍候' : '点「重建隧道」重新拉起 frpc'))
+        const pending = watchdogUp || frpcUp
+        return { ok: false, error, tunnel: { ...tunnel, ok: false, error, pending } }
+      }
+      return { ok: true, tunnel: { ...tunnel, ok: true } }
+    }
+    const reason = String(st.tunnel_error || '').trim()
+    const error = reason || '隧道尚未建立(frpc 未连接),请稍候或重新点「开始控制」'
+    // pending = 闸机正在自愈(启动中/重拉中/端口切换中),前端据此自动重试而不是让人再点
+    const pending = (pid > 0 && pidAlive(pid)) || TRANSIENT_TUNNEL_RE.test(error)
+    return { ok: false, error, tunnel: { ...tunnel, error, pending } }
+  }
+  // 旧闸机兼容分支:没有 tunnel_ok 字段
+  if (want > 0 || pid > 0) {
+    if (want > 0 && pidAlive(pid)) return { ok: true, tunnel: { ...tunnel, ok: true } }
+    const error = '隧道尚未建立(frpc 进程未运行),请先点「开始控制」'
+    return { ok: false, error, tunnel: { ...tunnel, error } }
+  }
+  return { ok: true, tunnel: { ...tunnel, ok: true } }
+}
+
+/** 二维码类路由的统一门禁:未就绪直接 503 + 可读原因,绝不把扫了会 502 的码发出去。
+ *  2026-11-29:state 说就绪后再实探一次闸机端口——state 可能是陈旧的(闸机刚被外部
+ *  杀掉/端口被抢走),旧逻辑直接放行,二维码路由里的 fetch 才失败,错误文案还是
+ *  「先点开始控制」,和 /api/status 的 forwarder(同一 portOpen 判据)互相矛盾。
+ *  现在门禁与 /api/status 同口径:端口实连不上就拦下,pending=false 明确告诉前端
+ *  「没有任何东西在自愈」,不要自动重试,直接交回「开始控制」按钮。 */
+async function tunnelGuard(res) {
+  const ready = tunnelReady()
+  if (ready.ok) {
+    if (await portOpen(gatePort())) return true
+    sendJson(res, 503, {
+      ok: false,
+      error: '闸机未运行:先点"开始控制"启动隧道(或运行 browserctl.py start)',
+      tunnel: { ...ready.tunnel, ok: false, pending: false },
+    })
+    return false
+  }
+  sendJson(res, 503, { ok: false, error: '隧道未建立：' + (ready.error || '请先点「开始控制」'),
+                       tunnel: ready.tunnel })
+  return false
+}
+
+function startLogFd() {
+  try {
+    // 超过上限先清空,别让日志无限涨
+    if (existsSync(START_LOG) && statSync(START_LOG).size > START_LOG_MAX) {
+      truncateSync(START_LOG, 0)
+    }
+    return openSync(START_LOG, 'a')
+  } catch { return null }
+}
+
+/** 读启动日志尾部,给面板显示失败原因用。最多取最后 n 行。 */
+function startLogTail(n = 25) {
+  try {
+    const txt = decodeLogBuffer(readFileSync(START_LOG))
+    const lines = txt.split(/\r?\n/).filter(l => l.trim())
+    return lines.slice(-n).join('\n')
+  } catch { return '' }
+}
+
+function runBrowserctl(args) {
+  const script = SCRIPT_PATH
+  if (!existsSync(script)) {
+    return { started: false, error: ROOT ? ('browserctl.py 不存在: ' + script) : coreNotFoundError() }
+  }
+  const py = resolvePython()
+  if (py.missing) return { started: false, error: PY_NOT_FOUND }
+  const creationflags = process.platform === 'win32'
+    ? (0x00000008 | 0x00000200 | 0x01000000 | 0x08000000) // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB | CREATE_NO_WINDOW
+    : 0
+  const fd = startLogFd()
+  // 不注入 PYTHONUTF8/PYTHONIOENCODING(2026-11-09 已撤):强制 UTF-8 后,闸机父进程
+  // 按 UTF-8 解码 tasklist/netstat 等 GBK 输出,_readerthread 直接 UnicodeDecodeError、
+  // 输出整段丢失(自愈路径失灵)。日志乱码由 decodeLogBuffer 按行转码兜底,足够且无副作用。
+  const child = spawn(py.cmd, [...py.pre, script, ...args], {
+    cwd: path.dirname(script),
+    // 有 fd 就把子进程输出落盘(失败原因可回读);拿不到 fd 才退回忽略
+    stdio: fd === null ? 'ignore' : ['ignore', fd, fd],
+    detached: true,
+    creationflags,
+  })
+  if (fd !== null) { try { closeSync(fd) } catch {} }
+  // 必须有 error 监听:ChildProcess 的 'error' 事件无人监听会抛成未捕获异常,
+  // 可能连带把 DSH 主进程搞崩(旧代码在这里是裸 spawn)。
+  child.on('error', () => {})
+  child.unref()
+  return { started: true }
+}
+
+// 异步版 runBrowserctl:等待子进程退出(或超时),不阻塞事件循环。
+// 用于 ensure 里需要「等 stop 真正结束」的步骤——这样 stop 期间事件循环还能
+// 继续发 claim-port / release-port 的网络请求,三段并行压成一段,启动更快。
+function runBrowserctlAsync(args, timeoutMs = 8000) {
+  return new Promise((resolve) => {
+    const script = SCRIPT_PATH
+    if (!existsSync(script)) {
+      resolve({ started: false, error: ROOT ? ('browserctl.py 不存在: ' + script) : coreNotFoundError() })
+      return
+    }
+    const py = resolvePython()
+    if (py.missing) { resolve({ started: false, error: PY_NOT_FOUND }); return }
+    const creationflags = process.platform === 'win32'
+      ? (0x00000008 | 0x00000200 | 0x01000000 | 0x08000000)
+      : 0
+    let done = false
+    const child = spawn(py.cmd, [...py.pre, script, ...args], {
+      cwd: path.dirname(script),
+      // 同 runBrowserctl:不注入 PYTHONUTF8(见其注释,2026-11-09 已撤)。
+      stdio: 'ignore',
+      detached: true,
+      creationflags,
+    })
+    const timer = setTimeout(() => {
+      if (done) return
+      done = true
+      try { child.kill() } catch {}
+      resolve({ started: false, timedOut: true })
+    }, timeoutMs)
+    child.on('exit', () => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      resolve({ started: true })
+    })
+    child.on('error', (e) => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      resolve({ started: false, error: String((e && e.message) || e) })
+    })
+  })
+}
+
+/** 闸机实际端口(自动避让后可能不是 3080):从 state 读,读不到退回 3080。 */
+function gatePort() {
+  try { return Number(readState().fwd_port) || 3080 } catch { return 3080 }
+}
+
+function portOpen(port) {
+  return new Promise((resolve) => {
+    const s = net.connect({ port, host: '127.0.0.1', timeout: 1500 })
+    s.on('connect', () => { s.destroy(); resolve(true) })
+    s.on('error', () => resolve(false))
+    s.on('timeout', () => { s.destroy(); resolve(false) })
+  })
+}
+
+// 等隧道就绪:轮询 state 直到 tunnel_ok === true,或到 deadline。
+// 兼容旧闸机(state 没有 tunnel_ok 字段)时给 4s 宽限(让新闸机把字段落盘,避免
+// 在 start 还没写 state 的窗口里误判成旧闸机),之后按旧行为放行,绝不拦死老用户。
+function waitTunnelReady(deadline) {
+  return new Promise((resolve) => {
+    const startedAt = Date.now()
+    const tick = () => {
+      const st = readState()
+      const hasFlag = Object.prototype.hasOwnProperty.call(st, 'tunnel_ok')
+      if (hasFlag) {
+        if (st.tunnel_ok === true) { resolve(tunnelReady()); return }
+      } else if (Date.now() - startedAt >= 4000) {
+        // 旧闸机(升级前写入的 state):按旧行为判定
+        resolve(tunnelReady())
+        return
+      }
+      if (Date.now() >= deadline) { resolve(tunnelReady()); return }
+      setTimeout(tick, 400)
+    }
+    tick()
+  })
+}
+
+// 幂等建隧道(/browserctl/api/ensure 路由与「DSH 启动自动建隧道」共用)。
+// 本会话已建过隧道且闸机在跑(3080 通)→ 直接返回,绝不拆正在运行的隧道、绝不换端口。
+// 否则重建:官方模式先停旧 → 释放旧端口 → claim 全新随机端口 → 持久化 → 启动。
+// claim 失败会 throw,由调用方(路由发 503 / 自动建隧道打日志)处理。
+async function buildTunnel() {
+  // 核心目录没找到时立刻给明确原因(发布包漏带 browserctl.py / 从仓库根之外启动),
+  // 不要走到后面 spawn 才失败。
+  if (!ROOT) return { ok: false, started: false, forwarder: false, error: coreNotFoundError() }
+  const startedAt = Date.now()
+  if (tunnelState.sessionTunnel) {
+    const fwd = await portOpen(gatePort())
+    if (fwd) {
+      const ready = tunnelReady()
+      // 闸机在跑但隧道掉了(例如 frpc 被安全软件杀掉):不在这里回 ok,继续走重建流程自愈
+      if (ready.ok) return { ok: true, alreadyRunning: true, forwarder: true, tunnel: ready.tunnel }
+    }
+  }
+  const sec = readSecrets()
+  if (sec.server_mode === 'official' && sec.server_token) {
+    // 官方模式:停旧隧道 + 申请新端口 并行执行,总耗时 ≈ 最长一段(通常是 claim 的公网往返)。
+    // 注意:绝不能在这里再并发发一个 /api/release-port —— claim-port 服务端内部已先释放
+    // 旧端口再分配全新端口(原子完成,见 dsh-remote-server/src/app.js)。若 release 请求晚于
+    // claim 到达服务端,会把刚 claim 到的新端口又从用户记录里删掉 → registry.json 缺该端口
+    // → nginx 边缘验签失败,公网打不开;且该端口被放回端口池可能被他人占走。
+    // 这正是 73e53d4 并行化后「有时能启动、有时开启隧道不成功、要重启 DSH 才好」的根因。
+    const claimTask = fetch(OFFICIAL_API_BASE + '/api/claim-port', {
+      method: 'POST',
+      headers: { authorization: 'Bearer ' + sec.server_token },
+      signal: AbortSignal.timeout(8000),
+    }).then(async r => ({ ok: r.ok, status: r.status, j: await r.json().catch(() => ({})) }))
+      .catch(e => ({ ok: false, status: 0, j: { error: String((e && e.message) || e) } }))
+    const [stopRes, claimRes] = await Promise.all([
+      runBrowserctlAsync(['stop'], 8000),
+      claimTask,
+    ])
+    if (stopRes.error) console.error('[browserctl] stop 失败:', stopRes.error)
+    const j = claimRes.j || {}
+    if (!claimRes.ok || !j.ok || !(Number(j.remotePort) > 0)) {
+      throw new Error('无法获取端口:' + (j.error || ('HTTP ' + claimRes.status)))
+    }
+    // 持久化新端口与 linkSecret(此时 stop 已结束,旧 frpc 死透,新隧道才能绑新端口)
+    const sec2 = readSecrets()
+    sec2.frp_remote_port = Number(j.remotePort)
+    if (j.linkSecret) sec2.server_link_secret = j.linkSecret
+    writeSecrets(sec2)
+    try {
+      const st = readState()
+      st.remote_port = Number(j.remotePort)
+      if (j.linkSecret) st.link_secret = j.linkSecret
+      writeState(st)
+    } catch (e) { /* state 写失败不影响启动 */ }
+  }
+  const result = runBrowserctl(['start'])
+  // 防呆(2026-11-07):上面的 stop 可能刚把 elevated_leftovers 标记写进 state(上次以管理员
+  // 身份启动的提权进程普通权限杀不掉);cmd_start 会先自动弹 UAC 请求管理员权限清理再起闸机,
+  // 这段时间要等用户点「是」,所以检测到残留时把「等闸机/等隧道」时限放宽,免得点慢了误报失败。
+  // 必须在 start 之前读(而不是 buildTunnel 开头读)——标记是这次 stop 才写进去的。
+  const hasLeftovers = (() => {
+    try {
+      const s = readState()
+      return Array.isArray(s.elevated_leftovers) && s.elevated_leftovers.length > 0
+    } catch { return false }
+  })()
+  const fwdDeadlineMs = hasLeftovers ? 45000 : 40000
+  const tunnelDeadlineMs = hasLeftovers ? 60000 : 60000
+  // 解释器/脚本压根没起来(如找不到 Python)时立刻返回,不空等 15s;
+  // 并且把 ok 置 false,让前端能弹出具体原因,而不是"点了没反应"。
+  if (result.started === false) {
+    return { ok: false, ...result, forwarder: false }
+  }
+  // 轮询等待闸机就绪(正常 ~15s;有提权残留要等 UAC 时放宽到 ~45s),避免固定等待
+  // 在冷启动/端口释放/锁等待/管理员清理时误报失败。
+  // 2026-12-02:普通冷启动也放宽到 40s——实测 DSH 刚启动、杀软扫描 + 首次 import 时
+  // 闸机绑端口要 31s,旧的 15s 会让 ensure 先回 503(用户看到"启动失败"),而闸机其实
+  // 正在正常起来。宁可多等几秒,也不要给出与实际不符的失败结论。
+  let fwd = false
+  const deadline = Date.now() + fwdDeadlineMs
+  while (Date.now() < deadline) {
+    fwd = await portOpen(gatePort())
+    if (fwd) break
+    await new Promise(r => setTimeout(r, 400))
+  }
+  if (!fwd) {
+    // 时限到还没起来 = 真的失败了(最常见:Defender 拦 frpc.exe → WinError 5),
+    // 以前这里照样回 ok:true,面板就永远停在"隧道正在建立",用户完全无从排查。
+    const tail = startLogTail(25)
+    return {
+      ok: false,
+      started: true,
+      forwarder: false,
+      error: '本机闸机(127.0.0.1:' + gatePort() + ')启动失败。\n'
+        + '最常见原因:Windows Defender / 安全软件把 frpc.exe 判为 PUA 拒绝执行(WinError 5 拒绝访问)。\n'
+        + '处理:在 kit 目录双击 fix-antivirus.bat(推荐;或右键 fix-antivirus.ps1 →「使用 PowerShell 运行」),详见 INSTALL.md「常见问题」第 1 条。\n'
+        + '详见 browserctl_start.log 与 browserctl_fwd.log。'
+        + (tail ? '\n\n— 启动日志尾部 —\n' + tail : ''),
+      logTail: tail,
+    }
+  }
+  // 3080 通了只说明闸机(fwd)在跑,不代表 frp 隧道已连通:
+  // browserctl.py start 现在会自己等最多 15s 到 frpc 日志出现 `start proxy success`,
+  // 但插件是 detached 启动拿不到 stdout,所以必须回读 state 再判一次 tunnel_ok。
+  // 冷启动时 start 内部可能已消耗 ~15s,这里给到总共约 26s(15s fwd + 余量);有提权残留放宽到 60s。
+  const tunnel = await waitTunnelReady(startedAt + tunnelDeadlineMs)
+  if (!tunnel.ok) {
+    const tail = startLogTail(20)
+    return {
+      ok: false,
+      started: true,
+      forwarder: true,
+      tunnel: tunnel.tunnel,
+      error: 'frp 隧道未连通(公网入口暂时打不开,二维码已隐藏)。\n'
+        + (tunnel.error || '隧道尚未建立(frpc 未连接)') + '\n'
+        + '处理:确认本机能访问 frps(端口/UDP 未被安全软件拦截),然后重新点「开始控制」;'
+        + '仍失败请查看 kit 目录下 browserctl_frpc.log 与 browserctl_start.log。'
+        + (tail ? '\n\n— 启动日志尾部 —\n' + tail : ''),
+      logTail: tail,
+    }
+  }
+  tunnelState.sessionTunnel = true
+  return { ok: true, ...result, forwarder: true, tunnel: tunnel.tunnel }
+}
+
+export { decodeLogLine, decodeLogBuffer, tunnelReady, tunnelGuard, startLogFd, startLogTail, gatePort, portOpen, waitTunnelReady, buildTunnel, runBrowserctl, runBrowserctlAsync }

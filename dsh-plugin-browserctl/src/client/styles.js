@@ -90,7 +90,8 @@ export const css = `
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* 手机窄屏:账号按钮只留人像图标(文案进 tooltip/点击弹窗),给右侧图标行腾位。 */
+/* 手机窄屏:账号按钮只留人像图标(文案进 tooltip/点击弹窗),给右侧图标行腾位。
+   560px 按「内容宽 490 − 账号 138 − 图标行 5×28+间距 60」估算,再窄才收。 */
 @media (max-width: 560px) {
   .dshBrowserCtlHeaderAcct { max-width: none; }
   .dshBrowserCtlHeaderAcctLabel { display: none; }
@@ -256,7 +257,23 @@ export const css = `
   flex-wrap: wrap;
   justify-content: center;
 }
-/* ---------- 底部「求 star」条(2026-11-29) ----------
+/* P-07:隧道建立中动作条的等待提示(spinner + 「正在启动」),与其它按钮同一行 */
+.dshBrowserCtlActionWait {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary, var(--dshb-muted));
+  white-space: nowrap;
+}
+/* P-05:破坏性操作两段式确认的后果说明——占满整行、位于动作按钮上方,用 warning 色 */
+.dshBrowserCtlConfirmHint {
+  flex: 1 0 100%;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--dsw-alias-state-warning-primary, var(--dshb-warn));
+}
+/* ---------- 底部「求 star」条(2026-11-29 用户要求) ----------
    面板最下方贴底的一条窄提示:文案居中、整行黄色加粗,点=打开 GitHub 仓库;
    右侧 × 永久关闭。TabBody 本来就是独立滚动区(flex:1 + overflow-y:auto),
    所以这条页脚天然常驻,内容怎么滚都在面板底边;负外边距抵消 panel 的 18px
@@ -1405,7 +1422,7 @@ div[data-slot='sidebar.footer.action'] > * {
    2026-11-23 三分段改版:与手机消息中心(home.html msg-tabs)同构——
    官方公告 / 发给我 / 电脑推送 各自分段,行=徽标+短时间+标题(两行)+正文一行摘要,
    点整行进详情 pane(返回键回列表)。此前工作区副本漏带这组 CSS(正式版镜像有),
-   的下拉一直裸奔,这次随改版一并补齐。 */
+   测试副本的下拉一直裸奔,这次随改版一并补齐。 */
 .dshBrowserCtlMsgMask {
   position: fixed;
   inset: 0;

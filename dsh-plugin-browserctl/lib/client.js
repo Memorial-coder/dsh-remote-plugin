@@ -33,7 +33,7 @@ var import_dsh_client_ui_primitives6 = require("@deepseek-ai/dsh-client-ui-primi
 var NS = "browserctl";
 var IS_TEST = /-test$/.test(NS);
 var STYLE_ID = NS + "/styles";
-var VERSION = true ? "1.0.89" : "dev";
+var VERSION = true ? "1.0.90" : "dev";
 var ABOUT_LINKS = {
   website: "https://remote.ymzcc.com/dsh-remote/",
   github: "https://github.com/Memorial-coder/dsh-remote-plugin",
@@ -193,7 +193,8 @@ var css = `
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-/* \u624B\u673A\u7A84\u5C4F:\u8D26\u53F7\u6309\u94AE\u53EA\u7559\u4EBA\u50CF\u56FE\u6807(\u6587\u6848\u8FDB tooltip/\u70B9\u51FB\u5F39\u7A97),\u7ED9\u53F3\u4FA7\u56FE\u6807\u884C\u817E\u4F4D\u3002 */
+/* \u624B\u673A\u7A84\u5C4F:\u8D26\u53F7\u6309\u94AE\u53EA\u7559\u4EBA\u50CF\u56FE\u6807(\u6587\u6848\u8FDB tooltip/\u70B9\u51FB\u5F39\u7A97),\u7ED9\u53F3\u4FA7\u56FE\u6807\u884C\u817E\u4F4D\u3002
+   560px \u6309\u300C\u5185\u5BB9\u5BBD 490 \u2212 \u8D26\u53F7 138 \u2212 \u56FE\u6807\u884C 5\xD728+\u95F4\u8DDD 60\u300D\u4F30\u7B97,\u518D\u7A84\u624D\u6536\u3002 */
 @media (max-width: 560px) {
   .dshBrowserCtlHeaderAcct { max-width: none; }
   .dshBrowserCtlHeaderAcctLabel { display: none; }
@@ -359,7 +360,23 @@ var css = `
   flex-wrap: wrap;
   justify-content: center;
 }
-/* ---------- \u5E95\u90E8\u300C\u6C42 star\u300D\u6761(2026-11-29) ----------
+/* P-07:\u96A7\u9053\u5EFA\u7ACB\u4E2D\u52A8\u4F5C\u6761\u7684\u7B49\u5F85\u63D0\u793A(spinner + \u300C\u6B63\u5728\u542F\u52A8\u300D),\u4E0E\u5176\u5B83\u6309\u94AE\u540C\u4E00\u884C */
+.dshBrowserCtlActionWait {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--dsw-alias-label-secondary, var(--dshb-muted));
+  white-space: nowrap;
+}
+/* P-05:\u7834\u574F\u6027\u64CD\u4F5C\u4E24\u6BB5\u5F0F\u786E\u8BA4\u7684\u540E\u679C\u8BF4\u660E\u2014\u2014\u5360\u6EE1\u6574\u884C\u3001\u4F4D\u4E8E\u52A8\u4F5C\u6309\u94AE\u4E0A\u65B9,\u7528 warning \u8272 */
+.dshBrowserCtlConfirmHint {
+  flex: 1 0 100%;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--dsw-alias-state-warning-primary, var(--dshb-warn));
+}
+/* ---------- \u5E95\u90E8\u300C\u6C42 star\u300D\u6761(2026-11-29 \u7528\u6237\u8981\u6C42) ----------
    \u9762\u677F\u6700\u4E0B\u65B9\u8D34\u5E95\u7684\u4E00\u6761\u7A84\u63D0\u793A:\u6587\u6848\u5C45\u4E2D\u3001\u6574\u884C\u9EC4\u8272\u52A0\u7C97,\u70B9=\u6253\u5F00 GitHub \u4ED3\u5E93;
    \u53F3\u4FA7 \xD7 \u6C38\u4E45\u5173\u95ED\u3002TabBody \u672C\u6765\u5C31\u662F\u72EC\u7ACB\u6EDA\u52A8\u533A(flex:1 + overflow-y:auto),
    \u6240\u4EE5\u8FD9\u6761\u9875\u811A\u5929\u7136\u5E38\u9A7B,\u5185\u5BB9\u600E\u4E48\u6EDA\u90FD\u5728\u9762\u677F\u5E95\u8FB9;\u8D1F\u5916\u8FB9\u8DDD\u62B5\u6D88 panel \u7684 18px
@@ -1508,7 +1525,7 @@ div[data-slot='sidebar.footer.action'] > * {
    2026-11-23 \u4E09\u5206\u6BB5\u6539\u7248:\u4E0E\u624B\u673A\u6D88\u606F\u4E2D\u5FC3(home.html msg-tabs)\u540C\u6784\u2014\u2014
    \u5B98\u65B9\u516C\u544A / \u53D1\u7ED9\u6211 / \u7535\u8111\u63A8\u9001 \u5404\u81EA\u5206\u6BB5,\u884C=\u5FBD\u6807+\u77ED\u65F6\u95F4+\u6807\u9898(\u4E24\u884C)+\u6B63\u6587\u4E00\u884C\u6458\u8981,
    \u70B9\u6574\u884C\u8FDB\u8BE6\u60C5 pane(\u8FD4\u56DE\u952E\u56DE\u5217\u8868)\u3002\u6B64\u524D\u5DE5\u4F5C\u533A\u526F\u672C\u6F0F\u5E26\u8FD9\u7EC4 CSS(\u6B63\u5F0F\u7248\u955C\u50CF\u6709),
-   \u7684\u4E0B\u62C9\u4E00\u76F4\u88F8\u5954,\u8FD9\u6B21\u968F\u6539\u7248\u4E00\u5E76\u8865\u9F50\u3002 */
+   \u6D4B\u8BD5\u526F\u672C\u7684\u4E0B\u62C9\u4E00\u76F4\u88F8\u5954,\u8FD9\u6B21\u968F\u6539\u7248\u4E00\u5E76\u8865\u9F50\u3002 */
 .dshBrowserCtlMsgMask {
   position: fixed;
   inset: 0;
@@ -2214,8 +2231,8 @@ var Svg = {
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)("circle", { cx: "16.5", cy: "9.5", r: "2.6" }),
     /* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", { d: "M15.5 14.6a4.8 4.8 0 0 1 5 4.9" })
   ] }),
-  // GitHub 品牌标记(实心,头部按钮专用):viewBox 24 不变,路径占满 2..22,
-  // 视觉比描边图标更"满",头部 14px 渲染刚好;去掉通用外边距与头部其它小图标对齐
+  // GitHub 品牌标记(实心,头部/爱心卡共用):不用外链图标,一眼能认出是去哪。
+  // viewBox 24 不变,但路径本身占满 2..22,视觉比描边图标更"满",头部 13px 渲染刚好
   github: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("svg", { ...svgProps, style: { ...svgProps.style, marginRight: 0 }, fill: "currentColor", stroke: "none", children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", { d: "M12 2C6.48 2 2 6.58 2 12.23c0 4.52 2.87 8.35 6.84 9.7.5.1.68-.22.68-.49 0-.24-.01-1.03-.01-1.87-2.78.62-3.37-1.2-3.37-1.2-.45-1.19-1.11-1.5-1.11-1.5-.91-.64.07-.63.07-.63 1 .07 1.53 1.05 1.53 1.05.89 1.57 2.34 1.12 2.91.86.09-.66.35-1.12.63-1.38-2.22-.26-4.56-1.14-4.56-5.07 0-1.12.39-2.03 1.03-2.75-.1-.26-.45-1.3.1-2.71 0 0 .84-.28 2.75 1.05a9.4 9.4 0 0 1 2.5-.34c.85 0 1.71.12 2.5.34 1.91-1.33 2.75-1.05 2.75-1.05.55 1.41.2 2.45.1 2.71.64.72 1.03 1.63 1.03 2.75 0 3.94-2.34 4.8-4.57 5.06.36.32.68.94.68 1.9 0 1.37-.01 2.47-.01 2.81 0 .27.18.59.69.49A10.23 10.23 0 0 0 22 12.23C22 6.58 17.52 2 12 2z" }) }),
   // 星标(求 star 条装饰):实心五角星,跟当前文字色(黄)走(替代 emoji「⭐」,各端渲染一致)
   star: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("svg", { ...svgProps, style: { ...svgProps.style, marginRight: 0 }, fill: "currentColor", stroke: "none", children: /* @__PURE__ */ (0, import_jsx_runtime.jsx)("path", { d: "M12 2.7 14.9 8.6 21.4 9.5 16.7 14.1 17.8 20.5 12 17.5 6.2 20.5 7.3 14.1 2.6 9.5 9.1 8.6z" }) })
@@ -2344,7 +2361,7 @@ function useQr(open, reloadToken, uses) {
         }
         if (!alive) return { ok: false, retryable: false };
         if (j.error) {
-          return { ok: false, retryable: !!(j.tunnel && j.tunnel.ok === false), error: j.error };
+          return { ok: false, retryable: !!(j.tunnel && j.tunnel.ok === false && j.tunnel.pending !== false), error: j.error };
         }
         setError(null);
         setData(j);
@@ -2363,7 +2380,7 @@ function useQr(open, reloadToken, uses) {
           }
           if (!alive) return { ok: false, retryable: false };
           if (j2.error) {
-            return { ok: false, retryable: !!(j2.tunnel && j2.tunnel.ok === false), error: j2.error };
+            return { ok: false, retryable: !!(j2.tunnel && j2.tunnel.ok === false && j2.tunnel.pending !== false), error: j2.error };
           }
           setError(null);
           setData(j2);
@@ -2437,6 +2454,37 @@ function useCountdown(expiresAt) {
     return () => clearInterval(id);
   }, [expiresAt]);
   return left;
+}
+function useCtlStatus(open, reloadToken) {
+  const [ctl, setCtl] = (0, import_react2.useState)(null);
+  (0, import_react2.useEffect)(() => {
+    if (!open) return;
+    let alive = true;
+    let timer = null;
+    async function tick() {
+      try {
+        const r = await fetch(API_P + "/browserctl/api/status", { cache: "no-store" });
+        const j = await r.json().catch(() => ({}));
+        if (alive) {
+          const next = {
+            forwarder: !!j.forwarder,
+            tunnelOk: !(j.tunnel && j.tunnel.ok === false),
+            tunnelPending: !!(j.tunnel && j.tunnel.pending),
+            tunnelError: j.tunnel && j.tunnel.error || ""
+          };
+          setCtl((prev) => prev && prev.forwarder === next.forwarder && prev.tunnelOk === next.tunnelOk && prev.tunnelPending === next.tunnelPending && prev.tunnelError === next.tunnelError ? prev : next);
+        }
+      } catch {
+      }
+      if (alive) timer = setTimeout(tick, 5e3);
+    }
+    tick();
+    return () => {
+      alive = false;
+      if (timer) clearTimeout(timer);
+    };
+  }, [open, reloadToken]);
+  return ctl;
 }
 function fmtPlatform(ua) {
   const u = (ua || "").toLowerCase();
@@ -2610,14 +2658,18 @@ function Inset({ title, meta, action, children }) {
     children
   ] });
 }
-function InRow({ first, children }) {
-  return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { style: {
+function InRow({ first, hint, children }) {
+  return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: {
     display: "flex",
     alignItems: "center",
     gap: 8,
     padding: "8px 0",
+    flexWrap: hint ? "wrap" : "nowrap",
     borderTop: first ? "none" : "1px solid var(--dsw-alias-border-l1, rgba(255,255,255,0.05))"
-  }, children });
+  }, children: [
+    hint ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "dshBrowserCtlConfirmHint", role: "alert", children: hint }) : null,
+    children
+  ] });
 }
 function DevicesSection({ t, reloadToken, onRefresh, disabled }) {
   const [data, setData] = (0, import_react3.useState)(null);
@@ -2628,6 +2680,7 @@ function DevicesSection({ t, reloadToken, onRefresh, disabled }) {
   const [banMsg, setBanMsg] = useToast();
   const [banOk, setBanOk] = (0, import_react3.useState)(true);
   const [kickConfirm, setKickConfirm] = (0, import_react3.useState)("");
+  const [banConfirm, setBanConfirm] = (0, import_react3.useState)("");
   const [blackData, setBlackData] = (0, import_react3.useState)(null);
   const [banAddOpen, setBanAddOpen] = (0, import_react3.useState)(false);
   const [banIp, setBanIp] = (0, import_react3.useState)("");
@@ -2730,6 +2783,11 @@ function DevicesSection({ t, reloadToken, onRefresh, disabled }) {
     const id = setTimeout(() => setKickConfirm(""), 2600);
     return () => clearTimeout(id);
   }, [kickConfirm]);
+  (0, import_react3.useEffect)(() => {
+    if (!banConfirm) return;
+    const id = setTimeout(() => setBanConfirm(""), 2600);
+    return () => clearTimeout(id);
+  }, [banConfirm]);
   const kickTargetOf = (dev) => {
     const devs = Array.isArray(dev) ? dev : dev ? [dev] : null;
     return devs ? devs.join("|") : "all";
@@ -2738,6 +2796,7 @@ function DevicesSection({ t, reloadToken, onRefresh, disabled }) {
     const devs = Array.isArray(dev) ? dev : dev ? [dev] : null;
     const target = kickTargetOf(dev);
     if (kickConfirm !== target) {
+      setBanConfirm("");
       setKickConfirm(target);
       return;
     }
@@ -2778,6 +2837,13 @@ function DevicesSection({ t, reloadToken, onRefresh, disabled }) {
   }
   async function ban(dev, ip, name) {
     if (!dev && !ip) return;
+    const target = dev || ip || "";
+    if (banConfirm !== target) {
+      setKickConfirm("");
+      setBanConfirm(target);
+      return;
+    }
+    setBanConfirm("");
     setBusy(true);
     setBanning(dev || ip || "");
     setBanMsg("");
@@ -2854,11 +2920,18 @@ function DevicesSection({ t, reloadToken, onRefresh, disabled }) {
     const armed = kickConfirm === target;
     return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Button, { variant: "ghost", size: "sm", className: "dshBrowserCtlBtnDangerSoft", disabled: anyBusy, onClick: () => kick(dev), children: kicking === target ? t("kickBusy") : armed ? dev ? t("kickOneConfirm") : t("kickAllConfirm") : t("deviceKick") });
   };
-  const banBtn = (dev, ip, name) => /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Button, { variant: "ghost", size: "sm", className: "dshBrowserCtlBtnDangerSoft", disabled: anyBusy, onClick: () => ban(dev, ip, name), children: banning === (dev || ip || "") ? t("banBusy") : /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_jsx_runtime3.Fragment, { children: [
-    Svg.shield,
-    " ",
-    t("banAddConfirm")
-  ] }) });
+  const kickHint = (dev) => kickConfirm === kickTargetOf(dev) ? t("kickWarnDesc") : "";
+  const banKey = (dev, ip) => dev || ip || "";
+  const banHint = (dev, ip) => banConfirm && banConfirm === banKey(dev, ip) ? t("banWarnDesc") : "";
+  const banBtn = (dev, ip, name) => {
+    const key = banKey(dev, ip);
+    const armed = !!banConfirm && banConfirm === key;
+    return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Button, { variant: "ghost", size: "sm", className: "dshBrowserCtlBtnDangerSoft", disabled: anyBusy, onClick: () => ban(dev, ip, name), children: banning === key ? t("banBusy") : armed ? t("banOneConfirm") : /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_jsx_runtime3.Fragment, { children: [
+      Svg.shield,
+      " ",
+      t("banAddConfirm")
+    ] }) });
+  };
   return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "dshBrowserCtlCard", "data-busy": anyBusy ? "true" : "false", children: [
     /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "dshBrowserCtlCardHead", style: { cursor: "default" }, children: [
       Svg.desk,
@@ -2873,7 +2946,7 @@ function DevicesSection({ t, reloadToken, onRefresh, disabled }) {
           action: sessions.length > 0 ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Button, { variant: "ghost", size: "sm", className: "dshBrowserCtlBtnDangerSoft", disabled: anyBusy, onClick: () => kick(null), children: kicking === "all" ? t("kickBusy") : kickConfirm === "all" ? t("kickAllConfirm") : t("totpKick") }) : null,
           children: [
             /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("p", { className: "dshBrowserCtlCardDesc", children: t("noDevicesHint") }),
-            onlineRows.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "dshBrowserCtlDevEmpty", children: t("noOnlineDevices") }) : onlineRows.map((s, i) => /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(InRow, { first: i === 0, children: [
+            onlineRows.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "dshBrowserCtlDevEmpty", children: t("noOnlineDevices") }) : onlineRows.map((s, i) => /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(InRow, { first: i === 0, hint: kickHint(s._dupDevs) || banHint(s.dev, s.ip), children: [
               /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "dshBrowserCtlDevInfo", children: [
                 /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "dshBrowserCtlDevTop", children: [
                   /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "dshBrowserCtlDevPlatform", title: s.ua || "", children: s.name || fmtPlatform(s.ua) }),
@@ -2898,7 +2971,7 @@ function DevicesSection({ t, reloadToken, onRefresh, disabled }) {
           ]
         }
       ),
-      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Inset, { title: t("devSecHistory"), meta: t("histByDevice"), children: historical.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "dshBrowserCtlDevEmpty", children: t("histEmpty") }) : /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "dshBrowserCtlDevBody", style: { maxHeight: 180 }, children: historical.map((d, i) => /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(InRow, { first: i === 0, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Inset, { title: t("devSecHistory"), meta: t("histByDevice"), children: historical.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "dshBrowserCtlDevEmpty", children: t("histEmpty") }) : /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "dshBrowserCtlDevBody", style: { maxHeight: 180 }, children: historical.map((d, i) => /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(InRow, { first: i === 0, hint: banHint(d.key, d.ip), children: [
         /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "dshBrowserCtlDevInfo", children: [
           /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "dshBrowserCtlDevTop", children: [
             /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "dshBrowserCtlDevPlatform", title: d.ua || "", children: d.name || t("devUnknown") }),
@@ -2967,7 +3040,7 @@ function DevicesSection({ t, reloadToken, onRefresh, disabled }) {
         }
       ),
       /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(Inset, { title: t("devSecPaired"), meta: t("pairedLongTag"), children: [
-        pairedRows.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "dshBrowserCtlDevEmpty", children: t("pairedEmpty") }) : /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "dshBrowserCtlDevBody", style: { maxHeight: 180 }, children: pairedRows.map((s, i) => /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(InRow, { first: i === 0, children: [
+        pairedRows.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "dshBrowserCtlDevEmpty", children: t("pairedEmpty") }) : /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "dshBrowserCtlDevBody", style: { maxHeight: 180 }, children: pairedRows.map((s, i) => /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(InRow, { first: i === 0, hint: kickHint(s._dupDevs), children: [
           /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "dshBrowserCtlDevInfo", children: [
             /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "dshBrowserCtlDevTop", children: [
               /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "dshBrowserCtlDevPlatform", children: s.name || t("pairedTitle") }),
@@ -3173,6 +3246,7 @@ function PairLongSegment({ t, reloadToken }) {
     ok ? /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(import_jsx_runtime5.Fragment, { children: [
       /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { className: "dshBrowserCtlQrBox", children: data.svg ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("img", { alt: t("appQrAlt"), src: "data:image/svg+xml;charset=utf-8," + encodeURIComponent(data.svg) }) : /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { style: { color: "#666", fontSize: 12 }, children: t("appNoQr") }) }),
       /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("p", { className: "dshBrowserCtlCardDesc", style: { textAlign: "center" }, children: t("appOnceHint") }),
+      data.inst > 0 ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("p", { className: "dshBrowserCtlCardDesc", style: { textAlign: "center", fontSize: 11, opacity: 0.8 }, children: t("appInstHint").replace("{inst}", String(data.inst)) }) : null,
       /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "dshBrowserCtlUrlRow", children: [
         /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { className: "dshBrowserCtlUrl", title: data.url, children: data.url }),
         /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Button, { variant: "ghost", size: "sm", onClick: () => {
@@ -5488,6 +5562,7 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   const [startErr, setStartErr] = (0, import_react19.useState)("");
   const [canElevate, setCanElevate] = (0, import_react19.useState)(false);
   const [elevNeed, setElevNeed] = (0, import_react19.useState)("");
+  const [canFixAv, setCanFixAv] = (0, import_react19.useState)(false);
   const [acctMe, setAcctMe] = (0, import_react19.useState)(null);
   const [msgData, setMsgData] = (0, import_react19.useState)({ messages: [], loggedIn: false, unread: 0 });
   const [msgPopOpen, setMsgPopOpen] = (0, import_react19.useState)(false);
@@ -5512,6 +5587,7 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   };
   const panel = (0, import_react19.useRef)(null);
   const bellRef = (0, import_react19.useRef)(null);
+  const healTriedRef = (0, import_react19.useRef)(0);
   const { data, error, expiresAt, status, retrying } = useQr(open, reloadToken, uses);
   const left = useCountdown(expiresAt);
   const run = async (label, fn) => {
@@ -5587,6 +5663,7 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
     fetch(API_P + "/browserctl/api/config", { cache: "no-store" }).then((r) => r.json().then((j) => {
       if (j && j.mode) setCfgMode(j.mode);
       if (j && typeof j.canElevate === "boolean") setCanElevate(j.canElevate);
+      if (j && typeof j.canFixAv === "boolean") setCanFixAv(j.canFixAv);
     }).catch(() => {
     })).catch(() => {
     });
@@ -5687,6 +5764,87 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
     if (still) setStartErr(t("elevateStopHint"));
     await new Promise((r) => setTimeout(r, 200));
     setReloadToken((x) => x + 1);
+  });
+  const rebuildTunnel = async () => {
+    healTriedRef.current += 1;
+    try {
+      await fetch(API_P + "/browserctl/api/stop", { cache: "no-store" });
+    } catch {
+    }
+    const stopDl = Date.now() + 12e3;
+    for (; ; ) {
+      let fwd = true;
+      try {
+        const j = await fetch(API_P + "/browserctl/api/status", { cache: "no-store" }).then((r) => r.json());
+        fwd = !!j.forwarder;
+      } catch {
+        fwd = false;
+      }
+      if (!fwd || Date.now() >= stopDl) break;
+      await new Promise((r) => setTimeout(r, 300));
+    }
+    let lastErr = "";
+    let ensureRejected = "";
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        const r = await fetch(API_P + "/browserctl/api/ensure", { cache: "no-store" });
+        const j = await r.json().catch(() => ({}));
+        if (j && (j.ok || j.pending)) {
+          lastErr = "";
+          break;
+        }
+        ensureRejected = j && j.error || "HTTP " + r.status;
+      } catch (e) {
+        ensureRejected = String(e && e.message || e);
+      }
+      if (attempt < 3) await new Promise((r) => setTimeout(r, 1500));
+    }
+    if (ensureRejected) lastErr = ensureRejected;
+    {
+      const dl = Date.now() + 6e4;
+      let ready = false;
+      while (Date.now() < dl) {
+        try {
+          const j = await fetch(API_P + "/browserctl/api/status", { cache: "no-store" }).then((r) => r.json());
+          const tun = j.tunnel;
+          if (j.forwarder && (!tun || tun.ok !== false)) {
+            ready = true;
+            break;
+          }
+          if (j.startError) {
+            lastErr = String(j.startError);
+            break;
+          }
+        } catch {
+        }
+        await new Promise((r) => setTimeout(r, 400));
+      }
+      if (ready) lastErr = "";
+      else if (!lastErr) lastErr = t("startTimeout");
+    }
+    setStartErr(lastErr);
+    if (lastErr) setElevNeed("start");
+    await new Promise((r) => setTimeout(r, 400));
+    setReloadToken((x) => x + 1);
+  };
+  const rebuildChain = () => run("rebuild", rebuildTunnel);
+  const fixAvChain = () => run("avfix", async () => {
+    let msg = "";
+    try {
+      const r = await fetch(API_P + "/browserctl/api/fix-av", { cache: "no-store" });
+      const j = await r.json().catch(() => ({}));
+      if (!j || !j.ok) msg = j && j.error || "HTTP " + r.status;
+    } catch (e) {
+      msg = String(e && e.message || e);
+    }
+    if (msg) {
+      setStartErr(msg);
+      await new Promise((r2) => setTimeout(r2, 300));
+      setReloadToken((x) => x + 1);
+      return;
+    }
+    setStartErr("");
+    await rebuildTunnel();
   });
   const openPanelChain = () => run("open", async () => {
     const w = window.open("", "_blank");
@@ -5799,6 +5957,28 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
     const id = setTimeout(() => setStopConfirm(false), 2600);
     return () => clearTimeout(id);
   }, [stopConfirm]);
+  const ctl = useCtlStatus(open, reloadToken);
+  const ctlFwd = !!(ctl && ctl.forwarder);
+  const ctlReady = !!(ctl && ctl.forwarder && ctl.tunnelOk);
+  const ctlBuilding = !!(ctl && ctl.forwarder && !ctl.tunnelOk);
+  const ctlDown = !!(ctl && !ctl.forwarder);
+  const showStart = ctl ? !ctlReady && !ctlBuilding : !data;
+  const showStop = ctl ? ctlFwd : !!data;
+  const showRebuild = !!(ctl && ctlFwd && !ctlReady || startErr && !busy || error && (!ctl || ctlFwd));
+  const avLikely = !!(canFixAv && /杀软|杀毒|Defender|PUA|WinError\s*5|拒绝访问|Access is denied|受保护|权限/i.test(String(startErr || "")));
+  const TUNNEL_ERR_RE = /隧道端口不一致|隧道进程已退出|隧道未连通|隧道未建立|闸机未运行|无法连接浏览器控制闸机/;
+  (0, import_react19.useEffect)(() => {
+    if (!open) {
+      healTriedRef.current = 0;
+      return;
+    }
+    if (!error || busy) return;
+    if (!ctl || !ctl.forwarder) return;
+    if (ctl.tunnelPending) return;
+    if (!TUNNEL_ERR_RE.test(String(error))) return;
+    if (healTriedRef.current >= 1) return;
+    rebuildChain();
+  }, [open, error, ctl, busy]);
   const gating = !!busy;
   const TABS = [
     { id: "connect", icon: "link", label: t("tabConnect") },
@@ -5818,7 +5998,7 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
         ] }),
         busy && /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("span", { style: { fontSize: 11.5, color: "var(--dsw-alias-label-tertiary,#8b8f98)", whiteSpace: "nowrap", display: "inline-flex", alignItems: "center", gap: 5 }, children: [
           /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
-          busy === "start" ? t("starting") : busy === "stop" ? t("stopping") : t("refresh") + "\u2026"
+          busy === "start" ? t("starting") : busy === "rebuild" ? t("tunnelRebuilding") : busy === "stop" ? t("stopping") : t("refresh") + "\u2026"
         ] }),
         /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(import_dsh_client_ui_primitives5.Tooltip, { label: acctMe ? acctMe.email || t("configAcctTitle") : t("aboutAccount"), children: /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(
           Button,
@@ -5891,10 +6071,10 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
         "div",
         {
           className: "dshBrowserCtlStatus",
-          "data-ok": data ? data.forwarder === false ? "wait" : "true" : busy === "start" || retrying ? "wait" : error ? "false" : "wait",
+          "data-ok": busy === "start" || busy === "rebuild" || retrying && !ctlDown || ctlBuilding && ctl.tunnelPending ? "wait" : (ctl ? ctlReady : !!data) ? "true" : "false",
           children: [
-            data ? data.forwarder === false ? t("statusTunnelStarting") : t("statusReady") : busy === "start" ? t("starting") : retrying ? t("statusTunnelBuilding") : error ? t("statusNoSecret") : t("statusLoading"),
-            error && busy !== "start" && !retrying ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { title: error, style: { opacity: 0.8, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, children: error }) : null
+            busy === "start" ? t("starting") : busy === "rebuild" ? t("tunnelRebuilding") : ctl ? ctlReady ? t("statusReady") : ctlBuilding ? t("statusTunnelStartingNow") : t("statusNoSecret") : retrying ? t("statusTunnelBuilding") : error ? t("statusNoSecret") : data ? t("statusReady") : t("statusLoading"),
+            (ctl ? ctlBuilding && !ctl.tunnelPending ? ctl.tunnelError || "" : "" : error && busy !== "start" && !retrying ? error : "") ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { title: ctl ? ctl.tunnelError || "" : error, style: { opacity: 0.8, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, children: ctl ? ctl.tunnelError || "" : error }) : null
           ]
         }
       ),
@@ -5937,7 +6117,10 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
               },
               id
             )) }),
-            pairSeg === "temp" ? data && data.svg ? cfgMode === "official" && !acctMe ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { className: "dshBrowserCtlQrBox", style: { height: 128, display: "flex", alignItems: "center", justifyContent: "center" }, children: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { style: { color: "#666", fontSize: 12, padding: "0 14px", textAlign: "center" }, children: t("loginRequiredDesc") }) }) : /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { children: [
+            pairSeg === "temp" ? data && data.svg ? cfgMode === "official" && !acctMe ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "dshBrowserCtlQrBox", style: { height: 128, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 10 }, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { style: { color: "#666", fontSize: 12, padding: "0 14px", textAlign: "center" }, children: t("loginRequiredDesc") }),
+              /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { variant: "primary", size: "sm", onClick: () => setAccountOpen(true), children: t("loginOfficialAccount") })
+            ] }) : /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { children: [
               /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { className: "dshBrowserCtlQrBox", children: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("img", { alt: t("qrAlt"), src: "data:image/svg+xml;charset=utf-8," + encodeURIComponent(data.svg) }) }),
               /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("p", { style: {
                 margin: "4px 0 0",
@@ -5964,14 +6147,14 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
                 ] })
               ] }) : data.once ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { children: t("pairExpired") }) : /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { style: { color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("pairStatic") }) }),
               data.once ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("p", { style: { margin: "4px 0 0", fontSize: 11, textAlign: "center", color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("pairAppTempNote") }) : null
-            ] }) : /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { className: "dshBrowserCtlQrBox", style: { height: 128 }, children: busy === "start" ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("span", { className: "dshBrowserCtlQrLoading", children: [
+            ] }) : /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { className: "dshBrowserCtlQrBox", style: { height: 128 }, children: busy === "start" || busy === "rebuild" ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("span", { className: "dshBrowserCtlQrLoading", children: [
               /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
-              t("starting")
+              busy === "rebuild" ? t("tunnelRebuilding") : t("starting")
             ] }) : retrying ? (
               // 隧道正在自愈:自动轮询中,二维码一就绪就会出现,不需要用户再点一次
               /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("span", { className: "dshBrowserCtlQrLoading", children: [
                 /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
-                t("statusTunnelBuilding")
+                t("statusTunnelStartingNow")
               ] })
             ) : startErr ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("span", { style: {
               color: "var(--dsw-alias-state-error-primary,#e5655c)",
@@ -6011,11 +6194,20 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
             ] })
           ] }) }),
           /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { className: "dshBrowserCtlCard", style: { padding: 12 }, children: /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "dshBrowserCtlActions", children: [
-            !data && /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { variant: "primary", size: "sm", disabled: gating, onClick: startChain, children: busy === "start" ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(import_jsx_runtime19.Fragment, { children: [
+            ctlBuilding && /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("span", { className: "dshBrowserCtlActionWait", role: "status", children: [
+              /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+              t("starting")
+            ] }),
+            showStart && /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { variant: "primary", size: "sm", disabled: gating, onClick: startChain, children: busy === "start" ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(import_jsx_runtime19.Fragment, { children: [
               /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
               " ",
               t("starting")
             ] }) : t("startCtl") }),
+            showRebuild && !ctlBuilding && /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { variant: "primary", size: "sm", disabled: gating, onClick: rebuildChain, children: busy === "rebuild" ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(import_jsx_runtime19.Fragment, { children: [
+              /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+              " ",
+              t("tunnelRebuilding")
+            ] }) : t("tunnelRebuild") }),
             /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { variant: "secondary", size: "sm", disabled: gating, onClick: refreshAll, children: busy === "refresh" ? t("refresh") + "\u2026" : t("refresh") }),
             data && data.grant && !(cfgMode === "official" && !acctMe) && /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(import_jsx_runtime19.Fragment, { children: [
               /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { style: { fontSize: 12, color: "var(--dsw-alias-label-tertiary,#8b8f98)", whiteSpace: "nowrap", alignSelf: "center" }, children: t("pairUsesLabel") }),
@@ -6045,7 +6237,8 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
               t("opening")
             ] }) : t("openPanel") }),
             data && !data.panel && !(cfgMode === "official" && !acctMe) && /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { style: { fontSize: 12, color: "var(--dsw-alias-label-tertiary,#8b8f98)", display: "inline-flex", alignItems: "center" }, children: t("loginRequired") }),
-            data && /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+            showStop && stopConfirm && /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "dshBrowserCtlConfirmHint", role: "alert", style: { textAlign: "center" }, children: t("stopCtlWarn") }),
+            showStop && /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
               Button,
               {
                 variant: "secondary",
@@ -6069,7 +6262,7 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
             )
           ] }) }),
           /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(IosGuideCard, { t }),
-          elevNeed && canElevate && /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { style: {
+          canElevate && (elevNeed || avLikely) && /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { style: {
             display: "flex",
             flexDirection: "column",
             alignItems: "center",
@@ -6082,12 +6275,24 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
               lineHeight: 1.5,
               textAlign: "center",
               color: "var(--dsw-alias-state-error-primary,#e5655c)"
-            }, children: elevNeed === "stop" ? t("elevateStopHint") : t("elevateHint") }),
-            /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { variant: "secondary", size: "sm", disabled: gating, onClick: () => elevateChain(elevNeed), children: busy === "elevate" ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(import_jsx_runtime19.Fragment, { children: [
-              /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
-              " ",
-              t("elevating")
-            ] }) : elevNeed === "stop" ? t("elevateStop") : t("elevateStart") })
+            }, children: elevNeed === "stop" ? t("elevateStopHint") : avLikely ? t("avFixHint") : t("elevateHint") }),
+            /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { style: { display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }, children: [
+              canFixAv && /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { variant: "primary", size: "sm", disabled: gating, onClick: fixAvChain, children: busy === "avfix" ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(import_jsx_runtime19.Fragment, { children: [
+                /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+                " ",
+                t("avFixing")
+              ] }) : t("avFix") }),
+              elevNeed && elevNeed !== "stop" && /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { variant: "secondary", size: "sm", disabled: gating, onClick: () => elevateChain("start"), children: busy === "elevate" ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(import_jsx_runtime19.Fragment, { children: [
+                /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+                " ",
+                t("elevating")
+              ] }) : t("elevateStart") }),
+              elevNeed === "stop" && /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { variant: "secondary", size: "sm", disabled: gating, onClick: () => elevateChain("stop"), children: busy === "elevate" ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(import_jsx_runtime19.Fragment, { children: [
+                /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+                " ",
+                t("elevating")
+              ] }) : t("elevateStop") })
+            ] })
           ] })
         ] }),
         tab === "devices" && // B2 单卡分区版:在线/历史/已封禁 IP(+添加)/已配对手机 全并入 DevicesSection
@@ -6237,7 +6442,7 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
 var zh_default = {
   meta: {
     description: "\u628A\u672C\u673A DeepSeek \u52A9\u624B Web \u9762\u677F\u5B89\u5168\u7A7F\u900F\u5230\u624B\u673A\u4E0E\u5916\u7F51, \u4FA7\u8FB9\u680F\u4E00\u952E\u5F00\u542F",
-    title: "DSH \u8FDC\u7A0B\u52A9\u624B"
+    title: "DSH\u8FDC\u7A0B\u52A9\u624B\uFF08\u6D4B\u8BD5\uFF09"
   },
   panel: {
     about: "\u5173\u4E8E",
@@ -6252,6 +6457,7 @@ var zh_default = {
     appLoading: "\u6B63\u5728\u751F\u6210\u957F\u671F\u914D\u5BF9\u7801\u2026",
     appNoQr: "\u957F\u671F\u914D\u5BF9\u7801\u4E0D\u53EF\u7528",
     appOnceHint: "\u8FD9\u662F\u957F\u671F\u914D\u5BF9\u7801:\u624B\u673A App \u626B\u7801\u540E\u767B\u8BB0\u8BBE\u5907\u5E76\u4FDD\u5B58\u767B\u5F55\u72B6\u6001,\u4E4B\u540E\u6253\u5F00\u514D\u626B\u7801\u76F4\u8FDE\u3002\u82E5\u626B\u300C\u8FDE\u63A5\u300D\u9875\u7684\u4E00\u6B21\u6027\u4E8C\u7EF4\u7801,\u53EA\u4F1A\u83B7\u5F97 1 \u5C0F\u65F6\u4E34\u65F6\u4F1A\u8BDD,\u4E0D\u4F1A\u957F\u671F\u7ED1\u5B9A\u3002",
+    appInstHint: "\u672C\u673A\u5B9E\u4F8B\u7AEF\u53E3 {inst}\u3002\u624B\u673A\u82E5\u63D0\u793A\u300C\u4E0D\u662F\u8FD9\u53F0\u7535\u8111\u7684\u914D\u5BF9\u7801\u300D,\u4E0E\u6B64\u5BF9\u7167\u2014\u2014\u540C\u8D26\u53F7\u591A\u95F8\u673A\u526F\u672C\u4F1A\u628A\u626B\u7801\u8BF7\u6C42\u8DEF\u7531\u5230\u522B\u7684\u5B9E\u4F8B\u3002",
     appQrAlt: "\u624B\u673A App \u957F\u671F\u914D\u5BF9\u4E8C\u7EF4\u7801",
     appReady: "\u957F\u671F\u914D\u5BF9\u7801\u5DF2\u751F\u6210",
     appRefresh: "\u5237\u65B0\u914D\u5BF9\u7801",
@@ -6268,9 +6474,11 @@ var zh_default = {
     banTitle: "IP \u9ED1\u540D\u5355",
     bannedOk: "\u5DF2\u62C9\u9ED1 {n}",
     banBusy: "\u62C9\u9ED1\u4E2D\u2026",
+    banOneConfirm: "\u786E\u8BA4\u62C9\u9ED1\uFF1F",
     banUnban: "\u89E3\u7981",
     banUnbanFail: "\u89E3\u7981\u5931\u8D25",
     banUnbanOk: "\u5DF2\u89E3\u7981 {ip}",
+    banWarnDesc: "\u5C01\u7981\u7684\u662F IP,\u540C\u4E00\u7F51\u7EDC\u4E0B\u7684\u5176\u4ED6\u8BBE\u5907\u4E5F\u4F1A\u88AB\u6321\u4F4F\u3002",
     cancel: "\u53D6\u6D88",
     close: "\u5173\u95ED",
     config: "\u914D\u7F6E",
@@ -6344,6 +6552,7 @@ var zh_default = {
     kickBusy: "\u8E22\u51FA\u4E2D\u2026",
     kickFail: "\u8E22\u51FA\u5931\u8D25",
     kickOneConfirm: "\u786E\u8BA4\u8E22\u51FA\uFF1F",
+    kickWarnDesc: "\u5C06\u65AD\u5F00\u8BE5\u8BBE\u5907,\u9700\u8981\u91CD\u65B0\u626B\u7801\u6216\u8F93\u52A8\u6001\u7801\u3002",
     kickedAll: "\u5168\u90E8\u8E22\u4E0B\u7EBF\u6210\u529F",
     kickedOne: "\u5DF2\u8E22\u51FA\u8BBE\u5907",
     kindApp: "App",
@@ -6358,6 +6567,9 @@ var zh_default = {
     elevateStartTimeout: "\u63D0\u6743\u542F\u52A8\u540E 45 \u79D2\u5185\u95F8\u673A(3080)\u4ECD\u672A\u5C31\u7EEA,\u8BF7\u67E5\u770B browserctl_start.log \u4E0E browserctl_fwd.log\u3002",
     elevateStopTimeout: "\u63D0\u6743\u505C\u6B62\u540E\u95F8\u673A(3080)\u4ECD\u5728\u8FD0\u884C,\u8BF7\u67E5\u770B browserctl_fwd.log\u3002",
     elevating: "\u7B49\u5F85\u63D0\u6743\u786E\u8BA4\u2026",
+    avFix: "\u4FEE\u590D\u6740\u8F6F\u62E6\u622A(\u9700\u7BA1\u7406\u5458)",
+    avFixing: "\u6B63\u5728\u4FEE\u590D\u6740\u8F6F\u62E6\u622A\u2026",
+    avFixHint: "\u542F\u52A8\u5931\u8D25\u50CF\u662F\u88AB\u6740\u8F6F\u62E6\u4E86(Defender/\u7BA1\u5BB6\u4F1A\u628A frpc.exe \u5224\u4E3A PUA \u5E76\u62D2\u7EDD\u6267\u884C)\u3002\u70B9\u4E0B\u9762\u6309\u94AE:\u4F1A\u5F39 UAC,\u4EE5\u7BA1\u7406\u5458\u8EAB\u4EFD\u89E3\u9664\u6587\u4EF6\u9501\u5B9A\u3001\u7ED9\u672C\u76EE\u5F55\u52A0\u6392\u9664\u9879\u5E76\u9A8C\u8BC1 frpc.exe,\u5B8C\u6210\u540E\u81EA\u52A8\u91CD\u5EFA\u96A7\u9053\u3002",
     settingsTitle: "\u8BBE\u7F6E",
     settingsGeneral: "\u901A\u7528\u914D\u7F6E",
     settingsAboutSec: "\u5173\u4E8E\u4E0E\u66F4\u65B0",
@@ -6395,6 +6607,7 @@ var zh_default = {
     loginBtn: "\u767B\u5F55",
     loginEmail: "\u90AE\u7BB1",
     loginLoggingIn: "\u767B\u5F55\u4E2D\u2026",
+    loginOfficialAccount: "\u767B\u5F55\u5B98\u65B9\u8D26\u53F7",
     loginOr: "\u6216",
     loginPassword: "\u5BC6\u7801",
     loginPwdTitle: "\u8D26\u53F7\u5BC6\u7801\u767B\u5F55",
@@ -6564,8 +6777,12 @@ var zh_default = {
     statusReady: "\u96A7\u9053\u5C31\u7EEA,\u626B\u7801\u5373\u53EF\u6253\u5F00\u9762\u677F",
     statusTunnelBuilding: "\u96A7\u9053\u6B63\u5728\u5EFA\u7ACB,\u51E0\u79D2\u540E\u81EA\u52A8\u51FA\u4E8C\u7EF4\u7801(\u65E0\u9700\u518D\u70B9\u300C\u5F00\u59CB\u63A7\u5236\u300D)",
     statusTunnelStarting: "\u96A7\u9053\u6B63\u5728\u5EFA\u7ACB,\u8BF7\u7A0D\u5019\u51E0\u79D2\u540E\u5237\u65B0\u4E8C\u7EF4\u7801",
+    statusTunnelStartingNow: "\u96A7\u9053\u6B63\u5728\u5EFA\u7ACB,\u51E0\u79D2\u540E\u81EA\u52A8\u51FA\u4E8C\u7EF4\u7801",
+    tunnelRebuild: "\u91CD\u5EFA\u96A7\u9053",
+    tunnelRebuilding: "\u6B63\u5728\u91CD\u5EFA\u96A7\u9053\u2026",
     stopCtl: "\u505C\u6B62\u63A7\u5236",
     stopCtlConfirm: "\u786E\u8BA4\u505C\u6B62\uFF1F",
+    stopCtlWarn: "\u505C\u6B62\u540E\u516C\u7F51\u94FE\u63A5\u7ACB\u5373\u5931\u6548,\u6B63\u5728\u8FDE\u63A5\u7684\u8BBE\u5907\u90FD\u4F1A\u65AD\u5F00\u3002",
     stopping: "\u6B63\u5728\u505C\u6B62\u2026",
     subtitle: "\u624B\u673A\u626B\u7801\u6216\u590D\u5236\u94FE\u63A5,\u76F4\u63A5\u6253\u5F00\u672C\u673A\u52A9\u624B\u9762\u677F",
     sysFail: "\u8BFB\u53D6\u5931\u8D25(\u95F8\u673A\u672A\u8FD0\u884C?)",
@@ -6573,7 +6790,7 @@ var zh_default = {
     sysHint: "\u6570\u636E\u6765\u81EA\u672C\u673A\u95F8\u673A,\u7EA6 10 \u79D2\u7F13\u5B58\u3002",
     sysMem: "\u5185\u5B58",
     sysTitle: "\u4E3B\u673A\u72B6\u6001",
-    tab: "DSH \u8FDC\u7A0B\u52A9\u624B",
+    tab: "DSH\u8FDC\u7A0B\u52A9\u624B\uFF08\u6D4B\u8BD5\uFF09",
     tab2fa: "2FA",
     tabApp: "App \u914D\u5BF9",
     tabBan: "\u9ED1\u540D\u5355",
@@ -6634,7 +6851,7 @@ var zh_default = {
     updateFound: "\u53D1\u73B0\u65B0\u7248\u672C v{v}",
     updateGuideLocal: "\u66F4\u65B0\u65B9\u6CD5\uFF1A\u4E0B\u8F7D\u65B0 zip \u89E3\u538B\u540E\u8986\u76D6\u63D2\u4EF6\u76EE\u5F55\uFF08{dir}\uFF09\uFF0C\u91CD\u542F DSH \u751F\u6548\uFF1B\u82E5\u8986\u76D6\u540E\u96A7\u9053\u8D77\u4E0D\u6765\uFF0C\u5148\u53CC\u51FB\u76EE\u5F55\u91CC\u7684 fix-antivirus.bat \u89E3\u9664\u6740\u8F6F\u62E6\u622A",
     updateGuidePackage: "\u66F4\u65B0\u65B9\u6CD5\uFF1A\u547D\u4EE4\u884C\u6267\u884C {cmd}\uFF0C\u91CD\u542F DSH \u751F\u6548",
-    updateGuideTestNote: "\uFF08\u66F4\u65B0\u4F1A\u8986\u76D6\u5F53\u524D\u5B89\u88C5\u76EE\u5F55\uFF0C\u91CD\u542F DSH \u751F\u6548\uFF09",
+    updateGuideTestNote: "\uFF08\u6D4B\u8BD5\u526F\u672C\uFF1A\u4E00\u952E\u66F4\u65B0\u5DF2\u7981\u7528\u2014\u2014\u8986\u76D6\u5DE5\u4F5C\u533A\u4F1A\u4E22\u5F00\u53D1\u6001\uFF0C\u8BF7\u7528\u53D1\u5E03\u5DE5\u5177\u540C\u6B65\u6B63\u5F0F\u7248\uFF09",
     updateIgnore: "\u5FFD\u7565\u6B64\u7248\u672C",
     updateIgnoreTip: "\u672C\u7248\u672C\u4E0D\u518D\u63D0\u9192\uFF1B\u5B98\u7F51\u53D1\u5E03\u66F4\u65B0\u7248\u672C\u540E\u4F1A\u91CD\u65B0\u63D0\u793A",
     updateLst: "\u6700\u65B0\u7248\u672C",
@@ -6666,7 +6883,7 @@ var zh_default = {
 var en_default = {
   meta: {
     description: "Securely tunnel this DeepSeek assistant web panel to your phone or any browser for remote control, anywhere.",
-    title: "DshRemote"
+    title: "DshRemote (Test)"
   },
   panel: {
     about: "About",
@@ -6681,6 +6898,7 @@ var en_default = {
     appLoading: "Generating long-term pairing code\u2026",
     appNoQr: "Long-term pairing code unavailable",
     appOnceHint: 'This is a long-term pairing code: the app registers the device and saves its login, then reconnects without scanning. Scanning the one-time QR on the "Connect" tab only grants a 1-hour temporary session, not a persistent binding.',
+    appInstHint: 'Local instance port {inst}. If the phone says "not from this computer", compare here - multiple gate instances under one account route the scan elsewhere.',
     appQrAlt: "Long-term pairing QR code",
     appReady: "Long-term pairing code ready",
     appRefresh: "Refresh pairing code",
@@ -6697,9 +6915,11 @@ var en_default = {
     banTitle: "IP Blacklist",
     bannedOk: "Banned {n}",
     banBusy: "Banning\u2026",
+    banOneConfirm: "Confirm ban?",
     banUnban: "Unban",
     banUnbanFail: "Unban failed",
     banUnbanOk: "Unbanned {ip}",
+    banWarnDesc: "This blocks the IP address; other devices on the same network may also be blocked.",
     cancel: "Cancel",
     close: "Close",
     config: "Settings",
@@ -6773,6 +6993,7 @@ var en_default = {
     kickBusy: "Kicking\u2026",
     kickFail: "Kick failed",
     kickOneConfirm: "Confirm kick?",
+    kickWarnDesc: "This disconnects the device; it must scan again or enter the one-time code.",
     kickedAll: "All devices kicked",
     kickedOne: "Device kicked",
     kindApp: "App",
@@ -6787,6 +7008,9 @@ var en_default = {
     elevateStartTimeout: "The gate (3080) was still not ready 45 seconds after elevated start; check browserctl_start.log and browserctl_fwd.log.",
     elevateStopTimeout: "The gate (3080) is still running after elevated stop; check browserctl_fwd.log.",
     elevating: "Waiting for elevation\u2026",
+    avFix: "Fix antivirus block (admin)",
+    avFixing: "Fixing antivirus block\u2026",
+    avFixHint: "The failure looks like antivirus blocking: Defender / vendor suites flag frpc.exe as PUA and refuse to run it. Click below \u2014 Windows will show a UAC prompt, the fix script unblocks files, adds an exclusion for this folder and verifies frpc.exe, then the tunnel is rebuilt automatically.",
     settingsTitle: "Settings",
     settingsGeneral: "General",
     settingsAboutSec: "About & updates",
@@ -6824,6 +7048,7 @@ var en_default = {
     loginBtn: "Sign in",
     loginEmail: "Email",
     loginLoggingIn: "Signing in\u2026",
+    loginOfficialAccount: "Sign in to official account",
     loginOr: "or",
     loginPassword: "Password",
     loginPwdTitle: "Sign in with password",
@@ -6993,8 +7218,12 @@ var en_default = {
     statusReady: "Tunnel ready \u2014 scan to open the panel",
     statusTunnelBuilding: "Tunnel is starting \u2014 the QR appears automatically in a few seconds (no need to click Start again)",
     statusTunnelStarting: "Tunnel starting; refresh the QR in a few seconds",
+    statusTunnelStartingNow: "Tunnel is starting \u2014 the QR appears automatically in a few seconds",
+    tunnelRebuild: "Rebuild tunnel",
+    tunnelRebuilding: "Rebuilding tunnel\u2026",
     stopCtl: "Stop control",
     stopCtlConfirm: "Confirm stop?",
+    stopCtlWarn: "Stopping closes the public link immediately and disconnects every connected device.",
     stopping: "Stopping\u2026",
     subtitle: "Scan or copy the link to open this panel from any device",
     sysFail: "Load failed (gate not running?)",
@@ -7002,7 +7231,7 @@ var en_default = {
     sysHint: "Sampled by the local gate, ~10s cache.",
     sysMem: "Memory",
     sysTitle: "Host status",
-    tab: "DshRemote",
+    tab: "DshRemote (Test)",
     tab2fa: "2FA",
     tabApp: "App Pairing",
     tabBan: "Blacklist",

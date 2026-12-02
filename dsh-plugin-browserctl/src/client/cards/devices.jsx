@@ -27,13 +27,18 @@ function Inset({ title, meta, action, children }) {
   )
 }
 
-/* ---------- 分区内行(无框,细分隔线;首行无上边线) ---------- */
-function InRow({ first, children }) {
+/* ---------- 分区内行(无框,细分隔线;首行无上边线) ----------
+   hint=P-05 两段式确认的后果说明:占满整行、显示在动作按钮上方(见 styles.js) */
+function InRow({ first, hint, children }) {
   return (
     <div style={{
       display: 'flex', alignItems: 'center', gap: 8, padding: '8px 0',
+      flexWrap: hint ? 'wrap' : 'nowrap',
       borderTop: first ? 'none' : '1px solid var(--dsw-alias-border-l1, rgba(255,255,255,0.05))',
-    }}>{children}</div>
+    }}>
+      {hint ? <div className="dshBrowserCtlConfirmHint" role="alert">{hint}</div> : null}
+      {children}
+    </div>
   )
 }
 
@@ -47,6 +52,8 @@ export function DevicesSection({ t, reloadToken, onRefresh, disabled }) {
   const [banOk, setBanOk] = useState(true)
   // 两段式 armed 确认:'' 无 / 'all' 全部踢下线 / dev 单台踢出;2.6s 无二次点击自动复位
   const [kickConfirm, setKickConfirm] = useState('')
+  // P-05 拉黑也走两段式:第一次点击先给后果说明(封的是 IP),第二下才真正拉黑
+  const [banConfirm, setBanConfirm] = useState('')
   // 已封禁 IP 分区(迁自 BlacklistCard:同一条 browserctl_blacklist.json,只换挂载点)
   const [blackData, setBlackData] = useState(null)
   const [banAddOpen, setBanAddOpen] = useState(false)
@@ -159,6 +166,11 @@ export function DevicesSection({ t, reloadToken, onRefresh, disabled }) {
     const id = setTimeout(() => setKickConfirm(''), 2600)
     return () => clearTimeout(id)
   }, [kickConfirm])
+  useEffect(() => {
+    if (!banConfirm) return
+    const id = setTimeout(() => setBanConfirm(''), 2600)
+    return () => clearTimeout(id)
+  }, [banConfirm])
 
   // armed 确认目标键:单个 dev 或重复组 dev 数组 → 稳定字符串(两段式确认/忙碌态比对用)
   const kickTargetOf = dev => {
@@ -171,7 +183,7 @@ export function DevicesSection({ t, reloadToken, onRefresh, disabled }) {
     // dev 支持数组(P5 展示层归并的重复组):同机多会话整组逐台踢,不留漏网会话。
     const devs = Array.isArray(dev) ? dev : (dev ? [dev] : null)
     const target = kickTargetOf(dev)
-    if (kickConfirm !== target) { setKickConfirm(target); return }
+    if (kickConfirm !== target) { setBanConfirm(''); setKickConfirm(target); return }
     setKickConfirm('')
     setBusy(true)
     setKicking(target)
@@ -215,6 +227,10 @@ export function DevicesSection({ t, reloadToken, onRefresh, disabled }) {
 
   async function ban(dev, ip, name) {
     if (!dev && !ip) return
+    // P-05:第一次点击只进入确认态(按钮上方给一行后果说明),第二下才真正拉黑
+    const target = dev || ip || ''
+    if (banConfirm !== target) { setKickConfirm(''); setBanConfirm(target); return }
+    setBanConfirm('')
     setBusy(true)
     setBanning(dev || ip || '')
     setBanMsg('')
@@ -302,11 +318,19 @@ export function DevicesSection({ t, reloadToken, onRefresh, disabled }) {
       </Button>
     )
   }
-  const banBtn = (dev, ip, name) => (
-    <Button variant="ghost" size="sm" className="dshBrowserCtlBtnDangerSoft" disabled={anyBusy} onClick={() => ban(dev, ip, name)}>
-      {banning === (dev || ip || '') ? t('banBusy') : <>{Svg.shield} {t('banAddConfirm')}</>}
-    </Button>
-  )
+  // P-05:两段式确认的后果说明(仅 armed 时显示;同一时刻只允许一个动作处于确认态)
+  const kickHint = (dev) => (kickConfirm === kickTargetOf(dev) ? t('kickWarnDesc') : '')
+  const banKey = (dev, ip) => dev || ip || ''
+  const banHint = (dev, ip) => (banConfirm && banConfirm === banKey(dev, ip) ? t('banWarnDesc') : '')
+  const banBtn = (dev, ip, name) => {
+    const key = banKey(dev, ip)
+    const armed = !!banConfirm && banConfirm === key
+    return (
+      <Button variant="ghost" size="sm" className="dshBrowserCtlBtnDangerSoft" disabled={anyBusy} onClick={() => ban(dev, ip, name)}>
+        {banning === key ? t('banBusy') : (armed ? t('banOneConfirm') : <>{Svg.shield} {t('banAddConfirm')}</>)}
+      </Button>
+    )
+  }
 
   return (
     <div className="dshBrowserCtlCard" data-busy={anyBusy ? 'true' : 'false'}>
@@ -333,7 +357,7 @@ export function DevicesSection({ t, reloadToken, onRefresh, disabled }) {
             <div className="dshBrowserCtlDevEmpty">{t('noOnlineDevices')}</div>
           ) : (
             onlineRows.map((s, i) => (
-              <InRow key={s.dev} first={i === 0}>
+              <InRow key={s.dev} first={i === 0} hint={kickHint(s._dupDevs) || banHint(s.dev, s.ip)}>
                 <div className="dshBrowserCtlDevInfo">
                   <div className="dshBrowserCtlDevTop">
                     <span className="dshBrowserCtlDevPlatform" title={s.ua || ''}>{s.name || fmtPlatform(s.ua)}</span>
@@ -366,7 +390,7 @@ export function DevicesSection({ t, reloadToken, onRefresh, disabled }) {
           ) : (
             <div className="dshBrowserCtlDevBody" style={{ maxHeight: 180 }}>
               {historical.map((d, i) => (
-                <InRow key={d.key} first={i === 0}>
+                <InRow key={d.key} first={i === 0} hint={banHint(d.key, d.ip)}>
                   <div className="dshBrowserCtlDevInfo">
                     <div className="dshBrowserCtlDevTop">
                       <span className="dshBrowserCtlDevPlatform" title={d.ua || ''}>
@@ -453,7 +477,7 @@ export function DevicesSection({ t, reloadToken, onRefresh, disabled }) {
           ) : (
             <div className="dshBrowserCtlDevBody" style={{ maxHeight: 180 }}>
               {pairedRows.map((s, i) => (
-                <InRow key={s.dev} first={i === 0}>
+                <InRow key={s.dev} first={i === 0} hint={kickHint(s._dupDevs)}>
                   <div className="dshBrowserCtlDevInfo">
                     <div className="dshBrowserCtlDevTop">
                       <span className="dshBrowserCtlDevPlatform">{s.name || t('pairedTitle')}</span>

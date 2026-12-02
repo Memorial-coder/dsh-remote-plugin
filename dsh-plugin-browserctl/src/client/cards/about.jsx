@@ -44,8 +44,8 @@ export function AboutPanel({ t, onClose, initialResult, onDismissUpdate, onCheck
   const upToDate = !!(checkResult && checkResult.ok && !checkResult.hasUpdate)
   const notes = hasUpdate && Array.isArray(checkResult.notes) ? checkResult.notes : []
   const downloadUrl = hasUpdate ? (checkResult.downloadUrl || ABOUT_LINKS.app) : ABOUT_LINKS.app
-  // 一键自更新可见性:本地目录形态且非。下载按钮的主次随它切换:
-  // 有一键更新时下载是备用路径(描边 secondary);没有时(/包安装)下载就是主 CTA(白底 primary)
+  // 一键自更新可见性:本地目录形态且非测试副本。下载按钮的主次随它切换:
+  // 有一键更新时下载是备用路径(描边 secondary);没有时(测试副本/包安装)下载就是主 CTA(白底 primary)
   const canApplyOneClick = !!(hasUpdate && checkResult.install && checkResult.install.form === 'local' && !IS_TEST)
   return (
     <BaseModal t={t} title={t('about')} onClose={onClose} className="dshBrowserCtlPanelNested">
@@ -100,7 +100,7 @@ export function AboutPanel({ t, onClose, initialResult, onDismissUpdate, onCheck
               {hasUpdate && (
                 <>
                   <p className="dshBrowserCtlAboutUpdateFound">{t('updateFound').replace('{v}', checkResult.latest)}</p>
-                  {/* 一键自更新:仅本地目录(解压/link)形态,禁用(覆盖工作区会丢开发态) */}
+                  {/* 一键自更新:仅本地目录(解压/link)形态,测试副本禁用(覆盖工作区会丢开发态) */}
                   {canApplyOneClick && (
                     <UpdateApplyButton t={t} latest={String(checkResult.latest)} />
                   )}

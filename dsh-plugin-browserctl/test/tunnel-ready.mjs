@@ -78,9 +78,39 @@ r = tunnelReady()
 check('hard fail -> not ok', r.ok, false)
 check('hard fail -> not pending', r.tunnel.pending, false)
 
-// 6) tunnel_ok=true 就是就绪(不必再读日志)
-setup({ remote_port: 17090, frpc_pid: DEAD, tunnel_ok: true, tunnel_error: '' }, '')
-check('flag true -> ok', tunnelReady().ok, true)
+// 6) tunnel_ok=true 且没有反证 → 就绪(不必再读日志;frpc_pid 未记录时不追加要求)
+setup({ remote_port: 17090, frpc_pid: 0, tunnel_ok: true, tunnel_error: '' }, '')
+check('flag true (no pid evidence) -> ok', tunnelReady().ok, true)
+
+// 6a) tunnel_ok=true 且 frpc 进程确实活着 → 就绪
+setup({ remote_port: 17090, frpc_pid: LIVE, tunnel_ok: true, tunnel_error: '' }, '')
+check('flag true + live frpc -> ok', tunnelReady().ok, true)
+
+// 6b) 陈旧就绪(2026-12-02 用户现场):state 留着上次的 tunnel_ok=true,remote_port 是
+// 新端口,但日志最后成功的还是旧端口、frpc 与看门狗都没了 → 绝不能报就绪。否则横幅
+// 显示「隧道就绪」、「开始控制」按钮被隐藏,二维码区却报「端口不一致,请点开始控制」。
+setup({ remote_port: 15391, frpc_pid: DEAD, tunnel_ok: true, tunnel_error: '',
+        watchdog_pid: DEAD },
+      '2026/12/01 21:57:03 [dsh_web_20799] start proxy success\n')
+r = tunnelReady()
+check('stale port + no frpc/watchdog -> not ok', r.ok, false)
+check('stale port -> pending=false(没人会自愈)', r.tunnel.pending, false)
+check('stale port -> 报端口不一致', /端口不一致/.test(String(r.error)), true)
+
+// 6c) 同样的端口不一致,但看门狗活着 → 自愈链在跑:未就绪但 pending=true(前端自动重试)
+setup({ remote_port: 15391, frpc_pid: DEAD, tunnel_ok: true, tunnel_error: '',
+        watchdog_pid: LIVE },
+      '2026/12/01 21:57:03 [dsh_web_20799] start proxy success\n')
+r = tunnelReady()
+check('stale port + live watchdog -> not ok', r.ok, false)
+check('stale port + live watchdog -> pending', r.tunnel.pending, true)
+
+// 6d) state 记了 frpc_pid 但进程已死、看门狗也没了 → 未就绪且 pending=false
+setup({ remote_port: 17090, frpc_pid: DEAD, tunnel_ok: true, tunnel_error: '',
+        watchdog_pid: DEAD }, successLine)
+r = tunnelReady()
+check('dead frpc_pid + flag true -> not ok', r.ok, false)
+check('dead frpc_pid -> pending=false', r.tunnel.pending, false)
 
 // 7) 旧闸机(没有 tunnel_ok 字段)+ pid 活着 → 兼容判就绪
 setup({ remote_port: 17090, frpc_pid: LIVE }, successLine)

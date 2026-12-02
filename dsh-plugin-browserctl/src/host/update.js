@@ -1,0 +1,207 @@
+/**
+ * host/update.js — 检查更新 + 一键自更新(批次②a 自 src/index.js L108-130/161-219/
+ * 221-227/231-238/273-357 纯搬运):fetchLatestRelease/fetchJson/cmpVersion/splitNotes/
+ * detectInstallForm/isRuntimeArtifact/findPackageRoot/copyTreeInto/runProcessAsync。
+ * updateCheckCache/updateApplying 两个 let 只被 /update-check、/update-apply 路由读写,
+ * 留在路由所在文件(拆分计划§3:单模块内部 let 不跨模块)。
+ */
+import { spawn } from 'node:child_process'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync } from 'node:fs'
+import path from 'node:path'
+import {
+  GITHUB_RELEASE_API,
+  GITHUB_RELEASES_PAGE,
+  OFFICIAL_API_BASE,
+  PKG_ROOT,
+  PLUGIN_VERSION_API,
+  PLUGIN_ZIP_RE,
+} from './const.js'
+
+// 语义化版本比较:相等 0、a>b 正、a<b 负(容忍 'v' 前缀,按数字段逐段比)
+function cmpVersion(a, b) {
+  const pa = String(a || '').replace(/^v/i, '').split('.').map(x => Number(x) || 0)
+  const pb = String(b || '').replace(/^v/i, '').split('.').map(x => Number(x) || 0)
+  const n = Math.max(pa.length, pb.length)
+  for (let i = 0; i < n; i++) {
+    const d = (pa[i] || 0) - (pb[i] || 0)
+    if (d !== 0) return d
+  }
+  return 0
+}
+
+// 安装形态探测:插件真实路径落在 node_modules 里 = 包安装(npm/github `dsh plugin add`),
+// 否则 = 本地目录(link:/「选择本地目录」,即用户解压的文件夹)。两类用户更新方式不同:
+// 本地目录 → 下载新 zip 覆盖该目录后重启 DSH;包安装 → 重新执行安装命令。探测失败按本地目录兜底。
+function detectInstallForm() {
+  try {
+    const real = realpathSync(PKG_ROOT)
+    return { form: /[\\/]node_modules[\\/]/.test(real) ? 'package' : 'local', dir: real }
+  } catch {
+    return { form: 'local', dir: PKG_ROOT }
+  }
+}
+
+// 带超时的 GET JSON;非 2xx/超时抛错,由调用方决定降级
+async function fetchJson(url, ms, headers) {
+  const ctrl = new AbortController()
+  const timer = setTimeout(() => ctrl.abort(), ms)
+  try {
+    const r = await fetch(url, { signal: ctrl.signal, cache: 'no-store', headers: headers || undefined })
+    if (!r.ok) throw new Error('HTTP ' + r.status)
+    return await r.json()
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+// 更新说明长文本(官网 release_notes / GitHub body)→ 条目数组:只留 '- '/'* ' 开头的行,
+// 去前缀去空行(标题行「dsh-remote-plugin vX.Y.Z(日期)」丢弃,面板已有「发现新版本 v…」),封顶 20 条
+function splitNotes(text) {
+  return String(text || '')
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter((s) => /^[-*]\s+/.test(s))
+    .map((s) => s.replace(/^[-*]\s+/, '').trim())
+    .filter(Boolean)
+    .slice(0, 20)
+}
+
+// 拉最新插件版本:① 官网自动同步接口 → ② GitHub API。成功返回
+// { latest, downloadUrl, notes, source },两条源都失败返回 null(调用方回 ok:false)。
+async function fetchLatestRelease() {
+  const siteOrigin = new URL(OFFICIAL_API_BASE).origin
+  // ① 官网自动同步接口:{version, download_url(相对), website_download_url, release_notes, zips[]}
+  try {
+    const j = await fetchJson(PLUGIN_VERSION_API, 5000)
+    const latest = String((j && j.version) || '').trim()
+    if (latest) {
+      let du = String((j && (j.website_download_url || j.download_url)) || '')
+      const zipSize = Array.isArray(j && j.zips) && j.zips[0] ? Number(j.zips[0].size) || 0 : 0
+      if (!du && zipSize) du = String(j.zips[0].url || '')
+      if (du && du.startsWith('/')) du = siteOrigin + du
+      return { latest, downloadUrl: du, notes: splitNotes(j && j.release_notes), source: 'official-api', zipSize }
+    }
+  } catch {}
+  // ② GitHub API:{tag_name, html_url, body, assets[]};优先取 zip 资产直链,退回 releases 页
+  try {
+    const j = await fetchJson(GITHUB_RELEASE_API, 6000, {
+      'user-agent': 'dsh-plugin-browserctl-update-check',
+      accept: 'application/vnd.github+json',
+    })
+    const latest = String((j && j.tag_name) || '').replace(/^v/i, '').trim()
+    if (latest) {
+      let du = ''
+      const assets = Array.isArray(j && j.assets) ? j.assets : []
+      const zip = assets.find((a) => PLUGIN_ZIP_RE.test(String((a && a.name) || '')))
+      if (zip) du = String(zip.browser_download_url || '')
+      if (!du) du = GITHUB_RELEASES_PAGE
+      return { latest, downloadUrl: du, notes: splitNotes(j && j.body), source: 'github', zipSize: zip ? Number(zip.size) || 0 : 0 }
+    }
+  } catch {}
+  return null
+}
+
+// ---- 一键自更新(2026-11-23):仅限「本地目录」(解压/link)安装形态 --------------------
+// 流程:停隧道(释放 frpc.exe/browserctl.py 文件锁)→ 下载官网 zip(大小校验)→
+// Python zipfile 安全解包(逐条目防 zip-slip)→ 校验包根(版本一致+关键文件在)→
+// 逐文件覆盖进插件目录(运行态文件绝不覆盖,先写临时名再原子改名)→ 清理 → 回 restartRequired。
+// 三类拒绝:测试副本(覆盖工作区会丢开发态)、包安装(node_modules 用安装命令)、
+// git 仓库目录(自更新会弄脏 checkout,用 git pull / 发布工具)。
+// 注意:测试判据用 /-test$/ 后缀正则(与 client IS_TEST 同款),镜像改名脚本整串替换后依然成立。
+
+// 运行态文件白名单:除 browserctl.py 外,一切 browserctl_* 文件都是本机运行态/凭据/日志,
+// zip 里不该有;万一有(打包事故)也绝不覆盖,防止把用户状态/凭据冲掉
+function isRuntimeArtifact(basename) {
+  if (basename === 'browserctl.py') return false
+  if (/^browserctl_/i.test(basename)) return true
+  if (/^__pycache__$/i.test(basename)) return true
+  return false
+}
+
+// 在解包目录里定位插件包根:同时有 package.json 与 browserctl.py 的目录(最多下探 3 层,
+// 兼容「zip 根直出」与「仓库根/子目录」两种打包形态)
+function findPackageRoot(dir, depth) {
+  if (depth > 3) return null
+  try {
+    if (existsSync(path.join(dir, 'package.json')) && existsSync(path.join(dir, 'browserctl.py'))) return dir
+  } catch {}
+  try {
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      if (!e.isDirectory()) continue
+      const found = findPackageRoot(path.join(dir, e.name), depth + 1)
+      if (found) return found
+    }
+  } catch {}
+  return null
+}
+
+// 异步跑子进程并捕获输出(不阻塞 DSH 事件循环);超时 kill 并回 status -1
+function runProcessAsync(cmd, args, timeoutMs) {
+  return new Promise((resolve) => {
+    let done = false
+    let out = ''
+    const child = spawn(cmd, args, { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    const timer = setTimeout(() => {
+      if (done) return
+      done = true
+      try { child.kill() } catch {}
+      resolve({ status: -1, out: out + '\n[执行超时]' })
+    }, timeoutMs)
+    child.stdout.on('data', (c) => { out += String(c) })
+    child.stderr.on('data', (c) => { out += String(c) })
+    child.on('error', (e) => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      resolve({ status: -1, out: out + String((e && e.message) || e) })
+    })
+    child.on('exit', (code) => {
+      if (done) return
+      done = true
+      clearTimeout(timer)
+      resolve({ status: code, out })
+    })
+  })
+}
+
+// 把解包出的包根逐文件覆盖进当前插件目录。规则:
+//   - 运行态文件(isRuntimeArtifact)一律跳过,绝不覆盖;
+//   - 每个文件先写 <目标>.updating 再原子改名,避免被并发请求读到半截;
+//   - 被占用文件重试 3 次(每次隔 500ms),仍失败记入 errors(不中断其余文件)。
+async function copyTreeInto(srcDir, dstDir, result) {
+  let entries = []
+  try {
+    entries = readdirSync(srcDir, { withFileTypes: true })
+  } catch (e) {
+    result.errors.push({ file: srcDir, error: String((e && e.message) || e) })
+    return
+  }
+  for (const entry of entries) {
+    const s = path.join(srcDir, entry.name)
+    const d = path.join(dstDir, entry.name)
+    if (entry.isDirectory()) {
+      if (/^__pycache__$/i.test(entry.name)) continue
+      try { mkdirSync(d, { recursive: true }) } catch (e) { result.errors.push({ file: d, error: String((e && e.message) || e) }); continue }
+      await copyTreeInto(s, d, result)
+    } else if (entry.isFile()) {
+      if (isRuntimeArtifact(entry.name)) { result.skipped.push(entry.name); continue }
+      let ok = false
+      let lastErr = ''
+      for (let attempt = 0; attempt < 3 && !ok; attempt++) {
+        try {
+          copyFileSync(s, d + '.updating')
+          renameSync(d + '.updating', d)
+          ok = true
+        } catch (e) {
+          lastErr = String((e && e.message) || e)
+          try { rmSync(d + '.updating', { force: true }) } catch {}
+          await new Promise((r) => setTimeout(r, 500))
+        }
+      }
+      if (ok) result.copied++
+      else result.errors.push({ file: entry.name, error: lastErr })
+    }
+  }
+}
+
+export { cmpVersion, detectInstallForm, fetchJson, splitNotes, fetchLatestRelease, isRuntimeArtifact, findPackageRoot, runProcessAsync, copyTreeInto }

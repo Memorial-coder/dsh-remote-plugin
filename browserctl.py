@@ -3446,12 +3446,53 @@ def _tunnel_ready_or_reason():
         running = _last_success_port(_frpc_log_tail(max(0, _frpc_log_size() - 65536)))
         if running and int(running) != int(port):
             return False, ("隧道端口不一致(本机 frpc 注册的是 %d,服务器分配的应是 %d),\n"
-                           "请在面板重新点一次「开始控制」重建隧道" % (running, port))
+                           "请在面板点「重建隧道」重新拉起 frpc(自动修复失败时可用)"
+                           % (running, port))
         return True, ""
     pid = st.get("frpc_pid")
     if pid and not _pid_alive(pid):
         return False, "隧道进程已退出(frpc pid=%s),请点一次「开始控制」重建" % pid
     return True, ""
+
+
+def _tunnel_pending_now(st=None):
+    """隧道未就绪时,判「有没有东西正在自动修复它」。
+
+    pending=True  → 看门狗/frpc 还活着,属于自愈链在跑的瞬时态:插件前端应按 1.5s×30
+                    自动重试,不要立刻报死(报死会让用户以为必须再点一次按钮)。
+    pending=False → 看门狗和 frpc 都没了,没有任何组件会把它救活:插件立刻把错误原文
+                    显示出来并露出可点的动作(「重建隧道」),绝不让人对着转圈干等。
+
+    2026-12-02:此前配对端点失败只回 {"ok":false,"error":...},插件 useQr 判
+    retryable=false 把红字钉死,而横幅又按 state 快照显示「就绪」→ 用户既没有开始
+    按钮也没有自动重试,只能手动重启 DSH。现在把 pending 语义一起下发。
+    """
+    try:
+        st = st or read_state()
+    except Exception:
+        return False
+    for key in ("watchdog_pid", "frpc_pid"):
+        try:
+            pid = st.get(key)
+            if pid and _pid_alive(pid):
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def _pair_fail_payload(why):
+    """配对/长期配对端点失败时的统一载荷:错误原文 + tunnel 状态。
+
+    插件 host 半会把整个对象透传给面板(不再只挑 error),前端 useQr 据此
+    决定「自动重试」还是「把错误与重建按钮摆出来」。"""
+    try:
+        port = int((read_state() or {}).get("remote_port") or 0)
+    except Exception:
+        port = 0
+    return {"ok": False, "error": why,
+            "tunnel": {"ok": False, "error": why, "port": port,
+                       "pending": _tunnel_pending_now()}}
 
 
 # ---- 上游连接池(DSH keep-alive) ----
@@ -4218,8 +4259,7 @@ _THUMB_CACHE_MAX = 150
 _THUMB_LOCK = threading.Lock()
 _THUMB_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
 
-# 「取文件」在线预览(2026-12-02,对齐 DSH 原生 documentpreview):
-# 文本分页读取 / xlsx·docx·csv 结构化解析 / pdf.js 内嵌 viewer 的限额与资源目录。
+
 # 限额口径对齐 native(documentpreview/src/config.ts:excel maxBytes=16MB、
 # maxCells=250k),文本分页每页 1000 行由前端「加载更多」翻页。
 _TEXT_PAGE_LINES = 1000          # 每页行数
@@ -6200,19 +6240,23 @@ def _process_kicks():
         st["gate_kick_devs"] = []
         changed = True
     if seq != _kick_seq_seen:
-        _kick_seq_seen = seq
         with _gate_lock:
-            if twofa_off:
-                kicked_extra.extend(list(_sessions.keys()))
-            # 通知服务器清除全部设备 + 关闭设备历史条目(SSH 挪锁外)
-            for d in list(_sessions.keys()):
-                info = _sessions[d]
-                _device_close(_device_key({"dev": d, **info}))
-                ssh_pending.append(d)
-            _sessions.clear()
-        changed = True
-        kicked_any = True
-        _append_event("kick", "全部踢下线")
+            # 2026-12-02：锁内重读 seq。锁外读到的可能是 kick-all 落盘前的旧值，
+            # 拿旧值和内存里的新值比会误判成「又踢了一次」，把管理员刚恢复的会话清掉。
+            seq_now = int(read_state().get("gate_kick_seq", 0) or 0)
+            if seq_now > 0 and seq_now != _kick_seq_seen:
+                _kick_seq_seen = seq_now
+                if twofa_off:
+                    kicked_extra.extend(list(_sessions.keys()))
+                # 通知服务器清除全部设备 + 关闭设备历史条目(SSH 挪锁外)
+                for d in list(_sessions.keys()):
+                    info = _sessions[d]
+                    _device_close(_device_key({"dev": d, **info}))
+                    ssh_pending.append(d)
+                _sessions.clear()
+                changed = True
+                kicked_any = True
+                _append_event("kick", "全部踢下线")
     if kicked_extra:
         st["gate_kicked_devs"] = _cap_kicked([*(st.get("gate_kicked_devs") or []), *kicked_extra])
         changed = True
@@ -6318,6 +6362,7 @@ _usage = {
     "priceRev": 1,
 }
 _usage_query_cache = {}   # (start,end,rowsRev,priceRev) -> 聚合结果（容量受控）
+_usage_persist_rev = None  # 上次成功落盘时的 (rowsRev, priceRev)；相同即跳过重写
 _usage_records_cache = {} # (start,end,modelKey,rowsRev,priceRev) -> (排序后的行引用表, 生成时刻)
 _usage_price_cache = {}   # identityKey -> 解析结果（overrides/目录变化时整体失效）
 
@@ -6576,8 +6621,14 @@ def _usage_prune_locked():
 
 
 def _usage_persist():
+    global _usage_persist_rev
     with _usage_lock:
         _usage_prune_locked()
+        # 2026-12-02：内容没变就不重写。usage.json 现在 8.5 MB，原来每 90 秒无条件全量
+        # 序列化 + 落盘（dumps 还在锁内），用量越大越慢；用 rowsRev/priceRev 跳过空转。
+        rev = (int(_usage.get("rowsRev") or 0), int(_usage.get("priceRev") or 0))
+        if rev == _usage_persist_rev:
+            return
         payload = {
             "v": 1,
             "savedAt": int(time.time()),
@@ -6591,6 +6642,7 @@ def _usage_persist():
         text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
     try:
         _write_json_file_atomic(USAGE_DATA_FILE, text)
+        _usage_persist_rev = rev
     except Exception as e:
         print("[usage] 落盘失败(继续用内存态): %r" % (e,), flush=True)
 
@@ -8739,10 +8791,14 @@ class GateHandler(BaseHTTPRequestHandler):
             return True
         global _kick_seq_seen
         seq = st.get("gate_kick_seq", 0)
-        with _gate_lock:
-            if seq != _kick_seq_seen:
-                _kick_seq_seen = seq
-                _sessions.clear()
+        if seq != _kick_seq_seen:
+            with _gate_lock:
+                # 2026-12-02：锁内重读，理由同 sessions._process_kicks——锁外的 seq
+                # 可能是 kick-all 落盘前的旧值，会误判成新的一次踢人。
+                seq_now = int(read_state().get("gate_kick_seq", 0) or 0)
+                if seq_now > 0 and seq_now != _kick_seq_seen:
+                    _kick_seq_seen = seq_now
+                    _sessions.clear()
         dev = gate_check_cookie(self._gate_cookie_raw(), st["link_secret"])
         if dev is None:
             return False
@@ -9602,13 +9658,16 @@ class GateHandler(BaseHTTPRequestHandler):
     PAIR_PAGE = """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>DSH 远程助手 · 配对</title><style>
-body{margin:0;font-family:-apple-system,'Segoe UI','Microsoft YaHei',sans-serif;
+body{margin:0;padding:16px 0;box-sizing:border-box;font-family:-apple-system,'Segoe UI','Microsoft YaHei',sans-serif;
 background:#151517;color:#e7e9ee;display:flex;align-items:center;justify-content:center;min-height:100vh}
-.box{width:min(340px,92vw);padding:28px;border:1px solid #2a2c33;border-radius:14px;background:#1b1d22;text-align:center}
-h1{font-size:16px;margin:0 0 6px}p{color:#8b8f98;font-size:12px;margin:0 0 12px}
-a{display:inline-block;margin-top:8px;padding:10px 22px;border-radius:10px;background:#3d7eff;
-color:#fff;text-decoration:none;font-size:14px}
-</style></head><body><div class="box"><h1>%s</h1><p>%s</p>%s</div></body></html>"""
+.box{width:min(340px,92vw);padding:24px 22px;box-sizing:border-box;border:1px solid #2a2c33;border-radius:14px;background:#1b1d22;text-align:center}
+h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;line-height:1.65;margin:0 0 16px;word-break:break-word}
+.actions{display:flex;flex-direction:column;gap:10px}
+.btn{display:flex;align-items:center;justify-content:center;box-sizing:border-box;width:100%%;min-height:44px;padding:10px 16px;border-radius:10px;font-family:inherit;font-size:14px;line-height:1.3;text-decoration:none;cursor:pointer;border:1px solid transparent}
+.btn-primary{background:#3d7eff;color:#fff}
+.btn-secondary{background:#262932;color:#dfe3ea;border-color:#3a3f4b}
+.btn:active{opacity:.82}
+</style></head><body><div class="box"><h1 id="pairTitle">%s</h1><p id="pairDetail">%s</p>%s</div></body></html>"""
 
     def _is_loopback_call(self):
         """双门禁:本机直连(loopback)且未经 Nginx 隧道转发。
@@ -9729,7 +9788,9 @@ color:#fff;text-decoration:none;font-size:14px}
             try:
                 url = self._pair_url(grant, kind="long_pair")
             except SystemExit as e:
-                self._send_json(409, {"ok": False, "error": str(e)})
+                # 隧道类失败带上 tunnel 字段(2026-12-02):插件据此区分「自愈中,值得
+                # 等待」与「没人会修,直接把错误和重建按钮摆出来」,不再只凭错误文案猜。
+                self._send_json(409, _pair_fail_payload(str(e)))
                 return
             self._send_json(200, {"ok": True, "url": url,
                                   "ttl": LONG_PAIR_GRANT_TTL, "long": True,
@@ -9740,7 +9801,7 @@ color:#fff;text-decoration:none;font-size:14px}
         try:
             url = self._pair_url(grant, kind="pair")
         except SystemExit as e:
-            self._send_json(409, {"ok": False, "error": str(e)})
+            self._send_json(409, _pair_fail_payload(str(e)))
             return
         self._send_json(200, {"ok": True, "url": url,
                               "ttl": PAIR_GRANT_TTL, "uses": uses,
@@ -9919,10 +9980,14 @@ color:#fff;text-decoration:none;font-size:14px}
             inst_n = -1
         if inst_n == own:
             return False
+        # P-01:错实例页额外说明「码属于哪台电脑」,端口沿用 claim URL 里的 inst 与本机
+        # remote_port(都在本方法已有变量里,不新增 PAIR_PAGE 的 %s 占位符)。
+        # inst 来自 query,进 HTML 前转义,避免拒绝页被反射注入。
+        from html import escape as _html_escape
         self._claim_deny(403, "wrong_instance", "不是这台电脑的配对码",
-                         "这张码由另一台闸机实例(端口 %s)生成,本机是 %s。"
-                         "请回到要连接的那台电脑重新生成二维码,再扫一次。"
-                         % (inst_q, own))
+                         "这张码属于端口 %s 的电脑，请回到那台电脑重新生成。"
+                         "本机端口是 %s，不会接受这张码。"
+                         % (_html_escape(inst_q), own))
         return True
 
     def _mask_ip(self, ip):
@@ -9956,7 +10021,41 @@ color:#fff;text-decoration:none;font-size:14px}
                              (self.headers.get("User-Agent") or "")[:36]))
         except BaseException:
             pass
-        self._send(code, self.PAIR_PAGE % (title, detail, ""),
+        # P-01:第三个 %s 是 PAIR_PAGE 预留的动作槽(过期/已用/错实例共用)。
+        # 主按钮回官网重新登录;次按钮复制本页标题+说明。clipboard 不可用或被拒时
+        # 降级 document.execCommand('copy'),纯本地实现,不依赖任何外部资源。
+        actions = (
+            '<div class="actions">'
+            '<a class="btn btn-primary" href="https://remote.ymzcc.com/"'
+            ' target="_blank" rel="noopener">打开官网重新登录</a>'
+            '<button type="button" class="btn btn-secondary" id="pairCopyBtn"'
+            ' onclick="pairCopyNotice()">复制这段说明</button>'
+            '</div>'
+            '<script>'
+            'function pairCopyDone(ok){var b=document.getElementById("pairCopyBtn");'
+            'if(!b){return;}'
+            'b.textContent=ok?"已复制":"复制失败，请长按选择文字";'
+            'setTimeout(function(){b.textContent="复制这段说明";},2400);}'
+            'function pairCopyFallback(text){'
+            'try{var a=document.createElement("textarea");a.value=text;'
+            'a.setAttribute("readonly","");a.style.position="fixed";a.style.top="0";'
+            'a.style.left="0";a.style.opacity="0";document.body.appendChild(a);'
+            'a.select();a.setSelectionRange(0,text.length);'
+            'var ok=document.execCommand("copy");document.body.removeChild(a);'
+            'pairCopyDone(!!ok);}catch(e){pairCopyDone(false);}}'
+            'function pairCopyNotice(){'
+            'var t=document.getElementById("pairTitle"),'
+            'd=document.getElementById("pairDetail");'
+            'var text=((t?t.textContent:"")+"\\n\\n"+(d?d.textContent:"")).trim();'
+            'if(!text){return;}'
+            'if(navigator.clipboard&&navigator.clipboard.writeText){'
+            'navigator.clipboard.writeText(text).then('
+            'function(){pairCopyDone(true);},'
+            'function(){pairCopyFallback(text);});'
+            '}else{pairCopyFallback(text);}}'
+            '</script>'
+        )
+        self._send(code, self.PAIR_PAGE % (title, detail, actions),
                    headers=[("X-Gate-Claim-Err", err_code)])
 
     def _gate_claim_idem_pass(self, kind_hint, devid_q):
@@ -10949,10 +11048,11 @@ color:#fff;text-decoration:none;font-size:14px}
         except (ConnectionError, OSError):
             pass
 
+
+
     # ---- 取文件在线预览(2026-12-02,对齐 DSH 原生 documentpreview) ----
     # 与 /file 同一把锁(_gate_ok)+同一套安全闸(_resolve_download_by_path:
     # 凭据名单 + 敏感根拒绝,不过按「没找到」同口径 404)。预览只读,不落盘。
-
     def _preview_target(self):
         """预览端点共用的路径解析:query ?path= → 安全闸 → (Path,size,mtime) 或 None。"""
         from urllib.parse import urlsplit, parse_qs
@@ -11209,9 +11309,6 @@ color:#fff;text-decoration:none;font-size:14px}
         self._send(200, _PDFVIEW_HTML.replace("__PATH__", path_json),
                    "text/html; charset=utf-8",
                    headers=[("Cache-Control", "no-store")])
-
-
-
     # ---- 用量聚合端点（数据源 = DSH 本体 RPC，聚合引擎见 gate/usage.py）----
     # 与 files/list 同级同锁（_gate_ok 会话鉴权）；供手机端「主机状态 → 用量」页调用。
 
@@ -12144,6 +12241,9 @@ color:#fff;text-decoration:none;font-size:14px}
             return st
 
         update_state(_bump)
+        # 2FA 关闭时同样要吊销共享 dsh cookie（2026-12-02）：否则「清除所有授权」后，
+        # 带着旧 cookie 的设备下一次请求仍会被放行并自动重建 dev。
+        self._rotate_shared_dsh_cookie()
         _append_event("settings", "一键清除所有授权:会话 %d / 密钥 %d / 配对码 %d / 设备记录 %d"
                       % (n_sess, n_dev, n_grant, n_rec))
         self._send_json(200, {"ok": True, "sessions": n_sess, "devices": n_dev,
@@ -12217,6 +12317,31 @@ color:#fff;text-decoration:none;font-size:14px}
             "semantics": {str(k): v for k, v in sorted(GATE_SEMANTICS.items())},
         })
 
+    def _rotate_shared_dsh_cookie(self):
+        """重铸 state 里那张**全体共享**的 DSH Cookie（2026-12-02 安全修复）。
+
+        背景：2FA 关闭（新装默认态）时，`_gate_ok()` 只要「有 dev」或「带对了这张 dsh cookie」
+        之一就放行；而踢人/清授权从来不吊销它 → 被踢设备丢了 bc-gate 但 dsh cookie 还在，
+        下一次请求就放行并自动生成一个全新 dev，等于「踢了又自己复活」。
+        修法：2FA 关闭时，踢人/清授权顺手重铸 cookie_name/cookie_value，旧值立刻失效。
+        2FA 开启时不动它：那条路径的判据是 bc-gate + 设备密钥，重铸反而会打断正常面板。
+        """
+        try:
+            if gate_state().get("totp_enabled"):
+                return False
+        except Exception:
+            return False
+        try:
+            name, value, _payload = mint_cookie()
+        except Exception:
+            return False
+        try:
+            update_state(lambda s: {**s, "cookie_name": name, "cookie_value": value,
+                                    "cookie_expires": int(time.time() * 1000) + COOKIE_LIFETIME_DAYS * 86400_000})
+        except Exception:
+            return False
+        return True
+
     def _gate_kick_all(self):
         """全部踢下线:立即清空所有会话,但保留当前管理员(自己)。
         2FA 关闭时把其余设备记入"已踢"名单,防止它们重新登记。
@@ -12242,31 +12367,31 @@ color:#fff;text-decoration:none;font-size:14px}
             _sessions.clear()
             if admin_info:
                 _sessions[admin_dev] = admin_info
-            _kick_seq_seen = st["gate_kick_seq"]  # 标记已消费,管理员本人不被 seq 清除
+            # 2026-12-02 修:先把新 seq 落盘、再标记「已消费」,两步都在 _gate_lock 内完成。
+            # 原来落盘在 SSH 反注册之后(窗口最长 ~15s),并发请求/每 2s 的 housekeeping
+            # 会读到「磁盘旧 seq + 内存新值」→ 误判成又踢了一次,把管理员刚恢复的会话清掉。
+            # 2FA 开启/关闭都必须写已踢名单(2026-11-18 审计 P0「全部踢下线无效」的兜底)。
+            st["gate_kicked_devs"] = _cap_kicked([*(st.get("gate_kicked_devs") or []), *kicked_devs])
+            try:
+                update_state(lambda s: {**s,
+                                        "gate_kick_seq": st["gate_kick_seq"],
+                                        "gate_kicked_devs": st["gate_kicked_devs"]})
+            except Exception:
+                pass
+            _kick_seq_seen = st["gate_kick_seq"]  # 落盘之后才标记,管理员本人不被 seq 清除
         # 撤密钥必须在 _gate_lock 外:_device_revoke_key 会 _dump_devices,
         # 后者补 IP 归属地时要拿 _gate_lock,锁内调用=同线程自死锁。
         for d in kicked_devs:
             _device_revoke_key(d)
-        # 2FA 开启/关闭都必须写已踢名单:否则旧 cookie 在 2FA 开启时虽过不了
-        # gate_check_cookie,但 dev-bind 的 Cookie 自动恢复(已收紧)仍可能把它带回来;
-        # 名单是最后一道兜底(2026-11-18 审计 P0「全部踢下线无效」)。
-        st["gate_kicked_devs"] = _cap_kicked([*(st.get("gate_kicked_devs") or []), *kicked_devs])
         # 服务器注册表反注册(SSH)挪到锁外:失败只记日志,不影响本地踢出
         for d in ssh_pending:
             try:
                 _server_unregister_device(d)
             except BaseException:
                 pass
-        # 字段级写:只动 gate_kick_seq / gate_kicked_devs(kb/06 第 24 条),
-        # 不把 frpc_pid/tunnel_ok 等并发字段覆盖回旧快照
-        try:
-            update_state(lambda s: {**s,
-                                    "gate_kick_seq": st["gate_kick_seq"],
-                                    "gate_kicked_devs": st.get("gate_kicked_devs",
-                                                               s.get("gate_kicked_devs"))})
-        except Exception:
-            pass
         _dump_sessions()
+        # 2FA 关闭时顺手吊销那张全体共享的 dsh cookie，否则被踢设备下一次请求就复活。
+        self._rotate_shared_dsh_cookie()
         _append_event("kick", "全部踢下线(保留本管理员)")
         self._send_json(200, {"ok": True})
 
@@ -12676,12 +12801,17 @@ def gate_serve():
                 # 清理老旧会话:超过 10 分钟未收到心跳的设备自动移除
                 now = time.time()
                 stale = []
+                # 2026-12-02：原来在「每个设备」循环里调 gate_state()（= 每次读盘），
+                # 在线设备一多就是锁内 N 次磁盘 IO。这里挪到循环外只读一次。
+                try:
+                    keep_days = 30 * 86400 if gate_state().get("totp_enabled") else 600
+                except Exception:
+                    keep_days = 600
                 with _gate_lock:
                     for dev, info in list(_sessions.items()):
                         # 2FA 启用时保留 30 天(与 Cookie Max-Age 一致),
                         # 2FA 关闭时只保留 10 分钟(浏览器关后自动消失)
-                        max_age = 30 * 86400 if gate_state().get("totp_enabled") else 600
-                        if now - info.get("ts", info.get("since", now)) > max_age:
+                        if now - info.get("ts", info.get("since", now)) > keep_days:
                             stale.append(dev)
                     for d in stale:
                         info = _sessions.pop(d, None)
@@ -13464,6 +13594,12 @@ def cmd_watch():
                     need.append("frpc")
             if not need:
                 failures = 0  # 一切正常,复位退避
+                # fwd_pid 丢了/过期但端口确实由本副本闸机监听 → 顺手修正记录。
+                # 不修的话下一轮巡检仍判「fwd 死了」再拉一份,变成双闸机抢同一端口
+                # (2026-12-02 实测:state.fwd_pid 指向已被 stop 杀掉的旧 pid)。
+                _fp = int(st.get("fwd_pid") or 0)
+                if not (_fp and _pid_alive(_fp)):
+                    _adopt_listener_pid(FWD_PORT)
                 continue
             now = time.time()
             wait = backoff[min(failures, len(backoff) - 1)]
@@ -14322,20 +14458,67 @@ def _fwd_move_port(reason):
     return new_port
 
 
+def _listening_pid(port):
+    """谁在监听指定本地端口(Windows: netstat -ano)。取不到返回 0。
+
+    与 `_port_open` 同级但回答的是另一个问题:「这个端口通」不代表「state 里记的
+    进程还活着」——后者才是看门狗决定要不要再拉一份 fwd 的判据。"""
+    if os.name != "nt":
+        return 0
+    try:
+        out = _run_hidden(["netstat", "-ano", "-p", "tcp"],
+                          capture_output=True, text=True, errors="replace", timeout=10).stdout
+    except Exception:
+        return 0
+    want = ":%d" % int(port)
+    for line in (out or "").splitlines():
+        parts = line.split()
+        if len(parts) < 5 or parts[3].upper() != "LISTENING":
+            continue
+        if parts[1].endswith(want) and (parts[2] == "0.0.0.0:0" or parts[2].startswith("127.")):
+            try:
+                return int(parts[4])
+            except ValueError:
+                return 0
+    return 0
+
+
+def _adopt_listener_pid(port):
+    """把「端口上真实在监听本副本闸机」的 pid 写回 state.fwd_pid。
+
+    为什么必须修(2026-12-02 实测):stop/重建之后端口上跑着的是**新** fwd,而 state
+    的 fwd_pid 还指着已被杀掉的旧进程(本次现场:fwd_pid=14220 已死,实际监听者
+    是另一个 pid)。看门狗每 5s 巡一轮都判「fwd 死了」→ 再拉一份抢同一端口,两个
+    闸机同写一份 state,会话/踢人/端口身份全乱,面板间歇报「隧道未建立」。
+    只在该端口已经 `_gate_is_ours` 为真时调用,不会误认领别人的闸机。"""
+    lp = _listening_pid(port)
+    if not (lp and _pid_alive(lp)):
+        return 0
+    try:
+        update_state(lambda s: {**s, "fwd_pid": lp})
+        print("本地闸机 pid 记录已修正: %d" % lp, flush=True)
+    except Exception as e:
+        print("[警告] fwd_pid 修正失败: %r" % (e,), flush=True)
+    return lp
+
+
 def ensure_forwarder():
     global FWD_PORT
     # 已有转发器(pid 存活)则复用;避免仅凭端口误判(旧进程被杀后端口短暂未释放)
     state = read_state()
     pid = state.get("fwd_pid")
-    if pid and _pid_alive(pid):
+    if pid and _pid_alive(pid) and _port_open(FWD_PORT):
         print("本地转发器已在运行(pid=%d)" % pid)
         return
+    # pid 活着但端口没通 = 那个 pid 已被系统复用成别的进程(指针不是身份,见 owner 仲裁):
+    # 继续往下走,靠 _gate_is_ours 验明监听者后接管或重拉,绝不能凭 pid 直接返回。
     # (2026-11-08 双副本并存)pid 没了但端口开着:先验明监听者身份——只有「本副本
     # 的闸机」(管理令牌同一目录)才直接接管(pid 记账丢了但闸机还活着);别人的
     # 监听者走下面的换端口。以前这里只看端口,曾把镜像副本的闸机当成自己的
     # 转发器:pid 50568 早死了、3080 上跑的是别人,配对/踢人全打到别人闸机。
     if _port_open(FWD_PORT) and _gate_is_ours(FWD_PORT):
-        print("本地闸机已在运行(端口 %d,pid 记录丢失,复用)" % FWD_PORT)
+        print("本地闸机已在运行(端口 %d,pid 记录丢失,复用)" % FWD_PORT, flush=True)
+        _adopt_listener_pid(FWD_PORT)
         return
     # 端口被占但 fwd_pid 已死:旧进程刚被杀,等端口释放(最多 ~3s)再接管
     for _ in range(10):
@@ -14347,24 +14530,53 @@ def ensure_forwarder():
         # 换下一个空闲端口继续,而不是报「稍后重试」——别人不腾端口,重试永远失败。
         _fwd_move_port("端口 %d 被其它程序/另一份插件的闸机占用" % FWD_PORT)
     p = spawn_detached([sys.executable, str(Path(__file__).resolve()), "fwd"], FWD_LOG)
-    # 探活:冷启动(首次 import / 杀软扫描)可能偏慢,重试最多 ~10s,不依赖单次窗口。
-    # (2026-11-08)「端口通了」不再直接算成功:绑定竞态下可能是别人抢走了刚挑好的
-    # 端口(2026-11-08 实测:本副本 fwd 与镜像 fwd 同秒启动,镜像抢到 3080,本副本
-    # 子进程「闸机端口已被在运行实例占用,本副本退出」,而这里只看端口照样报
-    # 「本地转发器已启动」)——必须带本副本令牌验明监听者,失败就换端口重来。
+    # 探活:冷启动(首次 import / 杀软扫描 / 端口释放 / 全局 ACL 收紧)可能偏慢,不能只给
+    # 一次 10s 窗口。2026-12-02 实测:DSH 刚启动时本副本 fwd 冷启动耗时 31s,旧窗口
+    # (16×0.6s≈9.6s)提前判死 → cmd_start 在 ensure_forwarder 直接 SystemExit →
+    # ensure_tunnel / ensure_watchdog 全都没跑 → frpc 与看门狗双双缺席,只剩一个
+    # 后来才绑上端口的 fwd 和昨天残留的 state.tunnel_ok=true(「假就绪」死锁)。
+    # 现在改为按截止时间判(默认 45s,可用 BC_FWD_PROBE_SEC 覆盖),并区分三种情况:
+    #   端口通且是本副本 → 成功;
+    #   端口通但不是本副本 → 绑定竞态输了,换端口重拉(最多 3 次);
+    #   子进程已退出且端口没起来 → 立刻失败(等下去也没人绑),带上 fwd 日志尾部原因。
+    # (2026-11-08)「端口通了」不再直接算成功:必须带本副本令牌验明监听者。
+    probe_sec = 45.0
+    try:
+        probe_sec = max(5.0, float(os.environ.get("BC_FWD_PROBE_SEC") or 45))
+    except (TypeError, ValueError):
+        probe_sec = 45.0
+    deadline = time.time() + probe_sec
     ok = False
-    for _ in range(16):
+    moves = 0
+    last_reason = ""
+    while time.time() < deadline:
         time.sleep(0.6)
         if not _port_open(FWD_PORT):
+            # 子进程已经退出且端口始终没起来:再等也不会自愈,立刻给出原因
+            if p.poll() is not None:
+                last_reason = "fwd 进程已退出(退出码 %s),端口 %d 未监听" % (p.returncode, FWD_PORT)
+                break
             continue
         if _gate_is_ours(FWD_PORT):
             ok = True
             break
         # 端口通了但监听者不是本副本:绑定竞态输了,换下一个空闲端口再拉一份
+        moves += 1
+        if moves > 3:
+            last_reason = "连续 4 个候选端口都被其它进程抢先绑定"
+            break
         _fwd_move_port("端口 %d 被其它进程抢先绑定(绑定竞态)" % FWD_PORT)
         p = spawn_detached([sys.executable, str(Path(__file__).resolve()), "fwd"], FWD_LOG)
     if not ok:
-        raise SystemExit("转发器启动失败,详见 %s" % FWD_LOG)
+        # 把 fwd 日志尾部一并给出:常见是端口被抢、ACL 拒写、Python 解释器起不来
+        tail = ""
+        try:
+            tail = (FWD_LOG).read_text(encoding="utf-8", errors="replace")[-1200:].strip()
+        except OSError:
+            tail = ""
+        raise SystemExit("转发器启动失败(error=%s, 等待 %.0fs),详见 %s%s"
+                         % (last_reason or "端口 %d 在时限内未就绪" % FWD_PORT, probe_sec, FWD_LOG,
+                            ("\n— fwd 日志尾部 —\n" + tail) if tail else ""))
     print("本地转发器已启动(pid=%d)" % p.pid)
     # 字段级写:只落 fwd_pid(kb/06 第 24 条),不回写旧快照
     update_state(lambda s: {**s, "fwd_pid": p.pid})
@@ -14887,15 +15099,26 @@ def upload_bootstrap(remote_port=REMOTE_PORT):
 
 # ---------------- 状态与入口 ----------------
 
+# 最近一次 read_state 是否「文件存在但解析失败」。写入方据此 fail-closed：
+# 拿空快照去 update_state/write_state 会把 link_secret/totp_secret/cookie 整份写没，
+# 而 totp_secret 不可恢复（kb/06 #40 只修了 mutator 返回非 dict，读侧这一半 2026-12-02 补）。
+_state_read_error = False
+
+
 def read_state():
     # 解析失败多为外部非原子写(如脚本 Set-Content)的瞬时半截文件:
     # 稍等重试,避免看门狗/ensure 读到 {} 后把 state 覆盖成残缺 dict。
+    global _state_read_error
+    _state_read_error = False
     if STATE.exists():
         for _ in range(5):
             try:
                 return json.loads(STATE.read_text(encoding="utf-8"))
             except Exception:
                 time.sleep(0.15)
+        _state_read_error = True
+        print("[错误] state 文件存在但解析失败(已重试 5 次):本次按空状态处理,但拒绝任何写盘",
+              flush=True)
     return {}
 
 
@@ -14926,6 +15149,12 @@ def _write_json_file_atomic(path, payload):
                 time.sleep(0.15 * (attempt + 1))
     except OSError as e:
         last = e
+    # 退化直写前先留一份现场：万一写到一半断电/被杀，至少还能人工恢复（2026-12-02）
+    try:
+        if path.exists() and path.stat().st_size > 0:
+            path.with_suffix(".json.badbak").write_bytes(path.read_bytes())
+    except OSError:
+        pass
     try:
         with open(path, "w", encoding="utf-8") as f:
             f.write(payload)
@@ -14959,9 +15188,13 @@ def write_state(st):
     不会回头触发 write_state,无递归/死锁风险;失败经 _perm_warned 只告警一次。
     """
     payload = json.dumps(st, ensure_ascii=False, indent=2)
+    if _state_read_error:
+        print("[错误] 检测到 state 读失败:拒绝 write_state 整份写入(fail-closed)", flush=True)
+        return False
     with state_lock():
         _write_json_file_atomic(STATE, payload)
     harden_file_perms(STATE)
+    return True
 
 
 def update_state(mutator):
@@ -14969,6 +15202,9 @@ def update_state(mutator):
     写盘完成后同样收紧一次 ACL(理由见 write_state)。"""
     with state_lock():
         st = read_state()
+        if _state_read_error:
+            print("[错误] state 读失败:拒绝 update_state 写入(fail-closed,保住凭据)", flush=True)
+            return st
         out = mutator(st) or st
         # 防呆(2026-11-18):mutator 返回真值但不是 dict(如误写 x.setdefault(...)
         # 返回了字符串)时,整个 state 文件会被一个标量毁掉、全站 500。宁可丢弃
@@ -15078,12 +15314,26 @@ def cmd_start(force=False):
         _select_fwd_port()   # 3080 被占就顺延,并把结果传给 fwd/watch
         port = detect_port()
         print("DSH Web 端口: %d" % port)
-        ensure_forwarder()
-        tunnel_err = None
+        fwd_err = None
         try:
-            ensure_tunnel()
+            ensure_forwarder()
         except SystemExit as e:
-            tunnel_err = e
+            # 闸机没起来也要继续往下走:看门狗是唯一能在「用户不再点按钮」的情况下
+            # 把 fwd/frpc 重新拉起来的组件。2026-12-02 实测:冷启动 fwd 绑端口花了 31s,
+            # 旧探活窗口 9.6s 提前判死并在这里直接 SystemExit → ensure_tunnel 与
+            # ensure_watchdog 全都没跑,frpc/看门狗双双缺席而 state.tunnel_ok 仍是昨天
+            # 的 true → 面板横幅「隧道就绪」、二维码报「端口不一致,请点开始控制」,
+            # 而「开始控制」按钮因横幅口径被隐藏,只能手动重启 DSH 才修好。
+            # 现在:失败先记下,仍然拉起看门狗(它按退避重拉 fwd/frpc),最后再报错。
+            fwd_err = e
+            print("[警告] 本地闸机启动失败,继续拉起看门狗自愈: %s"
+                  % (str(e) or "转发器启动失败").splitlines()[0][:240], flush=True)
+        tunnel_err = None
+        if fwd_err is None:
+            try:
+                ensure_tunnel()
+            except SystemExit as e:
+                tunnel_err = e
         # 隧道失败也要把看门狗拉起来:它会按退避继续重连,不必等用户再点一次按钮。
         try:
             ensure_watchdog()
@@ -15091,6 +15341,8 @@ def cmd_start(force=False):
             raise
         except Exception as e:  # noqa: BLE001
             print("[警告] 看门狗启动失败: %r" % e, flush=True)
+        if fwd_err is not None:
+            raise fwd_err
         if tunnel_err is not None:
             raise tunnel_err
         name, value, payload = mint_cookie()

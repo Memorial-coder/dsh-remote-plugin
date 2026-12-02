@@ -4,7 +4,7 @@
 
 import { useState, useEffect, useRef } from 'react'
 import { IS_TEST, lsGet, lsSet, msgIsSeen, API_P, VERSION, ABOUT_LINKS, STAR_ASK_KEY } from './const.js'
-import { useQr, useCountdown } from './hooks.js'
+import { useQr, useCountdown, useCtlStatus } from './hooks.js'
 import { Svg } from './icons.jsx'
 import { Button, BaseModal, MODAL_Z_PROMPT, MODAL_STACK } from './ui.jsx'
 import { Tooltip, IconCloseOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -53,6 +53,9 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   // 提权按钮只在失败之后出现,点击才弹 UAC,绝不在启动时自动弹。
   const [canElevate, setCanElevate] = useState(false)
   const [elevNeed, setElevNeed] = useState('')
+  // 「修复杀软拦截」入口是否可用(Windows + kit 里真有 fix-antivirus.ps1)。
+  // 旧 host 半的 /api/config 不带这个字段 → 保持 false,按钮不出现(向后兼容)。
+  const [canFixAv, setCanFixAv] = useState(false)
   // 顶栏账号按钮的登录态(登录后显示邮箱)
   const [acctMe, setAcctMe] = useState(null)
   // 顶栏「通知中心」:消息列表 + 登录态 + 服务端未读数(未登录未读走本地水位)
@@ -76,11 +79,11 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   // B2 头部收敛:「设置」弹层三分区(通用配置/关于与更新/协议与隐私)的开关 + 协议文档态
   const [settingsOpen, setSettingsOpen] = useState(false)
   const [legalDoc, setLegalDoc] = useState(null)
-  // 底部「求 star」条是否已关掉(2026-11-29):初始态读 localStorage,关掉即永久隐藏;
-  // 想让它回来清掉 STAR_ASK_KEY 即可。追加在 hook 链尾,不动 hook#3=tab 契约。
+  // 底部「求 star」条是否已关掉(2026-11-29 用户要求):初始态读 localStorage,
+  // 关掉即永久隐藏;想让它回来清掉 STAR_ASK_KEY 即可。追加在 hook 链尾,不动 hook#3=tab。
   const [starAskClosed, setStarAskClosed] = useState(() => lsGet(STAR_ASK_KEY) === '1')
   // 插件有新版本 → 弹提示弹窗(与「未登录提示」同款居中面板,不是横幅)
-  // 不弹:清单版本永远 ≥ 正式版,对测试版弹「更新到正式版」是误导
+  // 测试副本不弹:清单版本永远 ≥ 正式版,对测试版弹「更新到正式版」是误导
   const pluginUpdPrompt = !!(pluginUpdatePending && open && !IS_TEST
     && (!updateInfo || updPromptClosed !== String(updateInfo.latest)))
   const pluginUpdNotes = (updateInfo && Array.isArray(updateInfo.notes) ? updateInfo.notes : []).slice(0, 3)
@@ -93,6 +96,8 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   }
   const panel = useRef(null)
   const bellRef = useRef(null) // 通知中心铃铛锚点:下拉弹层按它实测坐标做 fixed 定位
+  // 本次打开面板已自动「重建隧道」次数(防风暴:最多自动一次,其余靠手动按钮)
+  const healTriedRef = useRef(0)
   const { data, error, expiresAt, status, retrying } = useQr(open, reloadToken, uses)
   const left = useCountdown(expiresAt)
   const run = async (label, fn) => {
@@ -135,7 +140,7 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
     : (msgData.messages || []).filter(m => !msgIsSeen(m)).length
   const msgShowDot = !msgPopOpen && msgUnreadCount > 0
   // 页面加载即查一次新版本(不等开面板):让「关于」按钮红点开箱可亮。
-  // 同样检查(红点有意义);自动「弹窗」仍仅正式版(见 pluginUpdPrompt 的 !IS_TEST)。
+  // 测试副本同样检查(红点有意义);自动「弹窗」仍仅正式版(见 pluginUpdPrompt 的 !IS_TEST)。
   useEffect(() => {
     let cancelled = false
     fetch(API_P + '/browserctl/api/update-check', { cache: 'no-store' })
@@ -161,6 +166,7 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
       .then(r => r.json().then(j => {
         if (j && j.mode) setCfgMode(j.mode)
         if (j && typeof j.canElevate === 'boolean') setCanElevate(j.canElevate)
+        if (j && typeof j.canFixAv === 'boolean') setCanFixAv(j.canFixAv)
       }).catch(() => {}))
       .catch(() => {})
   }, [open])
@@ -263,6 +269,92 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
     if (still) setStartErr(t('elevateStopHint'))
     await new Promise(r => setTimeout(r, 200))
     setReloadToken(x => x + 1)
+  })
+  // 「重建隧道」(2026-12-02 用户反馈):二维码区报「隧道端口不一致…请点一次开始控制」时,
+  // 横幅按 state 快照仍显示「就绪」、动作条只剩「停止控制」——用户无从下手,只能干等。
+  // 这里把修复动作直接放进错误现场:停止(清掉半启动态)→ ensure 重新 claim 端口并拉起
+  // frpc/看门狗 → 轮询就绪 → 重载二维码。典型诱因:start 半途被打断(冷启动杀软拖慢闸机、
+  // ensure_forwarder 探活超时后 start 整支退出),frpc/看门狗没起而 state.tunnel_ok 还是旧 true。
+  // 自动触发见下方自愈 effect(最多一次);失败后按钮保留,可反复手动点。
+  // 拆成「核心」+「按钮壳」:修复杀软拦截之后也要复用同一套重建流程(见 fixAvChain)。
+  const rebuildTunnel = async () => {
+    healTriedRef.current += 1
+    // 1) 先显式停一次:确保「fwd 活着但 frpc/看门狗没了」的半启动态被真正清掉,
+    //    否则 ensure 的幂等门禁(闸机端口实连)可能走复用分支什么都不重建
+    try { await fetch(API_P + '/browserctl/api/stop', { cache: 'no-store' }) } catch {}
+    // stop 是分离进程,必须等闸机端口真正关闭(与 stopChain 同口径,12s 上限)
+    const stopDl = Date.now() + 12000
+    for (;;) {
+      let fwd = true
+      try {
+        const j = await fetch(API_P + '/browserctl/api/status', { cache: 'no-store' }).then(r => r.json())
+        fwd = !!j.forwarder
+      } catch { fwd = false }
+      if (!fwd || Date.now() >= stopDl) break
+      await new Promise(r => setTimeout(r, 300))
+    }
+    // 2) ensure 全量重建(与 startChain 同口径:最多 3 次;冷启动 fwd 绑端口可能要 30s+)
+    //    注意:ensure 返回 503 不代表真失败——旧 host 半的等待窗口(15s)比闸机冷启动
+    //    短,它会先回失败而闸机仍在正常起来。所以这里只记录原因,是否失败由第 3 步的
+    //    /api/status 实探决定(与横幅同源)。
+    let lastErr = ''
+    let ensureRejected = ''
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        const r = await fetch(API_P + '/browserctl/api/ensure', { cache: 'no-store' })
+        const j = await r.json().catch(() => ({}))
+        if (j && (j.ok || j.pending)) { lastErr = ''; break }
+        ensureRejected = (j && j.error) || ('HTTP ' + r.status)
+      } catch (e) {
+        ensureRejected = String((e && e.message) || e)
+      }
+      if (attempt < 3) await new Promise(r => setTimeout(r, 1500))
+    }
+    if (ensureRejected) lastErr = ensureRejected
+    // 3) 轮询就绪(与横幅同源 /api/status,最大 60s):就绪即清掉之前的失败结论
+    {
+      const dl = Date.now() + 60000
+      let ready = false
+      while (Date.now() < dl) {
+        try {
+          const j = await fetch(API_P + '/browserctl/api/status', { cache: 'no-store' }).then(r => r.json())
+          const tun = j.tunnel
+          if (j.forwarder && (!tun || tun.ok !== false)) { ready = true; break }
+          if (j.startError) { lastErr = String(j.startError); break }
+        } catch {}
+        await new Promise(r => setTimeout(r, 400))
+      }
+      if (ready) lastErr = ''
+      else if (!lastErr) lastErr = t('startTimeout')
+    }
+    setStartErr(lastErr)
+    // 失败时把提权/杀软修复入口一并放出来(与 startChain 同口径):否则「重建隧道」
+    // 失败后只有红字,用户还是不知道下一步能点谁。
+    if (lastErr) setElevNeed('start')
+    await new Promise(r => setTimeout(r, 400))
+    setReloadToken(x => x + 1)
+  }
+  const rebuildChain = () => run('rebuild', rebuildTunnel)
+  // 「修复杀软拦截」(2026-12-02 用户反馈):以管理员身份跑 kit 的 fix-antivirus.ps1
+  // (解除 MOTW / 加排除项 / 验证 frpc.exe),完成后自动重建隧道。UAC 由 Windows 弹。
+  const fixAvChain = () => run('avfix', async () => {
+    let msg = ''
+    try {
+      const r = await fetch(API_P + '/browserctl/api/fix-av', { cache: 'no-store' })
+      const j = await r.json().catch(() => ({}))
+      if (!j || !j.ok) msg = (j && j.error) || ('HTTP ' + r.status)
+    } catch (e) {
+      msg = String((e && e.message) || e)
+    }
+    if (msg) {
+      // 取消/失败:只显示原因,不继续重建(否则会把「脚本没跑」误报成「隧道起不来」)
+      setStartErr(msg)
+      await new Promise(r2 => setTimeout(r2, 300))
+      setReloadToken(x => x + 1)
+      return
+    }
+    setStartErr('')
+    await rebuildTunnel()
   })
   // 「打开面板」:不能直接 window.open(data.panel)。裸面板 URL 在闸机侧是
   // 「裸 URL 一律拒绝」(2026-11-07 安全策略:2FA 关时也必须已配对)——浏览器拿到的是
@@ -378,6 +470,52 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
     const id = setTimeout(() => setStopConfirm(false), 2600)
     return () => clearTimeout(id)
   }, [stopConfirm])
+  // 隧道实时状态(追加链尾,不动 hook#3=tab 契约):横幅与「开始/停止控制」按钮的
+  // 唯一判据。useQr 的 data 是「最后一次配对码请求」的快照,闸机死后不更新;
+  // useCtlStatus 每 5s 实探 /api/status,两处判定从此同源(2026-11-29 用户反馈:
+  // 「明明显示正在控制了,却显示未开启,这两个好像判定不一样」)。
+  const ctl = useCtlStatus(open, reloadToken)
+  // ctl===null(首拍未到)时退回旧 data 口径,避免开面板瞬间闪烁
+  const ctlFwd = !!(ctl && ctl.forwarder)
+  const ctlReady = !!(ctl && ctl.forwarder && ctl.tunnelOk)
+  const ctlBuilding = !!(ctl && ctl.forwarder && !ctl.tunnelOk)
+  const ctlDown = !!(ctl && !ctl.forwarder)
+  // P-07:隧道建立中(forwarder 已起、tunnel 未就绪)不再给「开始控制」,
+  // 只保留「停止控制」作为取消,避免开始/停止同时出现让人重复点或误停。
+  const showStart = ctl ? (!ctlReady && !ctlBuilding) : !data
+  const showStop = ctl ? ctlFwd : !!data
+  // 「重建隧道」的显隐(2026-12-02):只在「闸机在跑但隧道没通」或「二维码接口报隧道类错误」
+  // 时出现——这正是「开始控制已隐藏、只剩停止控制」的死锁现场。纯停止态(fwd 没在跑、
+  // 也没错误)不显示,避免与「开始控制」重复。
+  const showRebuild = !!(
+    (ctl && ctlFwd && !ctlReady)
+    || (startErr && !busy)
+    || (error && (!ctl || ctlFwd))
+  )
+  // 失败原因看起来像「杀软/权限拦截」→ 直接露出「修复杀软拦截」按钮,不用等用户
+  // 自己从文案里读出来去 kit 目录双击 .bat。判定覆盖中英文两种主机文案。
+  const avLikely = !!(canFixAv && /杀软|杀毒|Defender|PUA|WinError\s*5|拒绝访问|Access is denied|受保护|权限/i
+    .test(String(startErr || '')))
+  // 隧道类错误自动自愈(2026-12-02):闸机拒绝出码时 host 的 502 若不带 tunnel 字段,
+  // useQr 判 retryable=false 红字钉死;而横幅按 state 快照往往还是「就绪」——
+  // 即「错误说去点开始控制、按钮却只有停止控制」的死锁。检测到隧道类文案就自动重建
+  // 一次(整个面板打开期间最多一次,防风暴)。
+  // 约束(别把正常的启动过程打断):
+  //   · 只在「闸机确实在跑(ctlFwd)」时出手——闸机没跑说明这是首次启动/已停止,
+  //     「开始控制」按钮就在眼前,不该由面板擅自拉起;
+  //   · 闸机正在自愈(ctl.tunnelPending)或本面板正在启动(start/rebuild)时不出手,
+  //     避免和看门狗/正在跑的 ensure 互踢;
+  //   · 其余情况由用户手点「重建隧道」。
+  const TUNNEL_ERR_RE = /隧道端口不一致|隧道进程已退出|隧道未连通|隧道未建立|闸机未运行|无法连接浏览器控制闸机/
+  useEffect(() => {
+    if (!open) { healTriedRef.current = 0; return }
+    if (!error || busy) return
+    if (!ctl || !ctl.forwarder) return
+    if (ctl.tunnelPending) return
+    if (!TUNNEL_ERR_RE.test(String(error))) return
+    if (healTriedRef.current >= 1) return
+    rebuildChain()
+  }, [open, error, ctl, busy])
 
   const gating = !!busy
   // B2 信息架构:7 tab→5 tab(连接/设备/安全/通知/排障)。
@@ -403,7 +541,7 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
           {busy && (
             <span style={{ fontSize: 11.5, color: 'var(--dsw-alias-label-tertiary,#8b8f98)', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
               <span className="dshBrowserCtlSpinner" aria-hidden="true" />
-              {busy === 'start' ? t('starting') : busy === 'stop' ? t('stopping') : t('refresh') + '…'}
+              {busy === 'start' ? t('starting') : busy === 'rebuild' ? t('tunnelRebuilding') : busy === 'stop' ? t('stopping') : t('refresh') + '…'}
             </span>
           )}
           <Tooltip label={acctMe ? (acctMe.email || t('configAcctTitle')) : t('aboutAccount')}>
@@ -421,9 +559,9 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
               </span>
             </Button>
           </Tooltip>
-          {/* 独立 GitHub 按钮(2026-11-29):把藏在「关于」里的仓库链接提到头部右上角,
-              一眼可见一键可达。地址与 AboutPanel 共用 ABOUT_LINKS.github,不新增第二份;
-              新标签页打开,不打断面板。 */}
+          {/* 独立 GitHub 按钮(2026-11-29 用户要求):把藏在「关于」里的仓库链接提到
+              头部右上角,一眼可见、一键可达。地址与 AboutPanel 共用 ABOUT_LINKS.github,
+              不新增第二份地址;新标签页打开,不打断面板。 */}
           <Tooltip label={t('githubRepo')}>
             <Button
               variant="ghost"
@@ -478,12 +616,30 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
         </header>
         <div
           className="dshBrowserCtlStatus"
-          data-ok={data ? (data.forwarder === false ? 'wait' : 'true') : (busy === 'start' || retrying ? 'wait' : (error ? 'false' : 'wait'))}
+          data-ok={(busy === 'start' || busy === 'rebuild' || (retrying && !ctlDown) || (ctlBuilding && ctl.tunnelPending))
+            ? 'wait'
+            : ((ctl ? ctlReady : !!data) ? 'true' : 'false')}
         >
-          {data
-            ? (data.forwarder === false ? t('statusTunnelStarting') : t('statusReady'))
-            : (busy === 'start' ? t('starting') : (retrying ? t('statusTunnelBuilding') : (error ? t('statusNoSecret') : t('statusLoading'))))}
-          {error && busy !== 'start' && !retrying ? <span title={error} style={{ opacity: 0.8, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{error}</span> : null}
+          {busy === 'start'
+            ? t('starting')
+            : busy === 'rebuild'
+              ? t('tunnelRebuilding')
+              : ctl
+              ? (ctlReady
+                ? t('statusReady')
+                : ctlBuilding
+                  ? t('statusTunnelStartingNow')
+                  : t('statusNoSecret'))
+              : (retrying
+                ? t('statusTunnelBuilding')
+                : (error ? t('statusNoSecret') : (data ? t('statusReady') : t('statusLoading'))))}
+          {/* 细节错误:闸机在跑但 frp 未连且不在自愈(卡住)时显示 tunnel_error;
+              首拍未到时维持旧行为显示 useQr 的 error。自愈中(pending)不钉红字。 */}
+          {(ctl
+            ? (ctlBuilding && !ctl.tunnelPending ? (ctl.tunnelError || '') : '')
+            : (error && busy !== 'start' && !retrying ? error : ''))
+            ? <span title={ctl ? (ctl.tunnelError || '') : error} style={{ opacity: 0.8, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{ctl ? (ctl.tunnelError || '') : error}</span>
+            : null}
         </div>
         <div className="dshBrowserCtlTabs">
           {TABS.map(tb => (
@@ -534,10 +690,14 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
                   {pairSeg === 'temp' ? (
                     data && data.svg ? (
                       cfgMode === 'official' && !acctMe ? (
-                        <div className="dshBrowserCtlQrBox" style={{ height: 128, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+                        <div className="dshBrowserCtlQrBox" style={{ height: 128, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
                           <span style={{ color: '#666', fontSize: 12, padding: '0 14px', textAlign: 'center' }}>
                             {t('loginRequiredDesc')}
                           </span>
+                          {/* P-02:文案说「点击下方按钮」就必须真的有按钮,点击直达登录弹窗 */}
+                          <Button variant="primary" size="sm" onClick={() => setAccountOpen(true)}>
+                            {t('loginOfficialAccount')}
+                          </Button>
                         </div>
                       ) : (
                       <div>
@@ -566,16 +726,16 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
                       )
                     ) : (
                       <div className="dshBrowserCtlQrBox" style={{ height: 128 }}>
-                        {busy === 'start' ? (
+                        {(busy === 'start' || busy === 'rebuild') ? (
                           <span className="dshBrowserCtlQrLoading">
                             <span className="dshBrowserCtlSpinner" aria-hidden="true" />
-                            {t('starting')}
+                            {busy === 'rebuild' ? t('tunnelRebuilding') : t('starting')}
                           </span>
                         ) : retrying ? (
                           // 隧道正在自愈:自动轮询中,二维码一就绪就会出现,不需要用户再点一次
                           <span className="dshBrowserCtlQrLoading">
                             <span className="dshBrowserCtlSpinner" aria-hidden="true" />
-                            {t('statusTunnelBuilding')}
+                            {t('statusTunnelStartingNow')}
                           </span>
                         ) : startErr ? (
                           <span style={{
@@ -618,11 +778,31 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
               {/* ---- 卡 2:动作条(P1 btn-grid:开始控制/刷新/打开面板/停止控制) ---- */}
               <div className="dshBrowserCtlCard" style={{ padding: 12 }}>
                 <div className="dshBrowserCtlActions">
-                  {!data && (
+                  {/* 开始/停止的显隐走 useCtlStatus 实时判据(见横幅注释);
+                      打开面板/复制链接/次数仍跟二维码数据(data)走 */}
+                  {/* P-07:隧道建立中显示 spinner+「正在启动」,此时「开始控制」已隐藏,
+                      只留「停止控制」作为取消 */}
+                  {ctlBuilding && (
+                    <span className="dshBrowserCtlActionWait" role="status">
+                      <span className="dshBrowserCtlSpinner" aria-hidden="true" />
+                      {t('starting')}
+                    </span>
+                  )}
+                  {showStart && (
                     <Button variant="primary" size="sm" disabled={gating} onClick={startChain}>
                       {busy === 'start'
                         ? (<><span className="dshBrowserCtlSpinner" aria-hidden="true" /> {t('starting')}</>)
                         : t('startCtl')}
+                    </Button>
+                  )}
+                  {/* 重建隧道(2026-12-02):「闸机在跑、隧道没通」是 start 半途被打断后
+                      最常见也最难自救的状态——横幅显示就绪/建立中、开始按钮已隐藏,
+                      错误文案却让人「点一次开始控制」。把它做成一个可点的动作。 */}
+                  {showRebuild && !ctlBuilding && (
+                    <Button variant="primary" size="sm" disabled={gating} onClick={rebuildChain}>
+                      {busy === 'rebuild'
+                        ? (<><span className="dshBrowserCtlSpinner" aria-hidden="true" /> {t('tunnelRebuilding')}</>)
+                        : t('tunnelRebuild')}
                     </Button>
                   )}
                   <Button variant="secondary" size="sm" disabled={gating} onClick={refreshAll}>
@@ -659,7 +839,15 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
                   {data && !data.panel && !(cfgMode === 'official' && !acctMe) && (
                     <span style={{ fontSize: 12, color: 'var(--dsw-alias-label-tertiary,#8b8f98)', display: 'inline-flex', alignItems: 'center' }}>{t('loginRequired')}</span>
                   )}
-                  {data && (
+                  {/* 停止控制:闸机进程在跑(fwd 端口实连)就可停——包括「闸机在跑但
+                      隧道未连」的半启动态;不再依赖可能过期的二维码快照 */}
+                  {/* P-05:破坏性操作两段式——第一次点击先在按钮上方给一行后果说明,第二下才执行 */}
+                  {showStop && stopConfirm && (
+                    <span className="dshBrowserCtlConfirmHint" role="alert" style={{ textAlign: 'center' }}>
+                      {t('stopCtlWarn')}
+                    </span>
+                  )}
+                  {showStop && (
                     <Button
                       variant="secondary"
                       size="sm"
@@ -681,7 +869,11 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
               </div>
 
               <IosGuideCard t={t} />
-              {elevNeed && canElevate && (
+              {/* 失败补救入口(2026-12-02):提权启动 / 修复杀软拦截。
+                  放在动作条下方而不是页面最底(iOS 卡之后),失败时一眼能看到。
+                  杀软拦截(Defender 把 frpc.exe 判 PUA、管家/360 拦执行)是最常见失败,
+                  直接给一个「以管理员身份修复」按钮,不用让用户去 kit 目录找 .bat。 */}
+              {canElevate && (elevNeed || avLikely) && (
                 <div style={{
                   display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6,
                   margin: '8px 0 0', flex: '0 0 auto',
@@ -690,13 +882,31 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
                     fontSize: 11, lineHeight: 1.5, textAlign: 'center',
                     color: 'var(--dsw-alias-state-error-primary,#e5655c)',
                   }}>
-                    {elevNeed === 'stop' ? t('elevateStopHint') : t('elevateHint')}
+                    {elevNeed === 'stop' ? t('elevateStopHint') : (avLikely ? t('avFixHint') : t('elevateHint'))}
                   </span>
-                  <Button variant="secondary" size="sm" disabled={gating} onClick={() => elevateChain(elevNeed)}>
-                    {busy === 'elevate'
-                      ? (<><span className="dshBrowserCtlSpinner" aria-hidden="true" /> {t('elevating')}</>)
-                      : (elevNeed === 'stop' ? t('elevateStop') : t('elevateStart'))}
-                  </Button>
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', justifyContent: 'center' }}>
+                    {canFixAv && (
+                      <Button variant="primary" size="sm" disabled={gating} onClick={fixAvChain}>
+                        {busy === 'avfix'
+                          ? (<><span className="dshBrowserCtlSpinner" aria-hidden="true" /> {t('avFixing')}</>)
+                          : t('avFix')}
+                      </Button>
+                    )}
+                    {elevNeed && elevNeed !== 'stop' && (
+                      <Button variant="secondary" size="sm" disabled={gating} onClick={() => elevateChain('start')}>
+                        {busy === 'elevate'
+                          ? (<><span className="dshBrowserCtlSpinner" aria-hidden="true" /> {t('elevating')}</>)
+                          : t('elevateStart')}
+                      </Button>
+                    )}
+                    {elevNeed === 'stop' && (
+                      <Button variant="secondary" size="sm" disabled={gating} onClick={() => elevateChain('stop')}>
+                        {busy === 'elevate'
+                          ? (<><span className="dshBrowserCtlSpinner" aria-hidden="true" /> {t('elevating')}</>)
+                          : t('elevateStop')}
+                      </Button>
+                    )}
+                  </div>
                 </div>
               )}
             </>
@@ -724,8 +934,8 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
             </>
           )}
         </div>
-        {/* 底部「求 star」条(2026-11-29):面板最下方贴底常驻,
-            文案居中、整行黄色加粗,点=打开 GitHub 仓库;右侧 × 永久关闭(按 NS 记 localStorage)。
+        {/* 底部「求 star」条(2026-11-29 用户要求):面板最下方贴底常驻,
+            文案整块可点 → 打开 GitHub 仓库;右侧 × 永久关闭(按 NS 记 localStorage)。
             关闭后整条卸载:TabBody 独立滚动,页脚消失后内容区自动补满。 */}
         {!starAskClosed && (
           <div className="dshBrowserCtlStarAsk" role="note">

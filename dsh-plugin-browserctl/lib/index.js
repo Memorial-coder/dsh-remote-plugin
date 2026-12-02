@@ -1573,10 +1573,10 @@ var require_segments = __commonJS({
       const segs = getSegmentsFromString(data, Utils.isKanjiModeEnabled());
       const nodes = buildNodes(segs);
       const graph = buildGraph(nodes, version);
-      const path2 = dijkstra.find_path(graph.map, "start", "end");
+      const path9 = dijkstra.find_path(graph.map, "start", "end");
       const optimizedSegs = [];
-      for (let i = 1; i < path2.length - 1; i++) {
-        optimizedSegs.push(graph.table[path2[i]].node);
+      for (let i = 1; i < path9.length - 1; i++) {
+        optimizedSegs.push(graph.table[path9[i]].node);
       }
       return exports.fromArray(mergeSegments(optimizedSegs));
     };
@@ -3983,9 +3983,9 @@ var require_utils2 = __commonJS({
       const scale = exports.getScale(qrSize, opts);
       return Math.floor((qrSize + opts.margin * 2) * scale);
     };
-    exports.qrToImageData = function qrToImageData(imgData, qr, opts) {
-      const size = qr.modules.size;
-      const data = qr.modules.data;
+    exports.qrToImageData = function qrToImageData(imgData, qr2, opts) {
+      const size = qr2.modules.size;
+      const data = qr2.modules.data;
       const scale = exports.getScale(size, opts);
       const symbolSize = Math.floor((size + opts.margin * 2) * scale);
       const scaledMargin = opts.margin * scale;
@@ -4053,7 +4053,7 @@ var require_png2 = __commonJS({
       });
       png.pack();
     };
-    exports.renderToFile = function renderToFile(path2, qrData, options, cb) {
+    exports.renderToFile = function renderToFile(path9, qrData, options, cb) {
       if (typeof cb === "undefined") {
         cb = options;
         options = void 0;
@@ -4064,7 +4064,7 @@ var require_png2 = __commonJS({
         called = true;
         cb.apply(null, args);
       };
-      const stream = fs.createWriteStream(path2);
+      const stream = fs.createWriteStream(path9);
       stream.on("error", done);
       stream.on("close", done);
       exports.renderToFileStream(stream, qrData, options);
@@ -4126,14 +4126,14 @@ var require_utf8 = __commonJS({
       }
       return output;
     };
-    exports.renderToFile = function renderToFile(path2, qrData, options, cb) {
+    exports.renderToFile = function renderToFile(path9, qrData, options, cb) {
       if (typeof cb === "undefined") {
         cb = options;
         options = void 0;
       }
       const fs = __require("fs");
       const utf8 = exports.render(qrData, options);
-      fs.writeFile(path2, utf8, cb);
+      fs.writeFile(path9, utf8, cb);
     };
   }
 });
@@ -4254,7 +4254,7 @@ var require_svg_tag = __commonJS({
       return str;
     }
     function qrToPath(data, size, margin) {
-      let path2 = "";
+      let path9 = "";
       let moveBy = 0;
       let newRow = false;
       let lineLength = 0;
@@ -4265,19 +4265,19 @@ var require_svg_tag = __commonJS({
         if (data[i]) {
           lineLength++;
           if (!(i > 0 && col > 0 && data[i - 1])) {
-            path2 += newRow ? svgCmd("M", col + margin, 0.5 + row + margin) : svgCmd("m", moveBy, 0);
+            path9 += newRow ? svgCmd("M", col + margin, 0.5 + row + margin) : svgCmd("m", moveBy, 0);
             moveBy = 0;
             newRow = false;
           }
           if (!(col + 1 < size && data[i + 1])) {
-            path2 += svgCmd("h", lineLength);
+            path9 += svgCmd("h", lineLength);
             lineLength = 0;
           }
         } else {
           moveBy++;
         }
       }
-      return path2;
+      return path9;
     }
     exports.render = function render(qrData, options, cb) {
       const opts = Utils.getOptions(options);
@@ -4285,10 +4285,10 @@ var require_svg_tag = __commonJS({
       const data = qrData.modules.data;
       const qrcodesize = size + opts.margin * 2;
       const bg = !opts.color.light.a ? "" : "<path " + getColorAttrib(opts.color.light, "fill") + ' d="M0 0h' + qrcodesize + "v" + qrcodesize + 'H0z"/>';
-      const path2 = "<path " + getColorAttrib(opts.color.dark, "stroke") + ' d="' + qrToPath(data, size, opts.margin) + '"/>';
+      const path9 = "<path " + getColorAttrib(opts.color.dark, "stroke") + ' d="' + qrToPath(data, size, opts.margin) + '"/>';
       const viewBox = 'viewBox="0 0 ' + qrcodesize + " " + qrcodesize + '"';
       const width = !opts.width ? "" : 'width="' + opts.width + '" height="' + opts.width + '" ';
-      const svgTag = '<svg xmlns="http://www.w3.org/2000/svg" ' + width + viewBox + ' shape-rendering="crispEdges">' + bg + path2 + "</svg>\n";
+      const svgTag = '<svg xmlns="http://www.w3.org/2000/svg" ' + width + viewBox + ' shape-rendering="crispEdges">' + bg + path9 + "</svg>\n";
       if (typeof cb === "function") {
         cb(null, svgTag);
       }
@@ -4302,7 +4302,7 @@ var require_svg = __commonJS({
   "node_modules/qrcode/lib/renderer/svg.js"(exports) {
     var svgTagRenderer = require_svg_tag();
     exports.render = svgTagRenderer.render;
-    exports.renderToFile = function renderToFile(path2, qrData, options, cb) {
+    exports.renderToFile = function renderToFile(path9, qrData, options, cb) {
       if (typeof cb === "undefined") {
         cb = options;
         options = void 0;
@@ -4310,7 +4310,7 @@ var require_svg = __commonJS({
       const fs = __require("fs");
       const svgTag = exports.render(qrData, options);
       const xmlStr = '<?xml version="1.0" encoding="utf-8"?><!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">' + svgTag;
-      fs.writeFile(path2, xmlStr, cb);
+      fs.writeFile(path9, xmlStr, cb);
     };
   }
 });
@@ -4468,8 +4468,8 @@ var require_server = __commonJS({
         cb
       };
     }
-    function getTypeFromFilename(path2) {
-      return path2.slice((path2.lastIndexOf(".") - 1 >>> 0) + 2).toLowerCase();
+    function getTypeFromFilename(path9) {
+      return path9.slice((path9.lastIndexOf(".") - 1 >>> 0) + 2).toLowerCase();
     }
     function getRendererFromType(type) {
       switch (type) {
@@ -4533,17 +4533,17 @@ var require_server = __commonJS({
       const renderer = getRendererFromType(params.opts.type);
       return render(renderer.renderToBuffer, text, params);
     };
-    exports.toFile = function toFile(path2, text, opts, cb) {
-      if (typeof path2 !== "string" || !(typeof text === "string" || typeof text === "object")) {
+    exports.toFile = function toFile(path9, text, opts, cb) {
+      if (typeof path9 !== "string" || !(typeof text === "string" || typeof text === "object")) {
         throw new Error("Invalid argument");
       }
       if (arguments.length < 3 && !canPromise()) {
         throw new Error("Too few arguments provided");
       }
       const params = checkParams(text, opts, cb);
-      const type = params.opts.type || getTypeFromFilename(path2);
+      const type = params.opts.type || getTypeFromFilename(path9);
       const renderer = getRendererFromType(type);
-      const renderToFile = renderer.renderToFile.bind(null, path2);
+      const renderToFile = renderer.renderToFile.bind(null, path9);
       return render(renderToFile, text, params);
     };
     exports.toFileStream = function toFileStream(stream, text, opts) {
@@ -4566,16 +4566,15 @@ var require_lib = __commonJS({
 });
 
 // src/index.js
-var import_qrcode = __toESM(require_lib(), 1);
-import { spawn, spawnSync } from "node:child_process";
-import crypto from "node:crypto";
-import net from "node:net";
-import os from "node:os";
-import { existsSync, readdirSync, readFileSync, writeFileSync, renameSync, rmSync, openSync, closeSync, readSync, truncateSync, statSync, chmodSync, realpathSync, copyFileSync, mkdirSync } from "node:fs";
+import { spawn as spawn7 } from "node:child_process";
+import { existsSync as existsSync7 } from "node:fs";
+import path8 from "node:path";
+
+// src/host/const.js
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 var name = "browserctl";
-var inject = ["webServer"];
 var __dirname = path.dirname(fileURLToPath(import.meta.url));
 var PKG_ROOT = path.resolve(__dirname, "..");
 var DEV_ROOT = path.resolve(__dirname, "..", "..");
@@ -4625,89 +4624,14 @@ function adminHeaders() {
   }
   return {};
 }
-var VERSION = true ? "1.0.89" : "dev";
-var sessionTunnel = false;
-var ensureRunning = null;
-var lastEnsureError = "";
-function cmpVersion(a, b) {
-  const pa = String(a || "").replace(/^v/i, "").split(".").map((x) => Number(x) || 0);
-  const pb = String(b || "").replace(/^v/i, "").split(".").map((x) => Number(x) || 0);
-  const n = Math.max(pa.length, pb.length);
-  for (let i = 0; i < n; i++) {
-    const d = (pa[i] || 0) - (pb[i] || 0);
-    if (d !== 0) return d;
-  }
-  return 0;
-}
-function detectInstallForm() {
-  try {
-    const real = realpathSync(PKG_ROOT);
-    return { form: /[\\/]node_modules[\\/]/.test(real) ? "package" : "local", dir: real };
-  } catch {
-    return { form: "local", dir: PKG_ROOT };
-  }
-}
+var VERSION = true ? "1.0.90" : "dev";
 var OFFICIAL_API_BASE = "https://remote.ymzcc.com/dsh-remote";
 var OAUTH_CLIENT_ID = "dsh-plugin-desktop";
 var PLUGIN_VERSION_API = OFFICIAL_API_BASE + "/api/plugin/version";
 var GITHUB_RELEASE_API = "https://api.github.com/repos/Memorial-coder/dsh-remote-plugin/releases/latest";
 var GITHUB_RELEASES_PAGE = "https://github.com/Memorial-coder/dsh-remote-plugin/releases/latest";
 var PLUGIN_ZIP_RE = /^dsh-remote-plugin-\d+\.\d+\.\d+\.zip$/i;
-var updateCheckCache = null;
-async function fetchJson(url, ms, headers) {
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), ms);
-  try {
-    const r = await fetch(url, { signal: ctrl.signal, cache: "no-store", headers: headers || void 0 });
-    if (!r.ok) throw new Error("HTTP " + r.status);
-    return await r.json();
-  } finally {
-    clearTimeout(timer);
-  }
-}
-function splitNotes(text) {
-  return String(text || "").split(/\r?\n/).map((s) => s.trim()).filter((s) => /^[-*]\s+/.test(s)).map((s) => s.replace(/^[-*]\s+/, "").trim()).filter(Boolean).slice(0, 20);
-}
-async function fetchLatestRelease() {
-  const siteOrigin = new URL(OFFICIAL_API_BASE).origin;
-  try {
-    const j = await fetchJson(PLUGIN_VERSION_API, 5e3);
-    const latest = String(j && j.version || "").trim();
-    if (latest) {
-      let du = String(j && (j.website_download_url || j.download_url) || "");
-      const zipSize = Array.isArray(j && j.zips) && j.zips[0] ? Number(j.zips[0].size) || 0 : 0;
-      if (!du && zipSize) du = String(j.zips[0].url || "");
-      if (du && du.startsWith("/")) du = siteOrigin + du;
-      return { latest, downloadUrl: du, notes: splitNotes(j && j.release_notes), source: "official-api", zipSize };
-    }
-  } catch {
-  }
-  try {
-    const j = await fetchJson(GITHUB_RELEASE_API, 6e3, {
-      "user-agent": "dsh-plugin-browserctl-update-check",
-      accept: "application/vnd.github+json"
-    });
-    const latest = String(j && j.tag_name || "").replace(/^v/i, "").trim();
-    if (latest) {
-      let du = "";
-      const assets = Array.isArray(j && j.assets) ? j.assets : [];
-      const zip = assets.find((a) => PLUGIN_ZIP_RE.test(String(a && a.name || "")));
-      if (zip) du = String(zip.browser_download_url || "");
-      if (!du) du = GITHUB_RELEASES_PAGE;
-      return { latest, downloadUrl: du, notes: splitNotes(j && j.body), source: "github", zipSize: zip ? Number(zip.size) || 0 : 0 };
-    }
-  } catch {
-  }
-  return null;
-}
 var GITHUB_ADD_CMD = "dsh plugin add github:Memorial-coder/dsh-remote-plugin";
-var updateApplying = false;
-function isRuntimeArtifact(basename) {
-  if (basename === "browserctl.py") return false;
-  if (/^browserctl_/i.test(basename)) return true;
-  if (/^__pycache__$/i.test(basename)) return true;
-  return false;
-}
 var EXTRACT_PY = [
   "import os, sys, zipfile",
   "zip_path, dest = sys.argv[1], sys.argv[2]",
@@ -4739,102 +4663,67 @@ var EXTRACT_PY = [
   "        count += 1",
   'print("EXTRACTED", count)'
 ].join("\n");
-function findPackageRoot(dir, depth) {
-  if (depth > 3) return null;
-  try {
-    if (existsSync(path.join(dir, "package.json")) && existsSync(path.join(dir, "browserctl.py"))) return dir;
-  } catch {
-  }
-  try {
-    for (const e of readdirSync(dir, { withFileTypes: true })) {
-      if (!e.isDirectory()) continue;
-      const found = findPackageRoot(path.join(dir, e.name), depth + 1);
-      if (found) return found;
-    }
-  } catch {
-  }
-  return null;
-}
-function runProcessAsync(cmd, args, timeoutMs) {
-  return new Promise((resolve) => {
-    let done = false;
-    let out = "";
-    const child = spawn(cmd, args, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
-    const timer = setTimeout(() => {
-      if (done) return;
-      done = true;
-      try {
-        child.kill();
-      } catch {
-      }
-      resolve({ status: -1, out: out + "\n[\u6267\u884C\u8D85\u65F6]" });
-    }, timeoutMs);
-    child.stdout.on("data", (c) => {
-      out += String(c);
-    });
-    child.stderr.on("data", (c) => {
-      out += String(c);
-    });
-    child.on("error", (e) => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      resolve({ status: -1, out: out + String(e && e.message || e) });
-    });
-    child.on("exit", (code) => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      resolve({ status: code, out });
-    });
-  });
-}
-async function copyTreeInto(srcDir, dstDir, result) {
-  let entries = [];
-  try {
-    entries = readdirSync(srcDir, { withFileTypes: true });
-  } catch (e) {
-    result.errors.push({ file: srcDir, error: String(e && e.message || e) });
-    return;
-  }
-  for (const entry of entries) {
-    const s = path.join(srcDir, entry.name);
-    const d = path.join(dstDir, entry.name);
-    if (entry.isDirectory()) {
-      if (/^__pycache__$/i.test(entry.name)) continue;
-      try {
-        mkdirSync(d, { recursive: true });
-      } catch (e) {
-        result.errors.push({ file: d, error: String(e && e.message || e) });
-        continue;
-      }
-      await copyTreeInto(s, d, result);
-    } else if (entry.isFile()) {
-      if (isRuntimeArtifact(entry.name)) {
-        result.skipped.push(entry.name);
-        continue;
-      }
-      let ok = false;
-      let lastErr = "";
-      for (let attempt = 0; attempt < 3 && !ok; attempt++) {
-        try {
-          copyFileSync(s, d + ".updating");
-          renameSync(d + ".updating", d);
-          ok = true;
-        } catch (e) {
-          lastErr = String(e && e.message || e);
-          try {
-            rmSync(d + ".updating", { force: true });
-          } catch {
-          }
-          await new Promise((r) => setTimeout(r, 500));
-        }
-      }
-      if (ok) result.copied++;
-      else result.errors.push({ file: entry.name, error: lastErr });
-    }
-  }
-}
+var START_LOG = path.join(path.dirname(SCRIPT_PATH), "browserctl_start.log");
+var START_LOG_MAX = 256 * 1024;
+var FWD_LOG = path.join(CORE_DIR, "browserctl_fwd.log");
+var WATCH_LOG = path.join(CORE_DIR, "browserctl_watch.log");
+var CSRF_PROTECTED = /* @__PURE__ */ new Set([
+  "/browserctl/api/ensure",
+  "/browserctl/api/stop",
+  "/browserctl/api/update-apply",
+  "/browserctl/api/elevate",
+  "/browserctl/api/link",
+  "/browserctl/api/pair",
+  "/browserctl/api/pair-long",
+  "/browserctl/api/totp-toggle",
+  "/browserctl/api/totp-kick",
+  "/browserctl/api/sig-toggle",
+  "/browserctl/api/blacklist-add",
+  "/browserctl/api/blacklist-remove",
+  "/browserctl/api/server/login",
+  "/browserctl/api/server/logout",
+  "/browserctl/api/server/messages/read",
+  "/browserctl/api/server/oauth/begin",
+  "/browserctl/api/server/oauth/open",
+  "/browserctl/api/server/oauth/poll",
+  "/browserctl/api/config",
+  // 2026-12-02：webpair 的开关/同意/拒绝/移除授权都是写操作，必须过 CSRF 判定，
+  // 否则任意网页可用 fetch(no-cors) 静默关掉用户的「允许网页配对」开关。
+  "/browserctl/api/webpair"
+]);
+var GATE_PFX = "/browserctl-gate";
+var GATE_WRITE_PATHS = [
+  "/kick",
+  "/kick-all",
+  "/blacklist",
+  "/blacklist/remove",
+  "/push-config",
+  "/notify",
+  "/pair",
+  "/link",
+  "/verify",
+  "/totp-toggle",
+  "/totp-reset",
+  "/bootstrap"
+];
+
+// src/host/tunnel-state.js
+var tunnelState = {
+  // 本 DSH 会话是否已建过隧道。首次 ensure(DSH 刚启动)必须重建:claim 全新随机端口,
+  // 并清掉上次会话残留的分离 frpc/fwd(崩溃退出时 dispose 钩子不会跑)。会话内再次
+  // ensure 只要隧道在跑就幂等返回 —— 开关插件面板绝不拆正在运行的隧道。
+  sessionTunnel: false,
+  // ensure 并发互斥:快速连点「开始控制」时只让一个真正执行,其余返回 pending
+  ensureRunning: null,
+  // 上一次 ensure 的失败原因。ensure 是后台跑的(前端拿到的是 pending),
+  // 前端随后轮询 /browserctl/api/status;失败时若不在 status 里透出来,
+  // 面板就会永远停在"隧道正在建立",用户完全看不到原因(同学实测反馈)。
+  lastEnsureError: ""
+};
+
+// src/host/state-io.js
+import { spawn } from "node:child_process";
+import { chmodSync, readFileSync as readFileSync2, renameSync, rmSync, writeFileSync } from "node:fs";
 function atomicWrite(file, data) {
   const tmp = file + ".tmp";
   writeFileSync(tmp, data, "utf8");
@@ -4881,7 +4770,7 @@ function hardenFileAcl(file) {
 }
 function readState() {
   try {
-    return JSON.parse(readFileSync(STATE_PATH, "utf8"));
+    return JSON.parse(readFileSync2(STATE_PATH, "utf8"));
   } catch {
     return {};
   }
@@ -4896,6 +4785,362 @@ function pidAlive(pid) {
     return !!e && e.code === "EPERM";
   }
 }
+function readBlacklist() {
+  try {
+    const rows = JSON.parse(readFileSync2(BLACKLIST_PATH, "utf8"));
+    return Array.isArray(rows) ? rows : [];
+  } catch {
+    return [];
+  }
+}
+function writeBlacklist(rows) {
+  const seen = /* @__PURE__ */ new Set();
+  const deduped = [];
+  for (const r of rows || []) {
+    const ip = String(r && r.ip || "").trim();
+    if (!ip || seen.has(ip)) continue;
+    seen.add(ip);
+    deduped.push({ ...r, ip });
+  }
+  atomicWrite(BLACKLIST_PATH, JSON.stringify(deduped, null, 2));
+  return deduped;
+}
+function writeState(st) {
+  atomicWrite(STATE_PATH, JSON.stringify(st, null, 2));
+}
+function readSecrets() {
+  try {
+    return JSON.parse(readFileSync2(SECRETS_PATH, "utf8"));
+  } catch {
+    return {};
+  }
+}
+function writeSecrets(sec) {
+  atomicWrite(SECRETS_PATH, JSON.stringify(sec, null, 2));
+}
+
+// src/host/tunnel.js
+import { spawn as spawn3 } from "node:child_process";
+import net from "node:net";
+import { closeSync, existsSync as existsSync3, openSync, readFileSync as readFileSync4, readSync, statSync, truncateSync } from "node:fs";
+import path3 from "node:path";
+
+// src/host/elevate.js
+import { spawn as spawn2, spawnSync } from "node:child_process";
+import { existsSync as existsSync2, readdirSync, readFileSync as readFileSync3 } from "node:fs";
+import path2 from "node:path";
+var _pyResolved = null;
+function _pythonCandidates() {
+  const exe = process.platform === "win32" ? "python.exe" : "python3";
+  const list = [];
+  const envPy = process.env.BROWSERCTL_PYTHON || process.env.DSHREMOTE_PYTHON;
+  if (envPy) list.push({ cmd: envPy, pre: [] });
+  const root = path2.dirname(SCRIPT_PATH);
+  list.push({ cmd: path2.join(root, "python", exe), pre: [] });
+  list.push({ cmd: path2.join(root, "python", "bin", "python3"), pre: [] });
+  const home = process.env.USERPROFILE || process.env.HOME || "";
+  if (home) {
+    const rtDir = path2.join(home, ".dsh", "dsh-runtimes");
+    try {
+      for (const d of readdirSync(rtDir)) {
+        const base = path2.join(rtDir, d, "dependencies", "python");
+        list.push({ cmd: path2.join(base, "python.exe"), pre: [] });
+        list.push({ cmd: path2.join(base, exe), pre: [] });
+        list.push({ cmd: path2.join(base, "bin", "python3"), pre: [] });
+      }
+    } catch {
+    }
+  }
+  list.push({ cmd: "python", pre: [] });
+  list.push({ cmd: "python3", pre: [] });
+  if (process.platform === "win32") list.push({ cmd: "py", pre: ["-3"] });
+  return list;
+}
+function _pythonUsable(cand) {
+  try {
+    const r = spawnSync(cand.cmd, [
+      ...cand.pre,
+      "-c",
+      "import sys; raise SystemExit(0 if sys.version_info >= (3, 8) else 1)"
+    ], {
+      stdio: "ignore",
+      timeout: 8e3,
+      windowsHide: true
+    });
+    return r && r.status === 0;
+  } catch {
+    return false;
+  }
+}
+var PY_NOT_FOUND = '\u627E\u4E0D\u5230\u53EF\u7528\u7684 Python \u89E3\u91CA\u5668\u3002\u672C\u63D2\u4EF6\u9700\u8981 Python 3.8+,\u4F46\u901A\u5E38**\u65E0\u9700\u624B\u52A8\u5B89\u88C5**\u2014\u2014DSH \u81EA\u5E26\u8FD0\u884C\u65F6\u3002\n\u5DF2\u5C1D\u8BD5:\u73AF\u5883\u53D8\u91CF BROWSERCTL_PYTHON\u3001\u5305\u5185 python/\u3001DSH \u8FD0\u884C\u65F6 (~/.dsh/dsh-runtimes/*/dependencies/python)\u3001PATH \u4E0A\u7684 python/python3/py\u3002\n\u89E3\u51B3\u529E\u6CD5(\u4EFB\u9009\u5176\u4E00):\n  1. \u5B89\u88C5 Python 3.10+ \u5E76\u52FE\u9009 "Add python.exe to PATH"(https://www.python.org/downloads/);\n  2. \u8BBE\u7F6E\u73AF\u5883\u53D8\u91CF BROWSERCTL_PYTHON \u6307\u5411 python.exe \u7684\u5B8C\u6574\u8DEF\u5F84;\n  3. \u786E\u8BA4 DSH \u5B89\u88C5\u5B8C\u6574(\u81EA\u5E26\u8FD0\u884C\u65F6\u76EE\u5F55\u672A\u88AB\u6E05\u7406),\u7136\u540E\u91CD\u542F DSH\u3002';
+function resolvePython() {
+  if (_pyResolved) return _pyResolved;
+  for (const c of _pythonCandidates()) {
+    if (path2.isAbsolute(c.cmd) && !existsSync2(c.cmd)) continue;
+    if (_pythonUsable(c)) {
+      _pyResolved = c;
+      return c;
+    }
+  }
+  _pyResolved = { cmd: "python", pre: [], missing: true };
+  return _pyResolved;
+}
+var PS_EXE = "powershell.exe";
+function _psQuote(s) {
+  return "'" + String(s).replace(/'/g, "''") + "'";
+}
+function runElevated(action = "start") {
+  if (process.platform !== "win32") {
+    return Promise.resolve({ ok: false, error: "\u63D0\u6743\u542F\u52A8\u53EA\u652F\u6301 Windows(\u5F53\u524D\u5E73\u53F0 " + process.platform + ")" });
+  }
+  if (!ROOT) return Promise.resolve({ ok: false, error: coreNotFoundError() });
+  if (!existsSync2(SCRIPT_PATH)) {
+    return Promise.resolve({ ok: false, error: "browserctl.py \u4E0D\u5B58\u5728: " + SCRIPT_PATH });
+  }
+  const py = resolvePython();
+  if (py.missing) return Promise.resolve({ ok: false, error: PY_NOT_FOUND });
+  const argList = [...py.pre, SCRIPT_PATH, action].map(_psQuote).join(",");
+  const cmd = "$ErrorActionPreference='Stop'; try { $p = Start-Process -FilePath " + _psQuote(py.cmd) + " -ArgumentList @(" + argList + ") -WorkingDirectory " + _psQuote(path2.dirname(SCRIPT_PATH)) + " -Verb RunAs -WindowStyle Hidden -PassThru; Write-Output ('ELEVATED_PID=' + $p.Id) } catch { Write-Output ('ELEVATE_ERROR=' + $_.Exception.Message); exit 3 }";
+  return new Promise((resolve) => {
+    let out = "";
+    let err = "";
+    let done = false;
+    let timer = null;
+    const finish = (v) => {
+      if (done) return;
+      done = true;
+      if (timer) clearTimeout(timer);
+      resolve(v);
+    };
+    let child = null;
+    try {
+      child = spawn2(PS_EXE, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", cmd], {
+        windowsHide: true,
+        stdio: ["ignore", "pipe", "pipe"]
+      });
+    } catch (e) {
+      finish({ ok: false, error: "\u65E0\u6CD5\u8C03\u7528 PowerShell: " + String(e && e.message || e) });
+      return;
+    }
+    child.stdout.on("data", (d) => {
+      out += String(d);
+    });
+    child.stderr.on("data", (d) => {
+      err += String(d);
+    });
+    child.on("error", (e) => finish({ ok: false, error: "\u65E0\u6CD5\u8C03\u7528 PowerShell: " + String(e && e.message || e) }));
+    timer = setTimeout(() => {
+      try {
+        child.kill();
+      } catch {
+      }
+      finish({ ok: true, pending: true });
+    }, 9e4);
+    child.on("exit", (code) => {
+      const m = /ELEVATED_PID=(\d+)/.exec(out);
+      if (code === 0 && m) {
+        finish({ ok: true, elevated: true, pid: Number(m[1]) });
+        return;
+      }
+      const reason = (/ELEVATE_ERROR=(.+)/.exec(out) || [])[1] || err.trim() || out.trim();
+      finish({
+        ok: false,
+        canceled: code === 3,
+        error: reason ? "\u63D0\u6743\u88AB\u62D2\u7EDD\u6216\u6267\u884C\u5931\u8D25:" + reason : "\u63D0\u6743\u88AB\u53D6\u6D88(UAC \u5BF9\u8BDD\u6846\u6CA1\u6709\u786E\u8BA4)\u3002"
+      });
+    });
+  });
+}
+function runAntivirusFix(timeoutMs = 18e4) {
+  if (process.platform !== "win32") {
+    return Promise.resolve({ ok: false, error: "\u6740\u8F6F\u4FEE\u590D\u53EA\u652F\u6301 Windows(\u5F53\u524D\u5E73\u53F0 " + process.platform + ")" });
+  }
+  if (!ROOT) return Promise.resolve({ ok: false, error: coreNotFoundError() });
+  const avScript = path2.join(ROOT, "fix-antivirus.ps1");
+  if (!existsSync2(avScript)) {
+    return Promise.resolve({ ok: false, error: "fix-antivirus.ps1 \u4E0D\u5B58\u5728: " + avScript });
+  }
+  const avLog = path2.join(path2.dirname(SCRIPT_PATH), "browserctl_antivirus.log");
+  const inner = "& " + _psQuote(avScript) + " -NoPause 2>&1 | Out-File -FilePath " + _psQuote(avLog) + " -Encoding utf8";
+  const b64 = Buffer.from(inner, "utf16le").toString("base64");
+  const cmd = "$ErrorActionPreference='Stop'; try { $p = Start-Process -FilePath " + _psQuote("powershell.exe") + " -ArgumentList @(" + ["-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", b64].map(_psQuote).join(",") + ") -WorkingDirectory " + _psQuote(path2.dirname(avScript)) + " -Verb RunAs -WindowStyle Hidden -PassThru; Write-Output ('FIX_PID=' + $p.Id); $p.WaitForExit(); Write-Output ('FIX_EXIT=' + $p.ExitCode) } catch { Write-Output ('ELEVATE_ERROR=' + $_.Exception.Message); exit 3 }";
+  return new Promise((resolve) => {
+    let out = "";
+    let err = "";
+    let done = false;
+    let timer = null;
+    let child = null;
+    const finish = (v) => {
+      if (done) return;
+      done = true;
+      if (timer) clearTimeout(timer);
+      resolve(v);
+    };
+    const tailLog = (n = 1500) => {
+      try {
+        const buf = readFileSync3(avLog);
+        let t;
+        if (buf.length >= 2 && buf[0] === 255 && buf[1] === 254) t = buf.toString("utf16le").slice(1);
+        else if (buf.length >= 3 && buf[0] === 239 && buf[1] === 187 && buf[2] === 191) t = buf.toString("utf8").slice(1);
+        else t = buf.toString("utf8");
+        return t.slice(-n).trim();
+      } catch {
+        return "";
+      }
+    };
+    try {
+      child = spawn2(PS_EXE, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", cmd], {
+        windowsHide: true,
+        stdio: ["ignore", "pipe", "pipe"]
+      });
+    } catch (e) {
+      finish({ ok: false, error: "\u65E0\u6CD5\u8C03\u7528 PowerShell: " + String(e && e.message || e) });
+      return;
+    }
+    child.stdout.on("data", (d) => {
+      out += String(d);
+    });
+    child.stderr.on("data", (d) => {
+      err += String(d);
+    });
+    child.on("error", (e) => finish({ ok: false, error: "\u65E0\u6CD5\u8C03\u7528 PowerShell: " + String(e && e.message || e) }));
+    timer = setTimeout(() => {
+      try {
+        child.kill();
+      } catch {
+      }
+      finish({ ok: false, timedOut: true, error: "\u6740\u8F6F\u4FEE\u590D\u8D85\u65F6(3 \u5206\u949F\u672A\u7ED3\u675F),\u53EF\u7A0D\u540E\u91CD\u8BD5\u6216\u624B\u52A8\u8FD0\u884C fix-antivirus.bat" });
+    }, timeoutMs);
+    child.on("exit", (code) => {
+      const pid = (/FIX_PID=(\d+)/.exec(out) || [])[1];
+      const ex = (/FIX_EXIT=(-?\d+)/.exec(out) || [])[1];
+      if (code === 0 && pid) {
+        finish({ ok: true, fixed: true, pid: Number(pid), exitCode: ex === void 0 ? null : Number(ex), log: tailLog() });
+        return;
+      }
+      const reason = (/ELEVATE_ERROR=(.+)/.exec(out) || [])[1] || err.trim() || out.trim();
+      finish({
+        ok: false,
+        canceled: code === 3,
+        error: reason ? "\u63D0\u6743\u88AB\u62D2\u7EDD\u6216\u6267\u884C\u5931\u8D25:" + reason : "\u63D0\u6743\u88AB\u53D6\u6D88(UAC \u5BF9\u8BDD\u6846\u6CA1\u6709\u786E\u8BA4)\u3002"
+      });
+    });
+  });
+}
+
+// src/host/auth.js
+var import_qrcode = __toESM(require_lib(), 1);
+import crypto from "node:crypto";
+async function qrSvg(text) {
+  return import_qrcode.default.toString(text, {
+    type: "svg",
+    margin: 1,
+    width: 220,
+    color: { dark: "#101014", light: "#ffffff" }
+  });
+}
+function sendJson(res, code, obj) {
+  const body = JSON.stringify(obj);
+  res.writeHead(code, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+  res.end(body);
+}
+function readRawBody(req) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    req.on("data", (chunk) => chunks.push(chunk));
+    req.on("end", () => resolve(Buffer.concat(chunks)));
+    req.on("error", reject);
+  });
+}
+var LOOPBACK_HOSTS = /* @__PURE__ */ new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
+function isLoopbackHost(value) {
+  let host = String(value || "").trim().toLowerCase();
+  if (!host) return false;
+  if (host.startsWith("[")) {
+    const end = host.indexOf("]");
+    if (end > 0) host = host.slice(0, end + 1);
+  } else {
+    const colon = host.lastIndexOf(":");
+    if (colon > 0 && host.indexOf(":") === colon) host = host.slice(0, colon);
+  }
+  return LOOPBACK_HOSTS.has(host);
+}
+function parseCookies(header) {
+  const out = {};
+  for (const part of String(header || "").split(";")) {
+    const idx = part.indexOf("=");
+    if (idx <= 0) continue;
+    const k = part.slice(0, idx).trim();
+    if (!k || Object.prototype.hasOwnProperty.call(out, k)) continue;
+    out[k] = part.slice(idx + 1).trim();
+  }
+  return out;
+}
+function b64u(buf) {
+  return Buffer.from(buf).toString("base64").replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_");
+}
+function verifyGateCookie(raw, linkSecret) {
+  const parts = String(raw || "").split(".");
+  if (parts.length !== 3 || parts[0] !== "v1") return false;
+  const body = parts[1];
+  const sig2 = parts[2];
+  const expect = b64u(crypto.createHmac("sha256", String(linkSecret)).update(body).digest());
+  if (sig2.length !== expect.length) return false;
+  try {
+    if (!crypto.timingSafeEqual(Buffer.from(sig2), Buffer.from(expect))) return false;
+  } catch {
+    return false;
+  }
+  try {
+    const pad = "=".repeat((4 - body.length % 4) % 4);
+    const payload = JSON.parse(Buffer.from(
+      body.replace(/-/g, "+").replace(/_/g, "/") + pad,
+      "base64"
+    ).toString("utf8"));
+    if (payload.v !== 1) return false;
+    if (!payload.exp || Number(payload.exp) <= Date.now()) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+function apiAuthorized(req) {
+  const host = req.headers.host;
+  if (host && !isLoopbackHost(host)) return false;
+  const st = readState();
+  const cookies = parseCookies(req.headers.cookie);
+  if (cookies["bc-gate"] && st.link_secret && verifyGateCookie(cookies["bc-gate"], st.link_secret)) {
+    return true;
+  }
+  if (st.cookie_name && Object.prototype.hasOwnProperty.call(cookies, st.cookie_name)) {
+    return true;
+  }
+  const peer = String(req.socket && req.socket.remoteAddress || "");
+  const loopback = peer === "127.0.0.1" || peer === "::1" || peer === "::ffff:127.0.0.1";
+  if (loopback && !req.headers["x-real-ip"] && !req.headers["x-forwarded-for"]) {
+    return true;
+  }
+  return false;
+}
+var CSRF_LOOPBACK_HOST = /^(?:127\.0\.0\.1|localhost|\[::1\]|::1)(?::\d+)?$/i;
+function csrfBlocked(req) {
+  if (req.headers["x-real-ip"] || req.headers["x-forwarded-for"]) return false;
+  const site = String(req.headers["sec-fetch-site"] || "").trim().toLowerCase();
+  if (site === "cross-site") return true;
+  const origin = String(req.headers.origin || "").trim();
+  if (!origin) return false;
+  let oh = null;
+  try {
+    oh = new URL(origin);
+  } catch {
+    return true;
+  }
+  if (oh.host === String(req.headers.host || "")) return false;
+  if (CSRF_LOOPBACK_HOST.test(oh.host) && CSRF_LOOPBACK_HOST.test(String(req.headers.host || ""))) return false;
+  return true;
+}
+
+// src/host/tunnel.js
 var DIAG_UTF8_STRICT = new TextDecoder("utf-8", { fatal: true });
 var DIAG_GBK_DECODER = null;
 try {
@@ -4979,7 +5224,20 @@ function tunnelReady() {
     }
   }
   if (hasFlag) {
-    if (st.tunnel_ok === true) return { ok: true, tunnel: { ...tunnel, ok: true } };
+    if (st.tunnel_ok === true) {
+      const watchdogPid = Number(st.watchdog_pid) || 0;
+      const watchdogUp = watchdogPid > 0 && pidAlive(watchdogPid);
+      const frpcUp = pid > 0 && pidAlive(pid);
+      const logPort = want > 0 ? lastSuccessPort(readTextTail(FRPC_LOG)) : 0;
+      const portMismatch = logPort > 0 && want > 0 && logPort !== want;
+      const frpcStale = pid > 0 && !frpcUp;
+      if (portMismatch || frpcStale) {
+        const error2 = portMismatch ? "\u96A7\u9053\u7AEF\u53E3\u4E0D\u4E00\u81F4(\u672C\u673A frpc \u6CE8\u518C\u7684\u662F " + logPort + ",\u670D\u52A1\u5668\u5206\u914D\u7684\u5E94\u662F " + want + "):" + (watchdogUp || frpcUp ? "\u770B\u95E8\u72D7\u6B63\u5728\u6309\u65B0\u7AEF\u53E3\u91CD\u5EFA,\u8BF7\u7A0D\u5019" : "\u70B9\u300C\u91CD\u5EFA\u96A7\u9053\u300D\u91CD\u65B0\u62C9\u8D77 frpc") : "\u96A7\u9053\u8FDB\u7A0B\u5DF2\u9000\u51FA(frpc pid=" + pid + "):" + (watchdogUp ? "\u770B\u95E8\u72D7\u6B63\u5728\u91CD\u62C9,\u8BF7\u7A0D\u5019" : "\u70B9\u300C\u91CD\u5EFA\u96A7\u9053\u300D\u91CD\u65B0\u62C9\u8D77 frpc");
+        const pending2 = watchdogUp || frpcUp;
+        return { ok: false, error: error2, tunnel: { ...tunnel, ok: false, error: error2, pending: pending2 } };
+      }
+      return { ok: true, tunnel: { ...tunnel, ok: true } };
+    }
     const reason = String(st.tunnel_error || "").trim();
     const error = reason || "\u96A7\u9053\u5C1A\u672A\u5EFA\u7ACB(frpc \u672A\u8FDE\u63A5),\u8BF7\u7A0D\u5019\u6216\u91CD\u65B0\u70B9\u300C\u5F00\u59CB\u63A7\u5236\u300D";
     const pending = pid > 0 && pidAlive(pid) || TRANSIENT_TUNNEL_RE.test(error);
@@ -4992,9 +5250,17 @@ function tunnelReady() {
   }
   return { ok: true, tunnel: { ...tunnel, ok: true } };
 }
-function tunnelGuard(res) {
+async function tunnelGuard(res) {
   const ready = tunnelReady();
-  if (ready.ok) return true;
+  if (ready.ok) {
+    if (await portOpen(gatePort())) return true;
+    sendJson(res, 503, {
+      ok: false,
+      error: '\u95F8\u673A\u672A\u8FD0\u884C:\u5148\u70B9"\u5F00\u59CB\u63A7\u5236"\u542F\u52A8\u96A7\u9053(\u6216\u8FD0\u884C browserctl.py start)',
+      tunnel: { ...ready.tunnel, ok: false, pending: false }
+    });
+    return false;
+  }
   sendJson(res, 503, {
     ok: false,
     error: "\u96A7\u9053\u672A\u5EFA\u7ACB\uFF1A" + (ready.error || "\u8BF7\u5148\u70B9\u300C\u5F00\u59CB\u63A7\u5236\u300D"),
@@ -5002,39 +5268,231 @@ function tunnelGuard(res) {
   });
   return false;
 }
-function readBlacklist() {
+function startLogFd() {
   try {
-    const rows = JSON.parse(readFileSync(BLACKLIST_PATH, "utf8"));
-    return Array.isArray(rows) ? rows : [];
+    if (existsSync3(START_LOG) && statSync(START_LOG).size > START_LOG_MAX) {
+      truncateSync(START_LOG, 0);
+    }
+    return openSync(START_LOG, "a");
   } catch {
-    return [];
+    return null;
   }
 }
-function writeBlacklist(rows) {
-  const seen = /* @__PURE__ */ new Set();
-  const deduped = [];
-  for (const r of rows || []) {
-    const ip = String(r && r.ip || "").trim();
-    if (!ip || seen.has(ip)) continue;
-    seen.add(ip);
-    deduped.push({ ...r, ip });
-  }
-  atomicWrite(BLACKLIST_PATH, JSON.stringify(deduped, null, 2));
-  return deduped;
-}
-function writeState(st) {
-  atomicWrite(STATE_PATH, JSON.stringify(st, null, 2));
-}
-function readSecrets() {
+function startLogTail(n = 25) {
   try {
-    return JSON.parse(readFileSync(SECRETS_PATH, "utf8"));
+    const txt = decodeLogBuffer(readFileSync4(START_LOG));
+    const lines = txt.split(/\r?\n/).filter((l) => l.trim());
+    return lines.slice(-n).join("\n");
   } catch {
-    return {};
+    return "";
   }
 }
-function writeSecrets(sec) {
-  atomicWrite(SECRETS_PATH, JSON.stringify(sec, null, 2));
+function runBrowserctl(args) {
+  const script = SCRIPT_PATH;
+  if (!existsSync3(script)) {
+    return { started: false, error: ROOT ? "browserctl.py \u4E0D\u5B58\u5728: " + script : coreNotFoundError() };
+  }
+  const py = resolvePython();
+  if (py.missing) return { started: false, error: PY_NOT_FOUND };
+  const creationflags = process.platform === "win32" ? 8 | 512 | 16777216 | 134217728 : 0;
+  const fd = startLogFd();
+  const child = spawn3(py.cmd, [...py.pre, script, ...args], {
+    cwd: path3.dirname(script),
+    // 有 fd 就把子进程输出落盘(失败原因可回读);拿不到 fd 才退回忽略
+    stdio: fd === null ? "ignore" : ["ignore", fd, fd],
+    detached: true,
+    creationflags
+  });
+  if (fd !== null) {
+    try {
+      closeSync(fd);
+    } catch {
+    }
+  }
+  child.on("error", () => {
+  });
+  child.unref();
+  return { started: true };
 }
+function runBrowserctlAsync(args, timeoutMs = 8e3) {
+  return new Promise((resolve) => {
+    const script = SCRIPT_PATH;
+    if (!existsSync3(script)) {
+      resolve({ started: false, error: ROOT ? "browserctl.py \u4E0D\u5B58\u5728: " + script : coreNotFoundError() });
+      return;
+    }
+    const py = resolvePython();
+    if (py.missing) {
+      resolve({ started: false, error: PY_NOT_FOUND });
+      return;
+    }
+    const creationflags = process.platform === "win32" ? 8 | 512 | 16777216 | 134217728 : 0;
+    let done = false;
+    const child = spawn3(py.cmd, [...py.pre, script, ...args], {
+      cwd: path3.dirname(script),
+      // 同 runBrowserctl:不注入 PYTHONUTF8(见其注释,2026-11-09 已撤)。
+      stdio: "ignore",
+      detached: true,
+      creationflags
+    });
+    const timer = setTimeout(() => {
+      if (done) return;
+      done = true;
+      try {
+        child.kill();
+      } catch {
+      }
+      resolve({ started: false, timedOut: true });
+    }, timeoutMs);
+    child.on("exit", () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve({ started: true });
+    });
+    child.on("error", (e) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve({ started: false, error: String(e && e.message || e) });
+    });
+  });
+}
+function gatePort() {
+  try {
+    return Number(readState().fwd_port) || 3080;
+  } catch {
+    return 3080;
+  }
+}
+function portOpen(port) {
+  return new Promise((resolve) => {
+    const s = net.connect({ port, host: "127.0.0.1", timeout: 1500 });
+    s.on("connect", () => {
+      s.destroy();
+      resolve(true);
+    });
+    s.on("error", () => resolve(false));
+    s.on("timeout", () => {
+      s.destroy();
+      resolve(false);
+    });
+  });
+}
+function waitTunnelReady(deadline) {
+  return new Promise((resolve) => {
+    const startedAt = Date.now();
+    const tick = () => {
+      const st = readState();
+      const hasFlag = Object.prototype.hasOwnProperty.call(st, "tunnel_ok");
+      if (hasFlag) {
+        if (st.tunnel_ok === true) {
+          resolve(tunnelReady());
+          return;
+        }
+      } else if (Date.now() - startedAt >= 4e3) {
+        resolve(tunnelReady());
+        return;
+      }
+      if (Date.now() >= deadline) {
+        resolve(tunnelReady());
+        return;
+      }
+      setTimeout(tick, 400);
+    };
+    tick();
+  });
+}
+async function buildTunnel() {
+  if (!ROOT) return { ok: false, started: false, forwarder: false, error: coreNotFoundError() };
+  const startedAt = Date.now();
+  if (tunnelState.sessionTunnel) {
+    const fwd2 = await portOpen(gatePort());
+    if (fwd2) {
+      const ready = tunnelReady();
+      if (ready.ok) return { ok: true, alreadyRunning: true, forwarder: true, tunnel: ready.tunnel };
+    }
+  }
+  const sec = readSecrets();
+  if (sec.server_mode === "official" && sec.server_token) {
+    const claimTask = fetch(OFFICIAL_API_BASE + "/api/claim-port", {
+      method: "POST",
+      headers: { authorization: "Bearer " + sec.server_token },
+      signal: AbortSignal.timeout(8e3)
+    }).then(async (r) => ({ ok: r.ok, status: r.status, j: await r.json().catch(() => ({})) })).catch((e) => ({ ok: false, status: 0, j: { error: String(e && e.message || e) } }));
+    const [stopRes, claimRes] = await Promise.all([
+      runBrowserctlAsync(["stop"], 8e3),
+      claimTask
+    ]);
+    if (stopRes.error) console.error("[browserctl] stop \u5931\u8D25:", stopRes.error);
+    const j = claimRes.j || {};
+    if (!claimRes.ok || !j.ok || !(Number(j.remotePort) > 0)) {
+      throw new Error("\u65E0\u6CD5\u83B7\u53D6\u7AEF\u53E3:" + (j.error || "HTTP " + claimRes.status));
+    }
+    const sec2 = readSecrets();
+    sec2.frp_remote_port = Number(j.remotePort);
+    if (j.linkSecret) sec2.server_link_secret = j.linkSecret;
+    writeSecrets(sec2);
+    try {
+      const st = readState();
+      st.remote_port = Number(j.remotePort);
+      if (j.linkSecret) st.link_secret = j.linkSecret;
+      writeState(st);
+    } catch (e) {
+    }
+  }
+  const result = runBrowserctl(["start"]);
+  const hasLeftovers = (() => {
+    try {
+      const s = readState();
+      return Array.isArray(s.elevated_leftovers) && s.elevated_leftovers.length > 0;
+    } catch {
+      return false;
+    }
+  })();
+  const fwdDeadlineMs = hasLeftovers ? 45e3 : 4e4;
+  const tunnelDeadlineMs = hasLeftovers ? 6e4 : 6e4;
+  if (result.started === false) {
+    return { ok: false, ...result, forwarder: false };
+  }
+  let fwd = false;
+  const deadline = Date.now() + fwdDeadlineMs;
+  while (Date.now() < deadline) {
+    fwd = await portOpen(gatePort());
+    if (fwd) break;
+    await new Promise((r) => setTimeout(r, 400));
+  }
+  if (!fwd) {
+    const tail = startLogTail(25);
+    return {
+      ok: false,
+      started: true,
+      forwarder: false,
+      error: "\u672C\u673A\u95F8\u673A(127.0.0.1:" + gatePort() + ")\u542F\u52A8\u5931\u8D25\u3002\n\u6700\u5E38\u89C1\u539F\u56E0:Windows Defender / \u5B89\u5168\u8F6F\u4EF6\u628A frpc.exe \u5224\u4E3A PUA \u62D2\u7EDD\u6267\u884C(WinError 5 \u62D2\u7EDD\u8BBF\u95EE)\u3002\n\u5904\u7406:\u5728 kit \u76EE\u5F55\u53CC\u51FB fix-antivirus.bat(\u63A8\u8350;\u6216\u53F3\u952E fix-antivirus.ps1 \u2192\u300C\u4F7F\u7528 PowerShell \u8FD0\u884C\u300D),\u8BE6\u89C1 INSTALL.md\u300C\u5E38\u89C1\u95EE\u9898\u300D\u7B2C 1 \u6761\u3002\n\u8BE6\u89C1 browserctl_start.log \u4E0E browserctl_fwd.log\u3002" + (tail ? "\n\n\u2014 \u542F\u52A8\u65E5\u5FD7\u5C3E\u90E8 \u2014\n" + tail : ""),
+      logTail: tail
+    };
+  }
+  const tunnel = await waitTunnelReady(startedAt + tunnelDeadlineMs);
+  if (!tunnel.ok) {
+    const tail = startLogTail(20);
+    return {
+      ok: false,
+      started: true,
+      forwarder: true,
+      tunnel: tunnel.tunnel,
+      error: "frp \u96A7\u9053\u672A\u8FDE\u901A(\u516C\u7F51\u5165\u53E3\u6682\u65F6\u6253\u4E0D\u5F00,\u4E8C\u7EF4\u7801\u5DF2\u9690\u85CF)\u3002\n" + (tunnel.error || "\u96A7\u9053\u5C1A\u672A\u5EFA\u7ACB(frpc \u672A\u8FDE\u63A5)") + "\n\u5904\u7406:\u786E\u8BA4\u672C\u673A\u80FD\u8BBF\u95EE frps(\u7AEF\u53E3/UDP \u672A\u88AB\u5B89\u5168\u8F6F\u4EF6\u62E6\u622A),\u7136\u540E\u91CD\u65B0\u70B9\u300C\u5F00\u59CB\u63A7\u5236\u300D;\u4ECD\u5931\u8D25\u8BF7\u67E5\u770B kit \u76EE\u5F55\u4E0B browserctl_frpc.log \u4E0E browserctl_start.log\u3002" + (tail ? "\n\n\u2014 \u542F\u52A8\u65E5\u5FD7\u5C3E\u90E8 \u2014\n" + tail : ""),
+      logTail: tail
+    };
+  }
+  tunnelState.sessionTunnel = true;
+  return { ok: true, ...result, forwarder: true, tunnel: tunnel.tunnel };
+}
+
+// src/host/gate-readers.js
+import crypto2 from "node:crypto";
+import { closeSync as closeSync2, existsSync as existsSync4, openSync as openSync2, readFileSync as readFileSync5, readSync as readSync2, statSync as statSync2 } from "node:fs";
+import os from "node:os";
+import path4 from "node:path";
 function applyOfficialSession(j) {
   const sec = readSecrets();
   sec.server_mode = "official";
@@ -5103,85 +5561,6 @@ function toUidUrl(url) {
 function secretLink() {
   return null;
 }
-var _pyResolved = null;
-function _pythonCandidates() {
-  const exe = process.platform === "win32" ? "python.exe" : "python3";
-  const list = [];
-  const envPy = process.env.BROWSERCTL_PYTHON || process.env.DSHREMOTE_PYTHON;
-  if (envPy) list.push({ cmd: envPy, pre: [] });
-  const root = path.dirname(SCRIPT_PATH);
-  list.push({ cmd: path.join(root, "python", exe), pre: [] });
-  list.push({ cmd: path.join(root, "python", "bin", "python3"), pre: [] });
-  const home = process.env.USERPROFILE || process.env.HOME || "";
-  if (home) {
-    const rtDir = path.join(home, ".dsh", "dsh-runtimes");
-    try {
-      for (const d of readdirSync(rtDir)) {
-        const base = path.join(rtDir, d, "dependencies", "python");
-        list.push({ cmd: path.join(base, "python.exe"), pre: [] });
-        list.push({ cmd: path.join(base, exe), pre: [] });
-        list.push({ cmd: path.join(base, "bin", "python3"), pre: [] });
-      }
-    } catch {
-    }
-  }
-  list.push({ cmd: "python", pre: [] });
-  list.push({ cmd: "python3", pre: [] });
-  if (process.platform === "win32") list.push({ cmd: "py", pre: ["-3"] });
-  return list;
-}
-function _pythonUsable(cand) {
-  try {
-    const r = spawnSync(cand.cmd, [
-      ...cand.pre,
-      "-c",
-      "import sys; raise SystemExit(0 if sys.version_info >= (3, 8) else 1)"
-    ], {
-      stdio: "ignore",
-      timeout: 8e3,
-      windowsHide: true
-    });
-    return r && r.status === 0;
-  } catch {
-    return false;
-  }
-}
-var PY_NOT_FOUND = '\u627E\u4E0D\u5230\u53EF\u7528\u7684 Python \u89E3\u91CA\u5668\u3002\u672C\u63D2\u4EF6\u9700\u8981 Python 3.8+,\u4F46\u901A\u5E38**\u65E0\u9700\u624B\u52A8\u5B89\u88C5**\u2014\u2014DSH \u81EA\u5E26\u8FD0\u884C\u65F6\u3002\n\u5DF2\u5C1D\u8BD5:\u73AF\u5883\u53D8\u91CF BROWSERCTL_PYTHON\u3001\u5305\u5185 python/\u3001DSH \u8FD0\u884C\u65F6 (~/.dsh/dsh-runtimes/*/dependencies/python)\u3001PATH \u4E0A\u7684 python/python3/py\u3002\n\u89E3\u51B3\u529E\u6CD5(\u4EFB\u9009\u5176\u4E00):\n  1. \u5B89\u88C5 Python 3.10+ \u5E76\u52FE\u9009 "Add python.exe to PATH"(https://www.python.org/downloads/);\n  2. \u8BBE\u7F6E\u73AF\u5883\u53D8\u91CF BROWSERCTL_PYTHON \u6307\u5411 python.exe \u7684\u5B8C\u6574\u8DEF\u5F84;\n  3. \u786E\u8BA4 DSH \u5B89\u88C5\u5B8C\u6574(\u81EA\u5E26\u8FD0\u884C\u65F6\u76EE\u5F55\u672A\u88AB\u6E05\u7406),\u7136\u540E\u91CD\u542F DSH\u3002';
-function resolvePython() {
-  if (_pyResolved) return _pyResolved;
-  for (const c of _pythonCandidates()) {
-    if (path.isAbsolute(c.cmd) && !existsSync(c.cmd)) continue;
-    if (_pythonUsable(c)) {
-      _pyResolved = c;
-      return c;
-    }
-  }
-  _pyResolved = { cmd: "python", pre: [], missing: true };
-  return _pyResolved;
-}
-var START_LOG = path.join(path.dirname(SCRIPT_PATH), "browserctl_start.log");
-var START_LOG_MAX = 256 * 1024;
-var FWD_LOG = path.join(CORE_DIR, "browserctl_fwd.log");
-var WATCH_LOG = path.join(CORE_DIR, "browserctl_watch.log");
-function startLogFd() {
-  try {
-    if (existsSync(START_LOG) && statSync(START_LOG).size > START_LOG_MAX) {
-      truncateSync(START_LOG, 0);
-    }
-    return openSync(START_LOG, "a");
-  } catch {
-    return null;
-  }
-}
-function startLogTail(n = 25) {
-  try {
-    const txt = decodeLogBuffer(readFileSync(START_LOG));
-    const lines = txt.split(/\r?\n/).filter((l) => l.trim());
-    return lines.slice(-n).join("\n");
-  } catch {
-    return "";
-  }
-}
 var TICKET_DIAG_LOG_SPECS = [
   { name: "browserctl_fwd.log", file: FWD_LOG, max: 64 * 1024 },
   { name: "browserctl_frpc.log", file: FRPC_LOG, max: 48 * 1024 },
@@ -5190,13 +5569,13 @@ var TICKET_DIAG_LOG_SPECS = [
 ];
 function tailLogText(file, maxBytes) {
   try {
-    const st = statSync(file);
+    const st = statSync2(file);
     if (!Number(st.size)) return { text: "", truncated: false };
     const start = Math.max(0, Number(st.size) - maxBytes);
-    const fd = openSync(file, "r");
+    const fd = openSync2(file, "r");
     try {
       const buf = Buffer.alloc(Number(st.size) - start);
-      readSync(fd, buf, 0, buf.length, start);
+      readSync2(fd, buf, 0, buf.length, start);
       let text = decodeLogBuffer(buf);
       if (start > 0) {
         const nl = text.indexOf("\n");
@@ -5205,7 +5584,7 @@ function tailLogText(file, maxBytes) {
       }
       return { text, truncated: false };
     } finally {
-      closeSync(fd);
+      closeSync2(fd);
     }
   } catch {
     return { text: "", truncated: false };
@@ -5239,159 +5618,22 @@ function exportDir() {
   } catch {
   }
   const candidates = [
-    path.join(base, "Desktop"),
-    path.join(base, "Downloads"),
+    path4.join(base, "Desktop"),
+    path4.join(base, "Downloads"),
     base
   ];
   for (const dir of candidates) {
     try {
-      if (existsSync(dir) && statSync(dir).isDirectory()) return dir;
+      if (existsSync4(dir) && statSync2(dir).isDirectory()) return dir;
     } catch {
     }
   }
   return base;
 }
-function runBrowserctl(args) {
-  const script = SCRIPT_PATH;
-  if (!existsSync(script)) {
-    return { started: false, error: ROOT ? "browserctl.py \u4E0D\u5B58\u5728: " + script : coreNotFoundError() };
-  }
-  const py = resolvePython();
-  if (py.missing) return { started: false, error: PY_NOT_FOUND };
-  const creationflags = process.platform === "win32" ? 8 | 512 | 16777216 | 134217728 : 0;
-  const fd = startLogFd();
-  const child = spawn(py.cmd, [...py.pre, script, ...args], {
-    cwd: path.dirname(script),
-    // 有 fd 就把子进程输出落盘(失败原因可回读);拿不到 fd 才退回忽略
-    stdio: fd === null ? "ignore" : ["ignore", fd, fd],
-    detached: true,
-    creationflags
-  });
-  if (fd !== null) {
-    try {
-      closeSync(fd);
-    } catch {
-    }
-  }
-  child.on("error", () => {
-  });
-  child.unref();
-  return { started: true };
-}
-function runBrowserctlAsync(args, timeoutMs = 8e3) {
-  return new Promise((resolve) => {
-    const script = SCRIPT_PATH;
-    if (!existsSync(script)) {
-      resolve({ started: false, error: ROOT ? "browserctl.py \u4E0D\u5B58\u5728: " + script : coreNotFoundError() });
-      return;
-    }
-    const py = resolvePython();
-    if (py.missing) {
-      resolve({ started: false, error: PY_NOT_FOUND });
-      return;
-    }
-    const creationflags = process.platform === "win32" ? 8 | 512 | 16777216 | 134217728 : 0;
-    let done = false;
-    const child = spawn(py.cmd, [...py.pre, script, ...args], {
-      cwd: path.dirname(script),
-      // 同 runBrowserctl:不注入 PYTHONUTF8(见其注释,2026-11-09 已撤)。
-      stdio: "ignore",
-      detached: true,
-      creationflags
-    });
-    const timer = setTimeout(() => {
-      if (done) return;
-      done = true;
-      try {
-        child.kill();
-      } catch {
-      }
-      resolve({ started: false, timedOut: true });
-    }, timeoutMs);
-    child.on("exit", () => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      resolve({ started: true });
-    });
-    child.on("error", (e) => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      resolve({ started: false, error: String(e && e.message || e) });
-    });
-  });
-}
-var PS_EXE = "powershell.exe";
-function _psQuote(s) {
-  return "'" + String(s).replace(/'/g, "''") + "'";
-}
-function runElevated(action = "start") {
-  if (process.platform !== "win32") {
-    return Promise.resolve({ ok: false, error: "\u63D0\u6743\u542F\u52A8\u53EA\u652F\u6301 Windows(\u5F53\u524D\u5E73\u53F0 " + process.platform + ")" });
-  }
-  if (!ROOT) return Promise.resolve({ ok: false, error: coreNotFoundError() });
-  if (!existsSync(SCRIPT_PATH)) {
-    return Promise.resolve({ ok: false, error: "browserctl.py \u4E0D\u5B58\u5728: " + SCRIPT_PATH });
-  }
-  const py = resolvePython();
-  if (py.missing) return Promise.resolve({ ok: false, error: PY_NOT_FOUND });
-  const argList = [...py.pre, SCRIPT_PATH, action].map(_psQuote).join(",");
-  const cmd = "$ErrorActionPreference='Stop'; try { $p = Start-Process -FilePath " + _psQuote(py.cmd) + " -ArgumentList @(" + argList + ") -WorkingDirectory " + _psQuote(path.dirname(SCRIPT_PATH)) + " -Verb RunAs -WindowStyle Hidden -PassThru; Write-Output ('ELEVATED_PID=' + $p.Id) } catch { Write-Output ('ELEVATE_ERROR=' + $_.Exception.Message); exit 3 }";
-  return new Promise((resolve) => {
-    let out = "";
-    let err = "";
-    let done = false;
-    let timer = null;
-    const finish = (v) => {
-      if (done) return;
-      done = true;
-      if (timer) clearTimeout(timer);
-      resolve(v);
-    };
-    let child = null;
-    try {
-      child = spawn(PS_EXE, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", cmd], {
-        windowsHide: true,
-        stdio: ["ignore", "pipe", "pipe"]
-      });
-    } catch (e) {
-      finish({ ok: false, error: "\u65E0\u6CD5\u8C03\u7528 PowerShell: " + String(e && e.message || e) });
-      return;
-    }
-    child.stdout.on("data", (d) => {
-      out += String(d);
-    });
-    child.stderr.on("data", (d) => {
-      err += String(d);
-    });
-    child.on("error", (e) => finish({ ok: false, error: "\u65E0\u6CD5\u8C03\u7528 PowerShell: " + String(e && e.message || e) }));
-    timer = setTimeout(() => {
-      try {
-        child.kill();
-      } catch {
-      }
-      finish({ ok: true, pending: true });
-    }, 9e4);
-    child.on("exit", (code) => {
-      const m = /ELEVATED_PID=(\d+)/.exec(out);
-      if (code === 0 && m) {
-        finish({ ok: true, elevated: true, pid: Number(m[1]) });
-        return;
-      }
-      const reason = (/ELEVATE_ERROR=(.+)/.exec(out) || [])[1] || err.trim() || out.trim();
-      finish({
-        ok: false,
-        canceled: code === 3,
-        error: reason ? "\u63D0\u6743\u88AB\u62D2\u7EDD\u6216\u6267\u884C\u5931\u8D25:" + reason : "\u63D0\u6743\u88AB\u53D6\u6D88(UAC \u5BF9\u8BDD\u6846\u6CA1\u6709\u786E\u8BA4)\u3002"
-      });
-    });
-  });
-}
 function totpWrite(enabled, reset) {
   const st = readState();
   if (enabled && (reset || !st.totp_secret)) {
-    st.totp_secret = base32Encode(crypto.randomBytes(20));
+    st.totp_secret = base32Encode(crypto2.randomBytes(20));
   }
   if (!enabled && reset) delete st.totp_secret;
   st.totp_enabled = !!enabled;
@@ -5420,7 +5662,7 @@ function base32Encode(buf) {
 }
 function readSessions() {
   try {
-    let rows = JSON.parse(readFileSync(SESSIONS_PATH, "utf8"));
+    let rows = JSON.parse(readFileSync5(SESSIONS_PATH, "utf8"));
     if (!Array.isArray(rows)) return [];
     const now = Date.now() / 1e3;
     const seen = /* @__PURE__ */ new Map();
@@ -5441,7 +5683,7 @@ function readSessions() {
 }
 function readEvents() {
   try {
-    const rows = JSON.parse(readFileSync(EVENTS_PATH, "utf8"));
+    const rows = JSON.parse(readFileSync5(EVENTS_PATH, "utf8"));
     return Array.isArray(rows) ? rows.slice(-60) : [];
   } catch {
     return [];
@@ -5449,7 +5691,7 @@ function readEvents() {
 }
 function readDevices() {
   try {
-    const rows = JSON.parse(readFileSync(DEVICES_PATH, "utf8"));
+    const rows = JSON.parse(readFileSync5(DEVICES_PATH, "utf8"));
     return Array.isArray(rows) ? rows : [];
   } catch {
     return [];
@@ -5458,280 +5700,1548 @@ function readDevices() {
 function totpUri(secret) {
   return "otpauth://totp/DshRemote:DeepSeekPanel?secret=" + secret + "&issuer=DshRemote&algorithm=SHA1&digits=6&period=30";
 }
-function gatePort() {
-  try {
-    return Number(readState().fwd_port) || 3080;
-  } catch {
-    return 3080;
+
+// src/host/routes/lifecycle.js
+var ensure = async (req, res, url) => {
+  if (tunnelState.ensureRunning) {
+    sendJson(res, 200, {
+      ok: true,
+      pending: true,
+      forwarder: await portOpen(gatePort()),
+      link: secretLink(),
+      tunnel: tunnelReady().tunnel
+    });
+    return;
   }
-}
-function portOpen(port) {
-  return new Promise((resolve) => {
-    const s = net.connect({ port, host: "127.0.0.1", timeout: 1500 });
-    s.on("connect", () => {
-      s.destroy();
-      resolve(true);
-    });
-    s.on("error", () => resolve(false));
-    s.on("timeout", () => {
-      s.destroy();
-      resolve(false);
-    });
+  const inFlight = (async () => {
+    try {
+      const r = await buildTunnel();
+      const code = r && r.ok === false ? 503 : 200;
+      tunnelState.lastEnsureError = r && r.ok === false ? String(r.error || "") : "";
+      sendJson(res, code, { ...r, link: secretLink(), tunnel: r && r.tunnel || tunnelReady().tunnel });
+    } catch (e) {
+      console.error("[browserctl] ensure \u5F02\u5E38:", e);
+      tunnelState.lastEnsureError = "\u542F\u52A8\u5931\u8D25:" + String(e && e.message || e);
+      sendJson(res, 503, { ok: false, error: tunnelState.lastEnsureError, tunnel: tunnelReady().tunnel });
+    } finally {
+      tunnelState.ensureRunning = null;
+    }
+  })();
+  tunnelState.ensureRunning = inFlight;
+  return;
+};
+var status = async (req, res, url) => {
+  const fwd = await portOpen(gatePort());
+  const ready = tunnelReady();
+  sendJson(res, 200, {
+    forwarder: fwd,
+    link: secretLink(),
+    startError: fwd ? "" : tunnelState.lastEnsureError,
+    tunnel: {
+      ok: ready.ok,
+      error: ready.ok ? "" : String(ready.error || ""),
+      port: Number(readState().remote_port) || 0,
+      // pending = 闸机正在自愈(启动中/重拉中):前端据此自动重试
+      // 二维码,用户不必再点一次「开始控制」(2026-11-07 用户反馈)
+      pending: !ready.ok && !!ready.tunnel.pending
+    }
   });
-}
-function waitTunnelReady(deadline) {
-  return new Promise((resolve) => {
-    const startedAt = Date.now();
-    const tick = () => {
-      const st = readState();
-      const hasFlag = Object.prototype.hasOwnProperty.call(st, "tunnel_ok");
-      if (hasFlag) {
-        if (st.tunnel_ok === true) {
-          resolve(tunnelReady());
-          return;
-        }
-      } else if (Date.now() - startedAt >= 4e3) {
-        resolve(tunnelReady());
-        return;
-      }
-      if (Date.now() >= deadline) {
-        resolve(tunnelReady());
-        return;
-      }
-      setTimeout(tick, 400);
-    };
-    tick();
+  return;
+};
+var stop = async (req, res, url) => {
+  try {
+    const sec = readSecrets();
+    if (sec.server_mode === "official" && sec.server_token) {
+      await fetch(OFFICIAL_API_BASE + "/api/release-port", {
+        method: "POST",
+        headers: { authorization: "Bearer " + sec.server_token },
+        signal: AbortSignal.timeout(5e3)
+      });
+    }
+  } catch (e) {
+    console.error("[browserctl] release-port \u5F02\u5E38:", e);
+  }
+  sendJson(res, 200, runBrowserctl(["stop"]));
+  return;
+};
+var elevate = async (req, res, url) => {
+  const action = (url.searchParams.get("action") || "start").toLowerCase();
+  if (action !== "start" && action !== "stop") {
+    sendJson(res, 400, { ok: false, error: "action \u53EA\u80FD\u662F start \u6216 stop" });
+    return;
+  }
+  const r = await runElevated(action);
+  sendJson(res, r.ok ? 200 : r.canceled ? 409 : 500, {
+    ...r,
+    action,
+    forwarder: await portOpen(gatePort()),
+    tunnel: tunnelReady().tunnel
   });
-}
-async function buildTunnel() {
-  if (!ROOT) return { ok: false, started: false, forwarder: false, error: coreNotFoundError() };
-  const startedAt = Date.now();
-  if (sessionTunnel) {
-    const fwd2 = await portOpen(gatePort());
-    if (fwd2) {
-      const ready = tunnelReady();
-      if (ready.ok) return { ok: true, alreadyRunning: true, forwarder: true, tunnel: ready.tunnel };
+  return;
+};
+var qr = async (req, res, url) => {
+  if (!await tunnelGuard(res)) return;
+  try {
+    const r = await fetch("http://127.0.0.1:" + gatePort() + "/browserctl-gate/link?ttl=86400", {
+      method: "GET",
+      headers: adminHeaders(),
+      signal: AbortSignal.timeout(4e3)
+    });
+    const j = await r.json();
+    if (!j.ok) {
+      sendJson(res, 503, { error: j.error || "\u95F8\u673A\u672A\u5C31\u7EEA" });
+      return;
+    }
+    const uidUrl = toUidUrl(j.url);
+    const svg = await qrSvg(uidUrl);
+    sendJson(res, 200, { url: uidUrl, svg, ttl: j.ttl, exp: j.exp, panel: effectivePanelUrl() });
+  } catch (e) {
+    sendJson(res, 503, { error: "\u65E0\u6CD5\u8FDE\u63A5\u6D4F\u89C8\u5668\u63A7\u5236\u95F8\u673A:" + String(e && e.message || e) + ' (\u5148\u70B9"\u5F00\u59CB\u63A7\u5236"\u542F\u52A8\u96A7\u9053)' });
+  }
+  return;
+};
+var link = async (req, res, url) => {
+  if (!await tunnelGuard(res)) return;
+  let ttl = 86400;
+  const rawTtl = parseInt(url.searchParams.get("ttl") || "", 10);
+  if (!Number.isNaN(rawTtl)) ttl = Math.max(60, Math.min(604800, rawTtl));
+  let uses = 1;
+  const rawUses = parseInt(url.searchParams.get("uses") || "", 10);
+  if (!Number.isNaN(rawUses)) uses = Math.max(0, Math.min(99, rawUses));
+  try {
+    const r = await fetch("http://127.0.0.1:" + gatePort() + "/browserctl-gate/link?ttl=" + ttl + "&uses=" + uses, {
+      method: "GET",
+      headers: adminHeaders(),
+      signal: AbortSignal.timeout(4e3)
+    });
+    const j = await r.json();
+    if (!j.ok) {
+      sendJson(res, 503, { error: j.error || "\u95F8\u673A\u672A\u5C31\u7EEA" });
+      return;
+    }
+    let svg = "";
+    const uidUrl = toUidUrl(j.url);
+    try {
+      svg = await qrSvg(uidUrl);
+    } catch (e) {
+      svg = "";
+    }
+    sendJson(res, 200, { url: uidUrl, svg, ttl: j.ttl, exp: j.exp, uses: j.uses, panel: effectivePanelUrl() });
+  } catch (e) {
+    sendJson(res, 503, { error: "\u65E0\u6CD5\u8FDE\u63A5\u6D4F\u89C8\u5668\u63A7\u5236\u95F8\u673A:" + String(e && e.message || e) + ' (\u5148\u70B9"\u5F00\u59CB\u63A7\u5236"\u542F\u52A8\u96A7\u9053)' });
+  }
+  return;
+};
+var fixAv = async (req, res, url) => {
+  const r = await runAntivirusFix();
+  sendJson(res, r.ok ? 200 : r.canceled ? 409 : 500, r);
+  return;
+};
+var ROUTES = {
+  "/browserctl/api/ensure": ensure,
+  "/browserctl/api/status": status,
+  "/browserctl/api/stop": stop,
+  "/browserctl/api/elevate": elevate,
+  "/browserctl/api/fix-av": fixAv,
+  "/browserctl/api/qr": qr,
+  "/browserctl/api/link": link
+};
+
+// src/host/routes/pairing.js
+var pair = async (req, res, url) => {
+  if (!await tunnelGuard(res)) return;
+  try {
+    const uses = Math.max(1, Math.min(50, parseInt(url.searchParams.get("uses") || "1", 10) || 1));
+    const r = await fetch("http://127.0.0.1:" + gatePort() + "/browserctl-gate/pair?uses=" + uses, {
+      method: "POST",
+      headers: adminHeaders(),
+      signal: AbortSignal.timeout(4e3)
+    });
+    const j = await r.json();
+    if (!j.ok) {
+      sendJson(res, 502, { error: j.error || "\u95F8\u673A\u62D2\u7EDD\u521B\u5EFA\u914D\u5BF9", tunnel: j.tunnel });
+      return;
+    }
+    const uidUrl = toUidUrl(j.url);
+    const svg = await qrSvg(uidUrl);
+    sendJson(res, 200, {
+      url: uidUrl,
+      svg,
+      ttl: j.ttl || 60,
+      panel: effectivePanelUrl(),
+      once: true,
+      grant: j.grant || "",
+      uses: j.uses || uses,
+      remaining: j.remaining || uses,
+      kind: j.kind || "pair",
+      // 闸机实例(2026-11-29 防呆):remote_port,面板卡片据此提示「码属于本机
+      // 实例」,与 App 报错里的实例对照;老闸机无此字段时为 0。
+      inst: j.inst || 0
+    });
+  } catch (e) {
+    sendJson(res, 503, { error: "\u65E0\u6CD5\u8FDE\u63A5\u6D4F\u89C8\u5668\u63A7\u5236\u95F8\u673A:" + String(e && e.message || e) + ' (\u5148\u70B9"\u5F00\u59CB\u63A7\u5236"\u542F\u52A8\u96A7\u9053)' });
+  }
+  return;
+};
+var pairStatus = async (req, res, url) => {
+  const grant = (url.searchParams.get("g") || "").trim();
+  if (!grant) {
+    sendJson(res, 400, { ok: false, error: "\u7F3A\u5C11 g \u53C2\u6570" });
+    return;
+  }
+  try {
+    const r = await fetch("http://127.0.0.1:" + gatePort() + "/browserctl-gate/pair/status?g=" + encodeURIComponent(grant), {
+      headers: adminHeaders(),
+      signal: AbortSignal.timeout(4e3)
+    });
+    const j = await r.json();
+    sendJson(res, 200, j);
+  } catch (e) {
+    sendJson(res, 503, { ok: false, error: "\u95F8\u673A\u672A\u8FD0\u884C" });
+  }
+  return;
+};
+var pairLong = async (req, res, url) => {
+  if (!await tunnelGuard(res)) return;
+  try {
+    const r = await fetch("http://127.0.0.1:" + gatePort() + "/browserctl-gate/pair?ttl=long", {
+      method: "POST",
+      headers: adminHeaders(),
+      signal: AbortSignal.timeout(6e3)
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.ok) {
+      sendJson(res, r.ok ? 502 : 503, { error: j && j.error || "\u95F8\u673A HTTP " + r.status, tunnel: j && j.tunnel });
+      return;
+    }
+    const uidUrl = toUidUrl(j.url);
+    let svg = "";
+    try {
+      svg = await qrSvg(uidUrl);
+    } catch (e) {
+      svg = "";
+    }
+    sendJson(res, 200, { ok: true, url: uidUrl, svg, long: true, ttl: j.ttl || 0, panel: effectivePanelUrl(), kind: j.kind || "long_pair", grant: j.grant || "", uses: j.uses || 1, remaining: j.remaining || 1, inst: j.inst || 0 });
+  } catch (e) {
+    sendJson(res, 503, { error: "\u65E0\u6CD5\u8FDE\u63A5\u6D4F\u89C8\u5668\u63A7\u5236\u95F8\u673A:" + String(e && e.message || e) + ' (\u5148\u70B9"\u5F00\u59CB\u63A7\u5236"\u542F\u52A8\u96A7\u9053)' });
+  }
+  return;
+};
+var totp = async (req, res, url) => {
+  const st = readState();
+  const enabled = !!st.totp_enabled;
+  const secret = st.totp_secret || null;
+  const base = { enabled, secret, sessions: readSessions(), devices: readDevices(), events: readEvents() };
+  if (enabled && secret) {
+    base.uri = totpUri(secret);
+    try {
+      base.svg = await qrSvg(base.uri);
+    } catch {
+    }
+  } else if (secret) {
+    base.uri = totpUri(secret);
+  }
+  sendJson(res, 200, base);
+  return;
+};
+var totpToggle = async (req, res, url) => {
+  const enabled = (url.searchParams.get("enabled") || "").trim();
+  const reset = (url.searchParams.get("reset") || "").trim();
+  const result = totpWrite(enabled === "1", reset === "1");
+  if (result.ok && result.enabled && result.secret) {
+    result.uri = totpUri(result.secret);
+    try {
+      result.svg = await qrSvg(result.uri);
+    } catch {
     }
   }
+  sendJson(res, 200, result);
+  return;
+};
+var totpKick = async (req, res, url) => {
+  const dev = (url.searchParams.get("dev") || "").trim();
+  const isLocalCall2 = !req.headers["x-real-ip"] && !req.headers["x-forwarded-for"];
+  if (isLocalCall2) {
+    try {
+      const target = dev ? "http://127.0.0.1:" + gatePort() + "/browserctl-gate/kick?dev=" + encodeURIComponent(dev) : "http://127.0.0.1:" + gatePort() + "/browserctl-gate/kick-all";
+      const r = await fetch(target, {
+        method: "POST",
+        headers: adminHeaders(),
+        signal: AbortSignal.timeout(6e3)
+      });
+      const j = await r.json().catch(() => ({}));
+      if (r.ok && j && j.ok) {
+        sendJson(res, 200, { ok: true });
+        return;
+      }
+      if (r.status === 400 || r.status === 401 || r.status === 403) {
+        sendJson(res, r.status, { ok: false, error: j && j.error || "\u95F8\u673A\u62D2\u7EDD " + r.status });
+        return;
+      }
+    } catch {
+    }
+  }
+  const st = readState();
+  if (dev) {
+    st.gate_kick_devs = [...st.gate_kick_devs || [], dev];
+  } else {
+    st.gate_kick_seq = (st.gate_kick_seq || 0) + 1;
+  }
+  try {
+    writeState(st);
+  } catch (e) {
+    sendJson(res, 500, { ok: false, error: String(e) });
+    return;
+  }
+  sendJson(res, 200, { ok: true });
+  return;
+};
+var ROUTES2 = {
+  "/browserctl/api/pair": pair,
+  "/browserctl/api/pair-status": pairStatus,
+  "/browserctl/api/pair-long": pairLong,
+  "/browserctl/api/totp": totp,
+  "/browserctl/api/totp-toggle": totpToggle,
+  "/browserctl/api/totp-kick": totpKick
+};
+
+// src/host/routes/security.js
+var blacklistRemove = async (req, res, url) => {
+  const ip = (url.searchParams.get("ip") || "").trim();
+  if (!ip) {
+    sendJson(res, 400, { ok: false, error: "\u7F3A\u5C11 ip \u53C2\u6570" });
+    return;
+  }
+  const rows = readBlacklist();
+  const next = rows.filter((r) => r.ip !== ip);
+  try {
+    writeBlacklist(next);
+  } catch (e) {
+    sendJson(res, 500, { ok: false, error: String(e) });
+    return;
+  }
+  sendJson(res, 200, { ok: true, blacklist: next });
+  return;
+};
+var blacklistAdd = async (req, res, url) => {
+  const ip = (url.searchParams.get("ip") || "").trim();
+  const dev = (url.searchParams.get("dev") || "").trim();
+  if (!ip && !dev) {
+    sendJson(res, 400, { ok: false, error: "\u7F3A\u5C11 ip \u6216 dev \u53C2\u6570" });
+    return;
+  }
+  const rows = readBlacklist();
+  const existing = rows.find((r) => r.ip === ip);
+  if (existing) {
+    const n = (url.searchParams.get("name") || "").trim();
+    const rs = (url.searchParams.get("reason") || "").trim();
+    if (n) existing.name = n;
+    if (rs) existing.reason = rs;
+  } else {
+    rows.push({
+      ip,
+      dev,
+      name: (url.searchParams.get("name") || "\u672A\u77E5").trim(),
+      reason: (url.searchParams.get("reason") || "\u7BA1\u7406\u5458\u5C01\u7981").trim(),
+      since: Date.now() / 1e3
+    });
+  }
+  try {
+    writeBlacklist(rows);
+  } catch (e) {
+    sendJson(res, 500, { ok: false, error: String(e) });
+    return;
+  }
+  sendJson(res, 200, { ok: true, blacklist: readBlacklist() });
+  return;
+};
+var sessionDays = async (req, res, url) => {
+  const isPost = req.method === "POST";
+  try {
+    const target = "http://127.0.0.1:" + gatePort() + "/browserctl-gate/session-days" + (isPost ? "?days=" + encodeURIComponent(url.searchParams.get("days") || "") : "");
+    const r = await fetch(target, {
+      method: isPost ? "POST" : "GET",
+      headers: adminHeaders(),
+      signal: AbortSignal.timeout(6e3)
+    });
+    const j = await r.json().catch(() => ({}));
+    sendJson(res, r.status, j && j.ok ? j : { ok: false, error: j && j.error || "\u95F8\u673A\u8FD4\u56DE " + r.status });
+  } catch (e) {
+    sendJson(res, 503, { ok: false, error: "\u95F8\u673A\u672A\u8FD0\u884C\u6216\u4E0D\u53EF\u8FBE: " + String(e) });
+  }
+  return;
+};
+var sig = async (req, res, url) => {
+  try {
+    const r = await fetch("http://127.0.0.1:" + gatePort() + "/browserctl-gate/sig-toggle", {
+      method: "GET",
+      headers: adminHeaders(),
+      signal: AbortSignal.timeout(4e3)
+    });
+    const j = await r.json();
+    sendJson(res, j && j.ok ? 200 : 503, j);
+  } catch (e) {
+    sendJson(res, 503, { ok: false, error: "\u95F8\u673A\u672A\u8FD0\u884C" });
+  }
+  return;
+};
+var sigToggle = async (req, res, url) => {
+  const enforce = (url.searchParams.get("enforce") || "").trim() === "1" ? "1" : "0";
+  const force = (url.searchParams.get("force") || "").trim() === "1" ? "&force=1" : "";
+  try {
+    const r = await fetch("http://127.0.0.1:" + gatePort() + "/browserctl-gate/sig-toggle?enforce=" + enforce + force, {
+      method: "POST",
+      headers: adminHeaders(),
+      signal: AbortSignal.timeout(4e3)
+    });
+    const j = await r.json();
+    sendJson(res, r.status, j);
+  } catch (e) {
+    sendJson(res, 503, { ok: false, error: "\u95F8\u673A\u672A\u8FD0\u884C" });
+  }
+  return;
+};
+var sigHealth = async (req, res, url) => {
+  try {
+    const r = await fetch("http://127.0.0.1:" + gatePort() + "/browserctl-gate/healthz", {
+      method: "GET",
+      headers: adminHeaders(),
+      signal: AbortSignal.timeout(4e3)
+    });
+    const j = await r.json();
+    sendJson(res, j && j.ok ? 200 : 503, j);
+  } catch (e) {
+    sendJson(res, 503, { ok: false, error: "\u95F8\u673A\u672A\u8FD0\u884C" });
+  }
+  return;
+};
+var gateRestart = async (req, res, url) => {
+  try {
+    const r = await fetch("http://127.0.0.1:" + gatePort() + "/browserctl-gate/gate-restart", {
+      method: "POST",
+      headers: adminHeaders(),
+      signal: AbortSignal.timeout(4e3)
+    });
+    const j = await r.json().catch(() => ({}));
+    sendJson(res, j && j.ok ? 200 : 502, j);
+  } catch (e) {
+    sendJson(res, 200, { ok: true, restarting: true, hint: "\u95F8\u673A\u5DF2\u9000\u51FA,\u6B63\u5728\u91CD\u542F" });
+  }
+  return;
+};
+var revokeAll = async (req, res, url) => {
+  try {
+    const r = await fetch("http://127.0.0.1:" + gatePort() + "/browserctl-gate/revoke-all", {
+      method: "POST",
+      headers: adminHeaders(),
+      signal: AbortSignal.timeout(15e3)
+    });
+    const j = await r.json();
+    sendJson(res, j && j.ok ? 200 : 502, j);
+  } catch (e) {
+    sendJson(res, 503, { ok: false, error: "\u95F8\u673A\u672A\u8FD0\u884C" });
+  }
+  return;
+};
+var ROUTES3 = {
+  "/browserctl/api/blacklist-remove": blacklistRemove,
+  "/browserctl/api/blacklist-add": blacklistAdd,
+  "/browserctl/api/session-days": sessionDays,
+  "/browserctl/api/sig": sig,
+  "/browserctl/api/sig-toggle": sigToggle,
+  "/browserctl/api/sig-health": sigHealth,
+  "/browserctl/api/gate-restart": gateRestart,
+  "/browserctl/api/revoke-all": revokeAll
+};
+
+// src/host/routes/account.js
+import { spawn as spawn4 } from "node:child_process";
+import crypto3 from "node:crypto";
+import path5 from "node:path";
+var oauthBegin = async (req, res, url) => {
+  if (req.method !== "POST") {
+    sendJson(res, 405, { ok: false, error: "POST only" });
+    return;
+  }
+  try {
+    const r = await fetch(OFFICIAL_API_BASE + "/api/oauth/device", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ client_id: OAUTH_CLIENT_ID }),
+      signal: AbortSignal.timeout(1e4)
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.ok) {
+      sendJson(res, r.ok ? 400 : r.status, { ok: false, error: j.error || "\u5B98\u65B9\u670D\u52A1\u5668 HTTP " + r.status });
+      return;
+    }
+    sendJson(res, 200, {
+      ok: true,
+      deviceCode: j.device_code,
+      userCode: j.user_code,
+      verificationUri: j.verification_uri_complete || j.verification_uri,
+      expiresIn: Number(j.expires_in) || 900,
+      interval: Math.max(3, Number(j.interval) || 5)
+    });
+  } catch (e) {
+    sendJson(res, 502, { ok: false, error: "\u65E0\u6CD5\u8FDE\u63A5\u5B98\u65B9\u670D\u52A1\u5668:" + String(e && e.message || e) });
+  }
+  return;
+};
+var oauthOpen = async (req, res, url) => {
+  if (req.method !== "POST") {
+    sendJson(res, 405, { ok: false, error: "POST only" });
+    return;
+  }
+  const raw = (url.searchParams.get("url") || "").trim();
+  let target;
+  try {
+    target = new URL(raw);
+  } catch {
+    sendJson(res, 400, { ok: false, error: "url \u53C2\u6570\u65E0\u6548" });
+    return;
+  }
+  const host = target.hostname.toLowerCase();
+  if (!(host === "remote.ymzcc.com" || host.endsWith(".ymzcc.com"))) {
+    sendJson(res, 400, { ok: false, error: "\u4E0D\u5141\u8BB8\u6253\u5F00\u8BE5\u5730\u5740" });
+    return;
+  }
+  const href = target.toString();
+  const candidates = [
+    ["rundll32", ["url.dll,FileProtocolHandler", href]],
+    ["explorer", [href]]
+  ];
+  let launched = false;
+  for (const [bin, args] of candidates) {
+    try {
+      const child = spawn4(bin, args, {
+        cwd: path5.dirname(SCRIPT_PATH),
+        stdio: "ignore",
+        detached: true,
+        windowsHide: true
+      });
+      child.on("error", () => {
+      });
+      child.unref();
+      launched = true;
+    } catch {
+    }
+  }
+  if (!launched) {
+    sendJson(res, 500, { ok: false, error: "\u65E0\u6CD5\u6253\u5F00\u6D4F\u89C8\u5668,\u8BF7\u7528\u4E0B\u65B9\u94FE\u63A5\u624B\u52A8\u6253\u5F00" });
+    return;
+  }
+  sendJson(res, 200, { ok: true });
+  return;
+};
+var oauthPoll = async (req, res, url) => {
+  if (req.method !== "POST") {
+    sendJson(res, 405, { ok: false, error: "POST only" });
+    return;
+  }
+  const deviceCode = (url.searchParams.get("device_code") || "").trim();
+  if (!deviceCode) {
+    sendJson(res, 400, { ok: false, error: "\u7F3A\u5C11 device_code \u53C2\u6570" });
+    return;
+  }
+  try {
+    const r = await fetch(OFFICIAL_API_BASE + "/api/oauth/token", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        grant_type: "urn:ietf:params:oauth:grant-type:device_code",
+        device_code: deviceCode,
+        client_id: OAUTH_CLIENT_ID
+      }),
+      signal: AbortSignal.timeout(1e4)
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.ok) {
+      const code = j.code || "";
+      if (code === "authorization_pending" || code === "slow_down") {
+        sendJson(res, 200, { ok: false, pending: true, interval: Math.max(3, Number(j.interval) || 5), error: j.error || "\u7B49\u5F85\u6388\u6743" });
+        return;
+      }
+      sendJson(res, 200, { ok: false, pending: false, error: j.error || "\u5B98\u65B9\u670D\u52A1\u5668 HTTP " + r.status, code });
+      return;
+    }
+    applyOfficialSession(j);
+    sendJson(res, 200, {
+      ok: true,
+      email: j.email || "",
+      uid: j.uid,
+      remotePort: Number(j.remotePort) || null,
+      panelUrl: j.panelUrl || null
+    });
+  } catch (e) {
+    sendJson(res, 502, { ok: false, error: "\u65E0\u6CD5\u8FDE\u63A5\u5B98\u65B9\u670D\u52A1\u5668:" + String(e && e.message || e) });
+  }
+  return;
+};
+var serverLogout = async (req, res, url) => {
+  if (req.method !== "POST") {
+    sendJson(res, 405, { ok: false, error: "POST only" });
+    return;
+  }
   const sec = readSecrets();
-  if (sec.server_mode === "official" && sec.server_token) {
-    const claimTask = fetch(OFFICIAL_API_BASE + "/api/claim-port", {
+  delete sec.server_uid;
+  delete sec.server_email;
+  delete sec.server_token;
+  delete sec.server_link_secret;
+  delete sec.server_panel_url;
+  delete sec.frp_remote_port;
+  delete sec.frp_token;
+  delete sec.frp_token_official;
+  writeSecrets(sec);
+  try {
+    const st = readState();
+    st.link_secret = crypto3.randomBytes(16).toString("hex");
+    st.gate_kick_seq = (st.gate_kick_seq || 0) + 1;
+    writeState(st);
+  } catch (e) {
+  }
+  sendJson(res, 200, { ok: true });
+  return;
+};
+var serverLogin = async (req, res, url) => {
+  if (req.method !== "POST") {
+    sendJson(res, 405, { ok: false, error: "POST only" });
+    return;
+  }
+  try {
+    let body = {};
+    try {
+      body = JSON.parse((await readRawBody(req)).toString("utf-8") || "{}");
+    } catch {
+      body = {};
+    }
+    const email = String(body.email || "").trim();
+    const password = String(body.password || "");
+    if (!email || !password) {
+      sendJson(res, 400, { ok: false, error: "\u8BF7\u8F93\u5165\u90AE\u7BB1\u548C\u5BC6\u7801" });
+      return;
+    }
+    const r = await fetch(OFFICIAL_API_BASE + "/api/login", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ login: email, password }),
+      signal: AbortSignal.timeout(15e3)
+    });
+    const j = await r.json().catch(() => ({}));
+    if (j && j.need2FA) {
+      sendJson(res, 401, { ok: false, need2FA: true, error: "\u8BE5\u8D26\u53F7\u5F00\u4E86\u4E24\u6B65\u9A8C\u8BC1,\u8BF7\u6539\u7528\u300C\u8BBE\u5907\u6388\u6743\u300D\u767B\u5F55" });
+      return;
+    }
+    if (!(j && j.token)) {
+      sendJson(res, r.ok ? 401 : r.status, { ok: false, error: j && j.error || "\u767B\u5F55\u5931\u8D25,\u8BF7\u68C0\u67E5\u90AE\u7BB1\u548C\u5BC6\u7801" });
+      return;
+    }
+    const sec = readSecrets();
+    sec.server_mode = "official";
+    sec.server_token = j.token;
+    sec.server_uid = j.uid || j.user && j.user.uid || sec.server_uid;
+    sec.server_email = j.email || email;
+    if (j.linkSecret) sec.server_link_secret = j.linkSecret;
+    if (j.frpToken) sec.frp_token = j.frpToken;
+    sec.server_panel_url = j.panelUrl || "";
+    if (Number(j.remotePort) > 0) sec.frp_remote_port = Number(j.remotePort);
+    else delete sec.frp_remote_port;
+    writeSecrets(sec);
+    sendJson(res, 200, { ok: true, email: sec.server_email, uid: sec.server_uid });
+  } catch (e) {
+    sendJson(res, 502, { ok: false, error: "\u767B\u5F55\u8BF7\u6C42\u5931\u8D25:" + String(e && e.message || e) });
+  }
+  return;
+};
+var serverMe = async (req, res, url) => {
+  const sec = readSecrets();
+  if (!sec.server_token) {
+    sendJson(res, 200, { ok: false, loggedIn: false });
+    return;
+  }
+  try {
+    const r = await fetch(OFFICIAL_API_BASE + "/api/me", {
+      headers: { authorization: "Bearer " + sec.server_token },
+      signal: AbortSignal.timeout(8e3)
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.ok) {
+      sendJson(res, 200, { ok: true, loggedIn: false, stale: true });
+      return;
+    }
+    sendJson(res, 200, { ok: true, loggedIn: true, email: j.email, uid: j.uid, remotePort: j.remotePort, panelUrl: j.panelUrl, status: j.status });
+  } catch (e) {
+    sendJson(res, 502, { ok: false, error: "\u65E0\u6CD5\u8FDE\u63A5\u5B98\u65B9\u670D\u52A1\u5668:" + String(e && e.message || e) });
+  }
+  return;
+};
+var serverMessages = async (req, res, url) => {
+  const sec = readSecrets();
+  if (sec.server_token) {
+    try {
+      const r = await fetch(OFFICIAL_API_BASE + "/api/messages", {
+        headers: { authorization: "Bearer " + sec.server_token },
+        signal: AbortSignal.timeout(8e3)
+      });
+      if (r.status === 401) {
+      } else {
+        const j = await r.json().catch(() => ({}));
+        if (r.ok && j.ok) {
+          sendJson(res, 200, { ok: true, loggedIn: true, messages: Array.isArray(j.messages) ? j.messages : [], unread: Number(j.unread) || 0 });
+          return;
+        }
+        sendJson(res, 200, { ok: false, error: j && j.error || "HTTP " + r.status });
+        return;
+      }
+    } catch (e) {
+      sendJson(res, 200, { ok: false, error: "\u65E0\u6CD5\u8FDE\u63A5\u5B98\u65B9\u670D\u52A1\u5668:" + String(e && e.message || e) });
+      return;
+    }
+  }
+  try {
+    const r = await fetch(OFFICIAL_API_BASE + "/api/messages/public", { signal: AbortSignal.timeout(8e3) });
+    const j = await r.json().catch(() => ({}));
+    sendJson(res, 200, { ok: true, loggedIn: false, messages: Array.isArray(j.messages) ? j.messages : [] });
+  } catch (e) {
+    sendJson(res, 502, { ok: false, error: "\u65E0\u6CD5\u8FDE\u63A5\u5B98\u65B9\u670D\u52A1\u5668:" + String(e && e.message || e) });
+  }
+  return;
+};
+var serverMessagesRead = async (req, res, url) => {
+  const sec = readSecrets();
+  if (!sec.server_token) {
+    sendJson(res, 200, { ok: true, unread: 0 });
+    return;
+  }
+  try {
+    const r = await fetch(OFFICIAL_API_BASE + "/api/messages/read", {
       method: "POST",
       headers: { authorization: "Bearer " + sec.server_token },
       signal: AbortSignal.timeout(8e3)
-    }).then(async (r) => ({ ok: r.ok, status: r.status, j: await r.json().catch(() => ({})) })).catch((e) => ({ ok: false, status: 0, j: { error: String(e && e.message || e) } }));
-    const [stopRes, claimRes] = await Promise.all([
-      runBrowserctlAsync(["stop"], 8e3),
-      claimTask
-    ]);
-    if (stopRes.error) console.error("[browserctl] stop \u5931\u8D25:", stopRes.error);
-    const j = claimRes.j || {};
-    if (!claimRes.ok || !j.ok || !(Number(j.remotePort) > 0)) {
-      throw new Error("\u65E0\u6CD5\u83B7\u53D6\u7AEF\u53E3:" + (j.error || "HTTP " + claimRes.status));
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.ok) {
+      sendJson(res, 200, { ok: false, error: j && j.error || "HTTP " + r.status });
+      return;
     }
-    const sec2 = readSecrets();
-    sec2.frp_remote_port = Number(j.remotePort);
-    if (j.linkSecret) sec2.server_link_secret = j.linkSecret;
-    writeSecrets(sec2);
-    try {
-      const st = readState();
-      st.remote_port = Number(j.remotePort);
-      if (j.linkSecret) st.link_secret = j.linkSecret;
-      writeState(st);
-    } catch (e) {
-    }
+    sendJson(res, 200, { ok: true, unread: Number(j.unread) || 0 });
+  } catch (e) {
+    sendJson(res, 502, { ok: false, error: "\u65E0\u6CD5\u8FDE\u63A5\u5B98\u65B9\u670D\u52A1\u5668:" + String(e && e.message || e) });
   }
-  const result = runBrowserctl(["start"]);
-  const hasLeftovers = (() => {
-    try {
-      const s = readState();
-      return Array.isArray(s.elevated_leftovers) && s.elevated_leftovers.length > 0;
-    } catch {
-      return false;
-    }
-  })();
-  const fwdDeadlineMs = hasLeftovers ? 45e3 : 15e3;
-  const tunnelDeadlineMs = hasLeftovers ? 6e4 : 26e3;
-  if (result.started === false) {
-    return { ok: false, ...result, forwarder: false };
+  return;
+};
+var ROUTES4 = {
+  "/browserctl/api/server/oauth/begin": oauthBegin,
+  "/browserctl/api/server/oauth/open": oauthOpen,
+  "/browserctl/api/server/oauth/poll": oauthPoll,
+  "/browserctl/api/server/logout": serverLogout,
+  "/browserctl/api/server/login": serverLogin,
+  "/browserctl/api/server/me": serverMe,
+  "/browserctl/api/server/messages": serverMessages,
+  "/browserctl/api/server/messages/read": serverMessagesRead
+};
+
+// src/host/routes/plugin.js
+import { spawn as spawn6 } from "node:child_process";
+import net2 from "node:net";
+import os2 from "node:os";
+import { existsSync as existsSync6, mkdirSync as mkdirSync2, readFileSync as readFileSync6, rmSync as rmSync3, statSync as statSync3, writeFileSync as writeFileSync2 } from "node:fs";
+import path7 from "node:path";
+
+// src/host/update.js
+import { spawn as spawn5 } from "node:child_process";
+import { copyFileSync, existsSync as existsSync5, mkdirSync, readdirSync as readdirSync2, realpathSync, renameSync as renameSync2, rmSync as rmSync2 } from "node:fs";
+import path6 from "node:path";
+function cmpVersion(a, b) {
+  const pa = String(a || "").replace(/^v/i, "").split(".").map((x) => Number(x) || 0);
+  const pb = String(b || "").replace(/^v/i, "").split(".").map((x) => Number(x) || 0);
+  const n = Math.max(pa.length, pb.length);
+  for (let i = 0; i < n; i++) {
+    const d = (pa[i] || 0) - (pb[i] || 0);
+    if (d !== 0) return d;
   }
-  let fwd = false;
-  const deadline = Date.now() + fwdDeadlineMs;
-  while (Date.now() < deadline) {
-    fwd = await portOpen(gatePort());
-    if (fwd) break;
-    await new Promise((r) => setTimeout(r, 400));
-  }
-  if (!fwd) {
-    const tail = startLogTail(25);
-    return {
-      ok: false,
-      started: true,
-      forwarder: false,
-      error: "\u672C\u673A\u95F8\u673A(127.0.0.1:" + gatePort() + ")\u542F\u52A8\u5931\u8D25\u3002\n\u6700\u5E38\u89C1\u539F\u56E0:Windows Defender / \u5B89\u5168\u8F6F\u4EF6\u628A frpc.exe \u5224\u4E3A PUA \u62D2\u7EDD\u6267\u884C(WinError 5 \u62D2\u7EDD\u8BBF\u95EE)\u3002\n\u5904\u7406:\u5728 kit \u76EE\u5F55\u53CC\u51FB fix-antivirus.bat(\u63A8\u8350;\u6216\u53F3\u952E fix-antivirus.ps1 \u2192\u300C\u4F7F\u7528 PowerShell \u8FD0\u884C\u300D),\u8BE6\u89C1 INSTALL.md\u300C\u5E38\u89C1\u95EE\u9898\u300D\u7B2C 1 \u6761\u3002\n\u8BE6\u89C1 browserctl_start.log \u4E0E browserctl_fwd.log\u3002" + (tail ? "\n\n\u2014 \u542F\u52A8\u65E5\u5FD7\u5C3E\u90E8 \u2014\n" + tail : ""),
-      logTail: tail
-    };
-  }
-  const tunnel = await waitTunnelReady(startedAt + tunnelDeadlineMs);
-  if (!tunnel.ok) {
-    const tail = startLogTail(20);
-    return {
-      ok: false,
-      started: true,
-      forwarder: true,
-      tunnel: tunnel.tunnel,
-      error: "frp \u96A7\u9053\u672A\u8FDE\u901A(\u516C\u7F51\u5165\u53E3\u6682\u65F6\u6253\u4E0D\u5F00,\u4E8C\u7EF4\u7801\u5DF2\u9690\u85CF)\u3002\n" + (tunnel.error || "\u96A7\u9053\u5C1A\u672A\u5EFA\u7ACB(frpc \u672A\u8FDE\u63A5)") + "\n\u5904\u7406:\u786E\u8BA4\u672C\u673A\u80FD\u8BBF\u95EE frps(\u7AEF\u53E3/UDP \u672A\u88AB\u5B89\u5168\u8F6F\u4EF6\u62E6\u622A),\u7136\u540E\u91CD\u65B0\u70B9\u300C\u5F00\u59CB\u63A7\u5236\u300D;\u4ECD\u5931\u8D25\u8BF7\u67E5\u770B kit \u76EE\u5F55\u4E0B browserctl_frpc.log \u4E0E browserctl_start.log\u3002" + (tail ? "\n\n\u2014 \u542F\u52A8\u65E5\u5FD7\u5C3E\u90E8 \u2014\n" + tail : ""),
-      logTail: tail
-    };
-  }
-  sessionTunnel = true;
-  return { ok: true, ...result, forwarder: true, tunnel: tunnel.tunnel };
+  return 0;
 }
-async function qrSvg(text) {
-  return import_qrcode.default.toString(text, {
-    type: "svg",
-    margin: 1,
-    width: 220,
-    color: { dark: "#101014", light: "#ffffff" }
-  });
-}
-function sendJson(res, code, obj) {
-  const body = JSON.stringify(obj);
-  res.writeHead(code, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
-  res.end(body);
-}
-function readRawBody(req) {
-  return new Promise((resolve, reject) => {
-    const chunks = [];
-    req.on("data", (chunk) => chunks.push(chunk));
-    req.on("end", () => resolve(Buffer.concat(chunks)));
-    req.on("error", reject);
-  });
-}
-var LOOPBACK_HOSTS = /* @__PURE__ */ new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
-function isLoopbackHost(value) {
-  let host = String(value || "").trim().toLowerCase();
-  if (!host) return false;
-  if (host.startsWith("[")) {
-    const end = host.indexOf("]");
-    if (end > 0) host = host.slice(0, end + 1);
-  } else {
-    const colon = host.lastIndexOf(":");
-    if (colon > 0 && host.indexOf(":") === colon) host = host.slice(0, colon);
-  }
-  return LOOPBACK_HOSTS.has(host);
-}
-function parseCookies(header) {
-  const out = {};
-  for (const part of String(header || "").split(";")) {
-    const idx = part.indexOf("=");
-    if (idx <= 0) continue;
-    const k = part.slice(0, idx).trim();
-    if (!k || Object.prototype.hasOwnProperty.call(out, k)) continue;
-    out[k] = part.slice(idx + 1).trim();
-  }
-  return out;
-}
-function b64u(buf) {
-  return Buffer.from(buf).toString("base64").replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_");
-}
-function verifyGateCookie(raw, linkSecret) {
-  const parts = String(raw || "").split(".");
-  if (parts.length !== 3 || parts[0] !== "v1") return false;
-  const body = parts[1];
-  const sig = parts[2];
-  const expect = b64u(crypto.createHmac("sha256", String(linkSecret)).update(body).digest());
-  if (sig.length !== expect.length) return false;
+function detectInstallForm() {
   try {
-    if (!crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(expect))) return false;
+    const real = realpathSync(PKG_ROOT);
+    return { form: /[\\/]node_modules[\\/]/.test(real) ? "package" : "local", dir: real };
   } catch {
-    return false;
+    return { form: "local", dir: PKG_ROOT };
+  }
+}
+async function fetchJson(url, ms, headers) {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), ms);
+  try {
+    const r = await fetch(url, { signal: ctrl.signal, cache: "no-store", headers: headers || void 0 });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    return await r.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+function splitNotes(text) {
+  return String(text || "").split(/\r?\n/).map((s) => s.trim()).filter((s) => /^[-*]\s+/.test(s)).map((s) => s.replace(/^[-*]\s+/, "").trim()).filter(Boolean).slice(0, 20);
+}
+async function fetchLatestRelease() {
+  const siteOrigin = new URL(OFFICIAL_API_BASE).origin;
+  try {
+    const j = await fetchJson(PLUGIN_VERSION_API, 5e3);
+    const latest = String(j && j.version || "").trim();
+    if (latest) {
+      let du = String(j && (j.website_download_url || j.download_url) || "");
+      const zipSize = Array.isArray(j && j.zips) && j.zips[0] ? Number(j.zips[0].size) || 0 : 0;
+      if (!du && zipSize) du = String(j.zips[0].url || "");
+      if (du && du.startsWith("/")) du = siteOrigin + du;
+      return { latest, downloadUrl: du, notes: splitNotes(j && j.release_notes), source: "official-api", zipSize };
+    }
+  } catch {
   }
   try {
-    const pad = "=".repeat((4 - body.length % 4) % 4);
-    const payload = JSON.parse(Buffer.from(
-      body.replace(/-/g, "+").replace(/_/g, "/") + pad,
-      "base64"
-    ).toString("utf8"));
-    if (payload.v !== 1) return false;
-    if (!payload.exp || Number(payload.exp) <= Date.now()) return false;
-    return true;
+    const j = await fetchJson(GITHUB_RELEASE_API, 6e3, {
+      "user-agent": "dsh-plugin-browserctl-update-check",
+      accept: "application/vnd.github+json"
+    });
+    const latest = String(j && j.tag_name || "").replace(/^v/i, "").trim();
+    if (latest) {
+      let du = "";
+      const assets = Array.isArray(j && j.assets) ? j.assets : [];
+      const zip = assets.find((a) => PLUGIN_ZIP_RE.test(String(a && a.name || "")));
+      if (zip) du = String(zip.browser_download_url || "");
+      if (!du) du = GITHUB_RELEASES_PAGE;
+      return { latest, downloadUrl: du, notes: splitNotes(j && j.body), source: "github", zipSize: zip ? Number(zip.size) || 0 : 0 };
+    }
   } catch {
-    return false;
   }
+  return null;
 }
-function apiAuthorized(req) {
-  const host = req.headers.host;
-  if (host && !isLoopbackHost(host)) return false;
-  const st = readState();
-  const cookies = parseCookies(req.headers.cookie);
-  if (cookies["bc-gate"] && st.link_secret && verifyGateCookie(cookies["bc-gate"], st.link_secret)) {
-    return true;
-  }
-  if (st.cookie_name && Object.prototype.hasOwnProperty.call(cookies, st.cookie_name)) {
-    return true;
-  }
-  const peer = String(req.socket && req.socket.remoteAddress || "");
-  const loopback = peer === "127.0.0.1" || peer === "::1" || peer === "::ffff:127.0.0.1";
-  if (loopback && !req.headers["x-real-ip"] && !req.headers["x-forwarded-for"]) {
-    return true;
-  }
+function isRuntimeArtifact(basename) {
+  if (basename === "browserctl.py") return false;
+  if (/^browserctl_/i.test(basename)) return true;
+  if (/^__pycache__$/i.test(basename)) return true;
   return false;
 }
-var CSRF_LOOPBACK_HOST = /^(?:127\.0\.0\.1|localhost|\[::1\]|::1)(?::\d+)?$/i;
-function csrfBlocked(req) {
-  if (req.headers["x-real-ip"] || req.headers["x-forwarded-for"]) return false;
-  const site = String(req.headers["sec-fetch-site"] || "").trim().toLowerCase();
-  if (site === "cross-site") return true;
-  const origin = String(req.headers.origin || "").trim();
-  if (!origin) return false;
-  let oh = null;
+function findPackageRoot(dir, depth) {
+  if (depth > 3) return null;
   try {
-    oh = new URL(origin);
+    if (existsSync5(path6.join(dir, "package.json")) && existsSync5(path6.join(dir, "browserctl.py"))) return dir;
   } catch {
-    return true;
   }
-  if (oh.host === String(req.headers.host || "")) return false;
-  if (CSRF_LOOPBACK_HOST.test(oh.host) && CSRF_LOOPBACK_HOST.test(String(req.headers.host || ""))) return false;
-  return true;
+  try {
+    for (const e of readdirSync2(dir, { withFileTypes: true })) {
+      if (!e.isDirectory()) continue;
+      const found = findPackageRoot(path6.join(dir, e.name), depth + 1);
+      if (found) return found;
+    }
+  } catch {
+  }
+  return null;
 }
-var CSRF_PROTECTED = /* @__PURE__ */ new Set([
-  "/browserctl/api/ensure",
-  "/browserctl/api/stop",
-  "/browserctl/api/update-apply",
-  "/browserctl/api/elevate",
-  "/browserctl/api/link",
-  "/browserctl/api/pair",
-  "/browserctl/api/pair-long",
-  "/browserctl/api/totp-toggle",
-  "/browserctl/api/totp-kick",
-  "/browserctl/api/sig-toggle",
-  "/browserctl/api/blacklist-add",
-  "/browserctl/api/blacklist-remove",
-  "/browserctl/api/server/login",
-  "/browserctl/api/server/logout",
-  "/browserctl/api/server/messages/read",
-  "/browserctl/api/server/oauth/begin",
-  "/browserctl/api/server/oauth/open",
-  "/browserctl/api/server/oauth/poll",
-  "/browserctl/api/config"
-]);
-var GATE_PFX = "/browserctl-gate";
-var GATE_WRITE_PATHS = [
-  "/kick",
-  "/kick-all",
-  "/blacklist",
-  "/blacklist/remove",
-  "/push-config",
-  "/notify",
-  "/pair",
-  "/link",
-  "/verify",
-  "/totp-toggle",
-  "/totp-reset",
-  "/bootstrap"
-];
-function apply(ctx, config = {}) {
+function runProcessAsync(cmd, args, timeoutMs) {
+  return new Promise((resolve) => {
+    let done = false;
+    let out = "";
+    const child = spawn5(cmd, args, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    const timer = setTimeout(() => {
+      if (done) return;
+      done = true;
+      try {
+        child.kill();
+      } catch {
+      }
+      resolve({ status: -1, out: out + "\n[\u6267\u884C\u8D85\u65F6]" });
+    }, timeoutMs);
+    child.stdout.on("data", (c) => {
+      out += String(c);
+    });
+    child.stderr.on("data", (c) => {
+      out += String(c);
+    });
+    child.on("error", (e) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve({ status: -1, out: out + String(e && e.message || e) });
+    });
+    child.on("exit", (code) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      resolve({ status: code, out });
+    });
+  });
+}
+async function copyTreeInto(srcDir, dstDir, result) {
+  let entries = [];
+  try {
+    entries = readdirSync2(srcDir, { withFileTypes: true });
+  } catch (e) {
+    result.errors.push({ file: srcDir, error: String(e && e.message || e) });
+    return;
+  }
+  for (const entry of entries) {
+    const s = path6.join(srcDir, entry.name);
+    const d = path6.join(dstDir, entry.name);
+    if (entry.isDirectory()) {
+      if (/^__pycache__$/i.test(entry.name)) continue;
+      try {
+        mkdirSync(d, { recursive: true });
+      } catch (e) {
+        result.errors.push({ file: d, error: String(e && e.message || e) });
+        continue;
+      }
+      await copyTreeInto(s, d, result);
+    } else if (entry.isFile()) {
+      if (isRuntimeArtifact(entry.name)) {
+        result.skipped.push(entry.name);
+        continue;
+      }
+      let ok = false;
+      let lastErr = "";
+      for (let attempt = 0; attempt < 3 && !ok; attempt++) {
+        try {
+          copyFileSync(s, d + ".updating");
+          renameSync2(d + ".updating", d);
+          ok = true;
+        } catch (e) {
+          lastErr = String(e && e.message || e);
+          try {
+            rmSync2(d + ".updating", { force: true });
+          } catch {
+          }
+          await new Promise((r) => setTimeout(r, 500));
+        }
+      }
+      if (ok) result.copied++;
+      else result.errors.push({ file: entry.name, error: lastErr });
+    }
+  }
+}
+
+// src/host/routes/plugin.js
+var updateCheckCache = null;
+var updateApplying = false;
+var sysinfo = async (req, res, url) => {
+  try {
+    const r = await fetch("http://127.0.0.1:" + gatePort() + "/browserctl-gate/sysinfo", {
+      headers: adminHeaders(),
+      signal: AbortSignal.timeout(2e4)
+    });
+    const j = await r.json().catch(() => ({}));
+    sendJson(res, r.status, j && j.ok ? j : { ok: false, error: j && j.error || "\u95F8\u673A\u8FD4\u56DE " + r.status });
+  } catch (e) {
+    sendJson(res, 503, { ok: false, error: "\u95F8\u673A\u672A\u8FD0\u884C\u6216\u4E0D\u53EF\u8FBE: " + String(e) });
+  }
+  return;
+};
+var config = async (req, res, url) => {
+  if (req.method === "POST" || req.method === "PUT") {
+    const mode = (url.searchParams.get("mode") || "official").trim();
+    try {
+      const sec2 = readSecrets();
+      if (sec2.frp_token && !sec2.frp_token_official) {
+        sec2.frp_token_official = sec2.frp_token;
+      }
+      if (mode === "selfhost") {
+        const host = (url.searchParams.get("host") || "").trim().replace(/^https?:\/\//, "").replace(/\/+$/, "");
+        const port = parseInt(url.searchParams.get("port") || "17000", 10);
+        const remotePort = parseInt(url.searchParams.get("remotePort") || "", 10);
+        let tokenBody = {};
+        try {
+          tokenBody = JSON.parse((await readRawBody(req)).toString("utf-8") || "{}");
+        } catch {
+          tokenBody = {};
+        }
+        const token = String(tokenBody.frp_token || url.searchParams.get("token") || "").trim();
+        if (!host) {
+          sendJson(res, 400, { ok: false, error: "\u7F3A\u5C11 host \u53C2\u6570" });
+          return;
+        }
+        if (!token && sec2.frp_token_official && sec2.frp_token === sec2.frp_token_official) {
+          sendJson(res, 400, { ok: false, error: "\u8BF7\u586B\u5199\u81EA\u5EFA frps token:\u5F53\u524D\u4FDD\u5B58\u7684\u662F\u5B98\u65B9\u670D\u52A1\u5668\u5206\u914D\u7684 token,\u7559\u7A7A\u4F1A\u5BFC\u81F4\u81EA\u5EFA\u96A7\u9053\u8BA4\u8BC1\u5931\u8D25" });
+          return;
+        }
+        sec2.server_mode = "selfhost";
+        sec2.ssh_host = host;
+        sec2.frp_server_port = Number.isFinite(port) && port > 0 ? port : 17e3;
+        sec2.frp_remote_port = Number.isFinite(remotePort) && remotePort > 0 ? remotePort : void 0;
+        if (!sec2.frp_remote_port) delete sec2.frp_remote_port;
+        if (token) sec2.frp_token = token;
+      } else {
+        sec2.server_mode = "official";
+        if (sec2.frp_token_official) sec2.frp_token = sec2.frp_token_official;
+        if (!sec2.server_uid) delete sec2.frp_remote_port;
+        delete sec2.ssh_host;
+        delete sec2.frp_server_port;
+      }
+      writeSecrets(sec2);
+      sendJson(res, 200, {
+        ok: true,
+        mode: sec2.server_mode,
+        account: sec2.server_uid ? { email: sec2.server_email, uid: sec2.server_uid, remotePort: Number(sec2.frp_remote_port) || null } : null
+      });
+    } catch (e) {
+      sendJson(res, 500, { ok: false, error: String(e) });
+    }
+    return;
+  }
+  const sec = readSecrets();
+  const canElevate = process.platform === "win32";
+  const canFixAv = canElevate && existsSync6(path7.join(ROOT || "", "fix-antivirus.ps1"));
+  if (sec.server_mode === "selfhost") {
+    sendJson(res, 200, {
+      mode: "selfhost",
+      host: sec.ssh_host || "",
+      port: Number(sec.frp_server_port) || 17e3,
+      remotePort: Number(sec.frp_remote_port) || 0,
+      hasToken: !!sec.frp_token,
+      version: VERSION,
+      canElevate,
+      canFixAv
+    });
+  } else {
+    sendJson(res, 200, {
+      mode: "official",
+      account: sec.server_uid ? { email: sec.server_email || "", uid: sec.server_uid, remotePort: Number(sec.frp_remote_port) || null } : null,
+      version: VERSION,
+      canElevate,
+      canFixAv
+    });
+  }
+  return;
+};
+var updateCheck = async (req, res, url) => {
+  let rel = null;
+  if (updateCheckCache && Date.now() - updateCheckCache.at < 6e4) {
+    rel = updateCheckCache.rel;
+  } else {
+    rel = await fetchLatestRelease();
+    updateCheckCache = rel ? { at: Date.now(), rel } : null;
+  }
+  if (!rel) {
+    sendJson(res, 200, { ok: false, error: "\u65E0\u6CD5\u8FDE\u63A5\u66F4\u65B0\u670D\u52A1\u5668(\u5B98\u7F51\u4E0E GitHub \u5747\u5931\u8D25)" });
+    return;
+  }
+  const latest = String(rel.latest || "").trim() || VERSION;
+  let app = null;
+  try {
+    const origin = new URL(OFFICIAL_API_BASE).origin;
+    const appUrl = OFFICIAL_API_BASE + "/api/app/version";
+    const ctrl2 = new AbortController();
+    const timer2 = setTimeout(() => ctrl2.abort(), 5e3);
+    let r2;
+    try {
+      r2 = await fetch(appUrl, { signal: ctrl2.signal, cache: "no-store" });
+    } finally {
+      clearTimeout(timer2);
+    }
+    if (r2.ok) {
+      const aj = await r2.json();
+      let du = String(aj.download_url || "");
+      if (du && du.startsWith("/")) du = origin + du;
+      app = {
+        enabled: !!aj.enabled,
+        latest: String(aj.latest_version_name || ""),
+        downloadUrl: du,
+        notes: String(aj.release_notes || "")
+      };
+    }
+  } catch {
+  }
+  sendJson(res, 200, {
+    ok: true,
+    current: VERSION,
+    latest,
+    hasUpdate: cmpVersion(latest, VERSION) > 0,
+    downloadUrl: rel.downloadUrl || "",
+    notes: Array.isArray(rel.notes) ? rel.notes : [],
+    app,
+    // 安装形态(local=解压目录/link,package=npm/github)+ 本次结果来源,供前端分形态给更新指引
+    install: detectInstallForm(),
+    source: rel.source || ""
+  });
+  return;
+};
+var updateApply = async (req, res, url) => {
+  if (updateApplying) {
+    sendJson(res, 409, { ok: false, error: "\u5DF2\u6709\u4E00\u6B21\u66F4\u65B0\u5728\u8FDB\u884C\u4E2D,\u8BF7\u7A0D\u5019" });
+    return;
+  }
+  if (/-test$/.test(name)) {
+    sendJson(res, 403, { ok: false, error: "\u6D4B\u8BD5\u526F\u672C\u4E0D\u652F\u6301\u4E00\u952E\u81EA\u66F4\u65B0:\u8986\u76D6\u5DE5\u4F5C\u533A\u4F1A\u4E22\u5F00\u53D1\u6001,\u8BF7\u7528\u53D1\u5E03\u5DE5\u5177\u540C\u6B65\u6B63\u5F0F\u7248" });
+    return;
+  }
+  const updForm = detectInstallForm();
+  if (updForm.form !== "local") {
+    sendJson(res, 400, { ok: false, error: "\u5F53\u524D\u662F\u5305\u5B89\u88C5(node_modules),\u8BF7\u7528\u547D\u4EE4\u884C\u66F4\u65B0:" + GITHUB_ADD_CMD });
+    return;
+  }
+  let gitRoot = null;
+  for (let d = updForm.dir, i = 0; d && i < 8; i++) {
+    if (existsSync6(path7.join(d, ".git"))) {
+      gitRoot = d;
+      break;
+    }
+    const parent = path7.dirname(d);
+    if (parent === d) break;
+    d = parent;
+  }
+  if (gitRoot) {
+    sendJson(res, 403, { ok: false, error: "\u63D2\u4EF6\u76EE\u5F55\u4F4D\u4E8E git \u4ED3\u5E93\u5185,\u81EA\u66F4\u65B0\u4F1A\u5F04\u810F\u5DE5\u4F5C\u533A;\u8BF7\u5728\u4ED3\u5E93 git pull,\u6216\u628A zip \u89E3\u538B\u5230\u72EC\u7ACB\u76EE\u5F55\u5B89\u88C5" });
+    return;
+  }
+  updateApplying = true;
+  try {
+    const rel = await fetchLatestRelease();
+    if (!rel) {
+      sendJson(res, 200, { ok: false, error: "\u65E0\u6CD5\u83B7\u53D6\u6700\u65B0\u7248\u672C(\u5B98\u7F51\u4E0E GitHub \u5747\u5931\u8D25)" });
+      return;
+    }
+    if (cmpVersion(rel.latest, VERSION) <= 0) {
+      sendJson(res, 200, { ok: true, upToDate: true, current: VERSION, latest: rel.latest });
+      return;
+    }
+    if (!rel.downloadUrl || !/\.zip(?:\?|$)/i.test(rel.downloadUrl)) {
+      sendJson(res, 200, { ok: false, error: "\u66F4\u65B0\u6E90\u6CA1\u6709\u53EF\u7528\u7684 zip \u76F4\u94FE" });
+      return;
+    }
+    await runBrowserctlAsync(["stop"], 3e4);
+    await new Promise((r) => setTimeout(r, 1500));
+    const tmpDir = path7.join(os2.tmpdir(), "dshremote-update-" + Date.now());
+    mkdirSync2(tmpDir, { recursive: true });
+    const zipPath = path7.join(tmpDir, "update.zip");
+    let buf = null;
+    try {
+      const ctrl = new AbortController();
+      const timer = setTimeout(() => ctrl.abort(), 9e4);
+      try {
+        const r = await fetch(rel.downloadUrl, { signal: ctrl.signal, cache: "no-store" });
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        buf = Buffer.from(await r.arrayBuffer());
+      } finally {
+        clearTimeout(timer);
+      }
+    } catch (e) {
+      sendJson(res, 200, { ok: false, error: "\u4E0B\u8F7D\u5B89\u88C5\u5305\u5931\u8D25:" + String(e && e.message || e) });
+      return;
+    }
+    if (rel.zipSize && buf.length !== rel.zipSize) {
+      sendJson(res, 200, { ok: false, error: "\u5B89\u88C5\u5305\u5927\u5C0F\u6821\u9A8C\u4E0D\u7B26(\u671F\u671B " + rel.zipSize + " \u5B57\u8282,\u5B9E\u5F97 " + buf.length + " \u5B57\u8282),\u5DF2\u653E\u5F03" });
+      return;
+    }
+    writeFileSync2(zipPath, buf);
+    const py = resolvePython();
+    if (py.missing) {
+      sendJson(res, 200, { ok: false, error: PY_NOT_FOUND });
+      return;
+    }
+    const extDir = path7.join(tmpDir, "pkg");
+    mkdirSync2(extDir, { recursive: true });
+    const scriptPath = path7.join(tmpDir, "_extract.py");
+    writeFileSync2(scriptPath, EXTRACT_PY, "utf8");
+    const xr = await runProcessAsync(py.cmd, [...py.pre, scriptPath, zipPath, extDir], 6e4);
+    if (xr.status !== 0 || xr.out.indexOf("EXTRACTED") === -1) {
+      sendJson(res, 200, { ok: false, error: "\u89E3\u5305\u5931\u8D25,\u4E34\u65F6\u76EE\u5F55\u5DF2\u4FDD\u7559\u4F9B\u624B\u52A8\u5904\u7406:" + tmpDir, detail: xr.out.slice(-400) });
+      return;
+    }
+    const pkgRoot = findPackageRoot(extDir, 0);
+    if (!pkgRoot) {
+      sendJson(res, 200, { ok: false, error: "\u5B89\u88C5\u5305\u91CC\u627E\u4E0D\u5230\u63D2\u4EF6\u5305\u6839(package.json + browserctl.py),\u5DF2\u4E2D\u6B62" });
+      return;
+    }
+    let pkgVer = "";
+    try {
+      pkgVer = String(JSON.parse(readFileSync6(path7.join(pkgRoot, "package.json"), "utf8")).version || "");
+    } catch {
+    }
+    if (pkgVer !== rel.latest) {
+      sendJson(res, 200, { ok: false, error: "\u5305\u5185\u7248\u672C(" + (pkgVer || "\u672A\u77E5") + ")\u4E0E\u76EE\u6807\u7248\u672C(" + rel.latest + ")\u4E0D\u4E00\u81F4,\u5DF2\u4E2D\u6B62" });
+      return;
+    }
+    for (const f of ["lib/index.js", "lib/client.js", "browserctl.py", "cordis.patch.yml"]) {
+      if (!existsSync6(path7.join(pkgRoot, f))) {
+        sendJson(res, 200, { ok: false, error: "\u5B89\u88C5\u5305\u7F3A\u5173\u952E\u6587\u4EF6 " + f + ",\u5DF2\u4E2D\u6B62" });
+        return;
+      }
+    }
+    const result = { copied: 0, skipped: [], errors: [] };
+    await copyTreeInto(pkgRoot, PKG_ROOT, result);
+    const fatal = result.errors.filter((e) => !/^frpc\.exe$/i.test(e.file));
+    rmSync3(tmpDir, { recursive: true, force: true });
+    if (fatal.length) {
+      sendJson(res, 200, {
+        ok: false,
+        error: "\u90E8\u5206\u6587\u4EF6\u8986\u76D6\u5931\u8D25(\u88AB\u5360\u7528):" + fatal.map((e) => e.file).join(", ") + "\u3002\u8BF7\u5173\u95ED\u5360\u7528\u7A0B\u5E8F\u540E\u91CD\u8BD5",
+        copied: result.copied
+      });
+      return;
+    }
+    sendJson(res, 200, {
+      ok: true,
+      updatedVersion: rel.latest,
+      filesCopied: result.copied,
+      skippedRuntime: result.skipped.length,
+      ...result.errors.length ? { warning: "frpc.exe \u88AB\u5360\u7528\u672A\u66F4\u65B0(\u65E7\u7248\u53EF\u7EE7\u7EED\u7528,\u91CD\u542F DSH \u540E\u53EF\u518D\u8BD5)" } : {},
+      restartRequired: true
+    });
+  } finally {
+    updateApplying = false;
+  }
+};
+var ticketExportDiag = async (req, res, url) => {
+  if ((req.method || "GET") !== "GET") {
+    sendJson(res, 405, { ok: false, error: "GET only" });
+    return;
+  }
+  if (!apiAuthorized(req)) {
+    sendJson(res, 401, { ok: false, error: "\u672A\u6388\u6743:\u8BF7\u901A\u8FC7\u9762\u677F\u8BBF\u95EE" });
+    return;
+  }
+  const dirParam = String(url.searchParams.get("dir") || "").trim();
+  const withText = url.searchParams.get("withText") === "1";
+  let targetDir = exportDir();
+  if (dirParam) {
+    let resolved = "";
+    try {
+      resolved = path7.resolve(dirParam);
+    } catch (e) {
+      resolved = "";
+    }
+    let okDir = false;
+    try {
+      okDir = !!resolved && existsSync6(resolved) && statSync3(resolved).isDirectory();
+    } catch {
+      okDir = false;
+    }
+    if (!okDir) {
+      sendJson(res, 400, { ok: false, error: "\u76EE\u5F55\u4E0D\u5B58\u5728\u6216\u4E0D\u662F\u6587\u4EF6\u5939: " + (resolved || dirParam) });
+      return;
+    }
+    targetDir = resolved;
+  }
+  const st = readState();
+  const sec = readSecrets();
+  const pad = (n) => String(n).padStart(2, "0");
+  const now = /* @__PURE__ */ new Date();
+  const y = now.getFullYear();
+  const mo = pad(now.getMonth() + 1);
+  const dd = pad(now.getDate());
+  const hh = pad(now.getHours());
+  const mi = pad(now.getMinutes());
+  const ss = pad(now.getSeconds());
+  const parts = [];
+  parts.push("DSH \u8FDC\u7A0B\u52A9\u624B \xB7 \u8BCA\u65AD\u65E5\u5FD7\u5BFC\u51FA");
+  parts.push("\u5BFC\u51FA\u65F6\u95F4: " + y + "-" + mo + "-" + dd + " " + hh + ":" + mi + ":" + ss);
+  parts.push("\u63D2\u4EF6\u7248\u672C: " + VERSION);
+  parts.push("\u8FDE\u63A5\u6A21\u5F0F: " + String(sec.server_mode || "unknown"));
+  parts.push("\u95F8\u673A: running=" + !!st.fwd_pid + " port=" + (Number(st.fwd_port) || 3080) + " remotePort=" + (Number(st.remote_port) || 0) + " tunnelOk=" + (st.tunnel_ok === true) + " dshPort=" + (Number(st.dsh_port) || 0));
+  if (st.last_error) parts.push("\u6700\u8FD1\u9519\u8BEF: " + diagRedact(String(st.last_error)));
+  parts.push("");
+  const fmtSec = (s) => {
+    const n = Number(s);
+    if (!n) return "-";
+    try {
+      return new Date(n * 1e3).toLocaleString("sv-SE");
+    } catch {
+      return String(s);
+    }
+  };
+  const readJsonFile = (file) => {
+    try {
+      const v = JSON.parse(readFileSync6(file, "utf8"));
+      return v;
+    } catch {
+      return null;
+    }
+  };
+  try {
+    parts.push("---- \u7CFB\u7EDF\u4FE1\u606F ----");
+    parts.push("\u4E3B\u673A\u540D: " + (os2.hostname() || "-"));
+    parts.push("\u7CFB\u7EDF: " + os2.type() + " " + os2.release() + " (" + os2.arch() + ")");
+    const cpus = os2.cpus() || [];
+    parts.push("CPU: " + (cpus[0] && cpus[0].model || "-") + " \xD7" + cpus.length);
+    parts.push("\u5185\u5B58: \u53EF\u7528 " + Math.round(os2.freemem() / 1048576) + " MB / \u5171 " + Math.round(os2.totalmem() / 1048576) + " MB");
+    parts.push("\u5F00\u673A\u65F6\u957F: " + Math.round(os2.uptime() / 3600) + " \u5C0F\u65F6");
+    parts.push("\u63D2\u4EF6\u8FD0\u884C\u65F6: Node " + process.version);
+    if (Number(st.watchdog_last_respawn) > 0) parts.push("\u770B\u95E8\u72D7\u6700\u8FD1\u91CD\u62C9: " + fmtSec(st.watchdog_last_respawn));
+    if (Number(st.tunnel_ts) > 0) parts.push("\u96A7\u9053\u72B6\u6001\u66F4\u65B0: " + fmtSec(st.tunnel_ts));
+    if (st.push_enabled !== void 0) {
+      parts.push("\u624B\u673A\u63A8\u9001: \u603B\u5F00\u5173" + (st.push_enabled ? "\u5F00" : "\u5173") + "\uFF1B\u7CFB\u7EDF\u4E8B\u4EF6\u63A8\u9001" + (st.push_system ? "\u5F00" : "\u5173"));
+    }
+    if (Number(st.elevated_leftovers) > 0) parts.push("\u63D0\u6743\u6B8B\u7559\u8FDB\u7A0B: " + st.elevated_leftovers + "\uFF08\u4E0B\u6B21\u542F\u52A8\u4F1A\u5F39 UAC \u6E05\u7406\uFF09");
+    if (Number(st.gate_kick_seq) > 0) {
+      parts.push("\u95F8\u673A\u8E22\u51FA\u5E8F\u53F7: " + st.gate_kick_seq + (st.gate_kicked_devs ? "\uFF08" + diagRedact(String(st.gate_kicked_devs)) + "\uFF09" : ""));
+    }
+    parts.push("");
+  } catch {
+  }
+  try {
+    const fwdPort = Number(st.fwd_port) || 3080;
+    const remotePort = Number(st.remote_port) || 0;
+    const probeTcp = (host, port, timeoutMs) => new Promise((resolve) => {
+      let done = false;
+      const t0 = Date.now();
+      const sock = net2.connect({ host, port });
+      const fin = (r) => {
+        if (done) return;
+        done = true;
+        try {
+          sock.destroy();
+        } catch {
+        }
+        resolve(r + "\uFF08" + (Date.now() - t0) + "ms\uFF09");
+      };
+      sock.setTimeout(timeoutMs);
+      sock.on("connect", () => fin("\u53EF\u8FBE"));
+      sock.on("timeout", () => fin("\u8D85\u65F6\uFF08" + timeoutMs + "ms \u65E0\u54CD\u5E94\uFF09"));
+      sock.on("error", (e) => fin("\u5931\u8D25\uFF08" + (e && e.code || e && e.message || "error") + "\uFF09"));
+    });
+    const probeHttp = async (url2, timeoutMs) => {
+      const t0 = Date.now();
+      try {
+        const r = await fetch(url2, { method: "GET", redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });
+        try {
+          if (r.body) await r.body.cancel();
+        } catch {
+        }
+        return "HTTP " + r.status + "\uFF08" + (Date.now() - t0) + "ms\uFF09";
+      } catch (e) {
+        const code = e && e.cause && e.cause.code || e && e.code || "";
+        const msg = (e && e.name) === "TimeoutError" ? "\u8D85\u65F6\uFF08" + timeoutMs + "ms \u65E0\u54CD\u5E94\uFF09" : code || e && e.message || "\u5931\u8D25";
+        return "\u5931\u8D25\uFF08" + msg + "\uFF0C" + (Date.now() - t0) + "ms\uFF09";
+      }
+    };
+    parts.push("---- \u8FDE\u901A\u6027\u63A2\u6D4B ----");
+    const probes = [
+      probeTcp("127.0.0.1", fwdPort, 1500).then((r) => "\u672C\u673A\u95F8\u673A\u7AEF\u53E3 " + fwdPort + ": " + r),
+      remotePort > 0 ? probeHttp("https://remote.ymzcc.com/p/" + remotePort + "/", 6e3).then((r) => "\u516C\u7F51\u5165\u53E3 /p/" + remotePort + "/: " + r) : Promise.resolve("\u516C\u7F51\u5165\u53E3: \u672A\u5206\u914D\u516C\u7F51\u7AEF\u53E3"),
+      probeHttp(OFFICIAL_API_BASE + "/api/health", 6e3).then((r) => "\u5B98\u65B9\u670D\u52A1\u5668 /api/health: " + r)
+    ];
+    const results = await Promise.all(probes);
+    for (const line of results) parts.push(diagRedact(line));
+    parts.push("");
+  } catch {
+  }
+  try {
+    const evs = readJsonFile(EVENTS_PATH);
+    const rows = Array.isArray(evs) ? evs.slice(-24) : [];
+    parts.push("---- \u95F8\u673A\u4E8B\u4EF6\uFF08\u6700\u8FD1 " + rows.length + (Array.isArray(evs) ? "/" + evs.length : "") + " \u6761\uFF09----");
+    if (!rows.length) parts.push("\uFF08\u65E0\u4E8B\u4EF6\u8BB0\u5F55\uFF09");
+    for (const ev of rows) {
+      if (!ev || typeof ev !== "object") continue;
+      parts.push(fmtSec(ev.t) + "  [" + String(ev.typ || "?").slice(0, 20) + "]  " + diagRedact(String(ev.msg || "")));
+    }
+    parts.push("");
+  } catch {
+  }
+  try {
+    const sess = readJsonFile(SESSIONS_PATH);
+    const rows = Array.isArray(sess) ? sess : [];
+    parts.push("---- \u4F1A\u8BDD\u8BB0\u5F55\uFF08" + rows.length + " \u6761\uFF09----");
+    if (!rows.length) parts.push("\uFF08\u5F53\u524D\u65E0\u5728\u7EBF\u4F1A\u8BDD\uFF09");
+    for (const s of rows.slice(-10)) {
+      if (!s || typeof s !== "object") continue;
+      parts.push(fmtSec(s.ts || s.since) + "  " + diagRedact(String(s.name || s.devid || s.dev || "?")).slice(0, 60) + "  IP " + diagRedact(String(s.ip || "-")));
+    }
+    parts.push("");
+  } catch {
+  }
+  try {
+    const bl = readJsonFile(BLACKLIST_PATH);
+    const rows = Array.isArray(bl) ? bl : [];
+    parts.push("---- IP \u9ED1\u540D\u5355\uFF08" + rows.length + " \u6761\uFF09----");
+    for (const b of rows.slice(-10)) {
+      if (!b || typeof b !== "object") continue;
+      parts.push(diagRedact(String(b.ip || "?")) + "  " + diagRedact(String(b.reason || "")).slice(0, 80) + (b.until ? "  \u81F3 " + fmtSec(b.until) : ""));
+    }
+    if (!rows.length) parts.push("\uFF08\u7A7A\uFF09");
+    parts.push("");
+  } catch {
+  }
+  try {
+    const dv = readJsonFile(DEVICES_PATH);
+    const rows = Array.isArray(dv) ? dv.filter((x) => x && typeof x === "object") : [];
+    parts.push("---- \u914D\u5BF9\u8BBE\u5907\uFF08" + rows.length + " \u53F0\uFF09----");
+    if (!rows.length) parts.push("\uFF08\u65E0\uFF0C\u91CD\u65B0\u626B\u7801\u914D\u5BF9\u540E\u51FA\u73B0\uFF09");
+    for (const dvc of rows.slice(-10)) {
+      parts.push((dvc.name || "\u672A\u547D\u540D") + "  " + String(dvc.kind || "-") + "  \u8FDE\u63A5 " + (Number(dvc.times) || 0) + " \u6B21  \u6700\u8FD1\u6D3B\u8DC3 " + fmtSec(dvc.last_seen) + (dvc.online ? "  [\u5F53\u524D\u5728\u7EBF]" : ""));
+    }
+    parts.push("");
+  } catch {
+  }
+  try {
+    const nt = readJsonFile(path7.join(CORE_DIR, "browserctl_notifications.json"));
+    const rows = Array.isArray(nt) ? nt.filter((x) => x && typeof x === "object") : [];
+    if (rows.length) {
+      parts.push("---- \u63A8\u9001\u901A\u77E5\u5386\u53F2\uFF08\u5171 " + rows.length + " \u6761\uFF0C\u5217\u6700\u8FD1 3 \u6761\uFF09----");
+      for (const n of rows.slice(-3)) {
+        parts.push(fmtSec(n.t) + "  [" + String(n.kind || "?") + "]  " + diagRedact(String(n.title || "")).slice(0, 60));
+      }
+      parts.push("");
+    }
+  } catch {
+  }
+  let logCount = 0;
+  for (const spec of TICKET_DIAG_LOG_SPECS) {
+    const r = tailLogText(spec.file, spec.max);
+    if (!r.text || !r.text.trim()) continue;
+    logCount++;
+    parts.push("==================== " + spec.name + (r.truncated ? "\uFF08\u622A\u5C3E\uFF09" : "") + " ====================");
+    parts.push(diagRedact(r.text));
+    parts.push("");
+  }
+  if (!logCount) parts.push("\uFF08\u672C\u673A\u6682\u65E0\u53EF\u8BFB\u53D6\u7684\u8FD0\u884C\u65E5\u5FD7:\u95F8\u673A\u53EF\u80FD\u8FD8\u6CA1\u542F\u52A8\u8FC7\uFF09");
+  const content = parts.join("\n");
+  const baseName = "DSH\u8BCA\u65AD\u65E5\u5FD7-" + y + mo + dd + "-" + hh + mi + ss + ".txt";
+  let name2 = baseName;
+  for (let i = 2; i <= 9; i++) {
+    if (!existsSync6(path7.join(targetDir, name2))) break;
+    name2 = baseName.replace(/\.txt$/, "-" + i + ".txt");
+  }
+  const full = path7.join(targetDir, name2);
+  const fileContent = "\uFEFF" + content;
+  try {
+    writeFileSync2(full, fileContent, "utf8");
+  } catch (e) {
+    sendJson(res, 500, { ok: false, error: "\u5199\u5165\u5931\u8D25: " + String(e && e.message || e) });
+    return;
+  }
+  const fileBytes = Buffer.byteLength(fileContent);
+  sendJson(res, 200, withText ? { ok: true, name: name2, path: full, bytes: fileBytes, content } : { ok: true, name: name2, path: full, bytes: fileBytes });
+  return;
+};
+var ticketReveal = async (req, res, url) => {
+  if ((req.method || "GET") !== "GET") {
+    sendJson(res, 405, { ok: false, error: "GET only" });
+    return;
+  }
+  if (!apiAuthorized(req) || csrfBlocked(req)) {
+    sendJson(res, 403, { ok: false, error: "\u672A\u6388\u6743:\u8BF7\u901A\u8FC7\u9762\u677F\u8BBF\u95EE" });
+    return;
+  }
+  if (process.platform !== "win32") {
+    sendJson(res, 400, { ok: false, error: "\u4EC5\u652F\u6301 Windows" });
+    return;
+  }
+  const p = String(url.searchParams.get("path") || "").trim();
+  let resolved = "";
+  try {
+    resolved = p ? path7.resolve(p) : "";
+  } catch {
+    resolved = "";
+  }
+  if (!resolved || !existsSync6(resolved)) {
+    sendJson(res, 400, { ok: false, error: "\u6587\u4EF6\u4E0D\u5B58\u5728: " + (resolved || p) });
+    return;
+  }
+  try {
+    const child = spawn6("explorer", ["/select," + resolved], { detached: true, stdio: "ignore" });
+    child.on("error", () => {
+    });
+    child.unref();
+  } catch (e) {
+    sendJson(res, 500, { ok: false, error: "\u6253\u5F00\u5931\u8D25: " + String(e && e.message || e) });
+    return;
+  }
+  sendJson(res, 200, { ok: true });
+  return;
+};
+var ROUTES5 = {
+  "/browserctl/api/sysinfo": sysinfo,
+  "/browserctl/api/config": config,
+  "/browserctl/api/update-check": updateCheck,
+  "/browserctl/api/update-apply": updateApply,
+  "/browserctl/api/ticket/export-diag": ticketExportDiag,
+  "/browserctl/api/ticket/reveal": ticketReveal
+};
+
+// src/host/routes/webpair.js
+var adminUrl = () => "http://127.0.0.1:" + gatePort() + "/browserctl-gate/webpair/admin";
+var isLocalCall = (req) => !req.headers["x-real-ip"] && !req.headers["x-forwarded-for"];
+var DENY_REMOTE = { ok: false, error: "\u4EC5\u9650\u5728\u8FD9\u53F0\u7535\u8111\u4E0A\u64CD\u4F5C\uFF08\u8FDC\u7A0B\u9762\u677F\u4E0D\u80FD\u4EE3\u70B9\u540C\u610F\uFF09" };
+var webpairGet = async (req, res) => {
+  if (!isLocalCall(req)) {
+    sendJson(res, 403, DENY_REMOTE);
+    return;
+  }
+  try {
+    const r = await fetch(adminUrl(), {
+      method: "GET",
+      headers: adminHeaders(),
+      signal: AbortSignal.timeout(5e3)
+    });
+    const j = await r.json().catch(() => ({}));
+    if (j && j.ok) {
+      sendJson(res, 200, j);
+      return;
+    }
+    sendJson(
+      res,
+      r.status === 200 ? 503 : r.status,
+      { ok: false, error: j && j.error || "\u95F8\u673A\u672A\u54CD\u5E94" }
+    );
+  } catch (e) {
+    sendJson(res, 503, { ok: false, error: "\u95F8\u673A\u672A\u8FD0\u884C\u6216\u4E0D\u53EF\u8FBE" });
+  }
+};
+var webpairPost = async (req, res) => {
+  if (!isLocalCall(req)) {
+    sendJson(res, 403, DENY_REMOTE);
+    return;
+  }
+  let raw = "";
+  try {
+    raw = (await readRawBody(req)).toString("utf8");
+  } catch {
+    raw = "";
+  }
+  let body = {};
+  try {
+    body = raw ? JSON.parse(raw) : {};
+  } catch {
+    sendJson(res, 400, { ok: false, error: "\u8BF7\u6C42\u683C\u5F0F\u9519\u8BEF" });
+    return;
+  }
+  if (!body || typeof body !== "object") {
+    sendJson(res, 400, { ok: false, error: "\u8BF7\u6C42\u683C\u5F0F\u9519\u8BEF" });
+    return;
+  }
+  const action = String(body.action || "");
+  if (!["toggle", "approve", "deny", "revoke"].includes(action)) {
+    sendJson(res, 400, { ok: false, error: "\u672A\u77E5\u64CD\u4F5C" });
+    return;
+  }
+  try {
+    const r = await fetch(adminUrl(), {
+      method: "POST",
+      headers: { ...adminHeaders(), "content-type": "application/json" },
+      body: JSON.stringify(body),
+      signal: AbortSignal.timeout(12e3)
+    });
+    const j = await r.json().catch(() => ({}));
+    sendJson(res, r.status, j && typeof j === "object" ? j : { ok: false, error: "\u95F8\u673A\u8FD4\u56DE\u5F02\u5E38" });
+  } catch (e) {
+    sendJson(res, 503, { ok: false, error: "\u95F8\u673A\u672A\u8FD0\u884C\u6216\u4E0D\u53EF\u8FBE" });
+  }
+};
+var ROUTES6 = {
+  "/browserctl/api/webpair": (req, res) => req.method === "POST" ? webpairPost(req, res) : webpairGet(req, res)
+};
+
+// src/host/routes/index.js
+var ROUTES7 = {
+  ...ROUTES,
+  ...ROUTES2,
+  ...ROUTES3,
+  ...ROUTES4,
+  ...ROUTES5,
+  ...ROUTES6
+};
+
+// src/index.js
+var inject = ["webServer"];
+function apply(ctx, config2 = {}) {
   ctx.effect(() => ctx.webServer.register({
     kind: "prefix",
     path: "/browserctl/api",
@@ -5747,1250 +7257,9 @@ function apply(ctx, config = {}) {
         sendJson(res, 403, { ok: false, error: "\u8DE8\u7AD9\u8BF7\u6C42\u88AB\u62D2\u7EDD:\u72B6\u6001\u53D8\u66F4\u4EC5\u63A5\u53D7\u540C\u6E90\u8C03\u7528" });
         return;
       }
-      if (route === "/browserctl/api/ensure") {
-        if (ensureRunning) {
-          sendJson(res, 200, {
-            ok: true,
-            pending: true,
-            forwarder: await portOpen(gatePort()),
-            link: secretLink(),
-            tunnel: tunnelReady().tunnel
-          });
-          return;
-        }
-        const inFlight = (async () => {
-          try {
-            const r = await buildTunnel();
-            const code = r && r.ok === false ? 503 : 200;
-            lastEnsureError = r && r.ok === false ? String(r.error || "") : "";
-            sendJson(res, code, { ...r, link: secretLink(), tunnel: r && r.tunnel || tunnelReady().tunnel });
-          } catch (e) {
-            console.error("[browserctl] ensure \u5F02\u5E38:", e);
-            lastEnsureError = "\u542F\u52A8\u5931\u8D25:" + String(e && e.message || e);
-            sendJson(res, 503, { ok: false, error: lastEnsureError, tunnel: tunnelReady().tunnel });
-          } finally {
-            ensureRunning = null;
-          }
-        })();
-        ensureRunning = inFlight;
-        return;
-      }
-      if (route === "/browserctl/api/status") {
-        const fwd = await portOpen(gatePort());
-        const ready = tunnelReady();
-        sendJson(res, 200, {
-          forwarder: fwd,
-          link: secretLink(),
-          startError: fwd ? "" : lastEnsureError,
-          tunnel: {
-            ok: ready.ok,
-            error: ready.ok ? "" : String(ready.error || ""),
-            port: Number(readState().remote_port) || 0,
-            // pending = 闸机正在自愈(启动中/重拉中):前端据此自动重试
-            // 二维码,用户不必再点一次「开始控制」(2026-11-07 用户反馈)
-            pending: !ready.ok && !!ready.tunnel.pending
-          }
-        });
-        return;
-      }
-      if (route === "/browserctl/api/stop") {
-        try {
-          const sec = readSecrets();
-          if (sec.server_mode === "official" && sec.server_token) {
-            await fetch(OFFICIAL_API_BASE + "/api/release-port", {
-              method: "POST",
-              headers: { authorization: "Bearer " + sec.server_token },
-              signal: AbortSignal.timeout(5e3)
-            });
-          }
-        } catch (e) {
-          console.error("[browserctl] release-port \u5F02\u5E38:", e);
-        }
-        sendJson(res, 200, runBrowserctl(["stop"]));
-        return;
-      }
-      if (route === "/browserctl/api/elevate") {
-        const action = (url.searchParams.get("action") || "start").toLowerCase();
-        if (action !== "start" && action !== "stop") {
-          sendJson(res, 400, { ok: false, error: "action \u53EA\u80FD\u662F start \u6216 stop" });
-          return;
-        }
-        const r = await runElevated(action);
-        sendJson(res, r.ok ? 200 : r.canceled ? 409 : 500, {
-          ...r,
-          action,
-          forwarder: await portOpen(gatePort()),
-          tunnel: tunnelReady().tunnel
-        });
-        return;
-      }
-      if (route === "/browserctl/api/qr") {
-        if (!tunnelGuard(res)) return;
-        try {
-          const r = await fetch("http://127.0.0.1:" + gatePort() + "/browserctl-gate/link?ttl=86400", {
-            method: "GET",
-            headers: adminHeaders(),
-            signal: AbortSignal.timeout(4e3)
-          });
-          const j = await r.json();
-          if (!j.ok) {
-            sendJson(res, 503, { error: j.error || "\u95F8\u673A\u672A\u5C31\u7EEA" });
-            return;
-          }
-          const uidUrl = toUidUrl(j.url);
-          const svg = await qrSvg(uidUrl);
-          sendJson(res, 200, { url: uidUrl, svg, ttl: j.ttl, exp: j.exp, panel: effectivePanelUrl() });
-        } catch (e) {
-          sendJson(res, 503, { error: '\u95F8\u673A\u672A\u8FD0\u884C:\u5148\u70B9"\u5F00\u59CB\u63A7\u5236"\u542F\u52A8\u96A7\u9053(\u6216\u8FD0\u884C browserctl.py start)' });
-        }
-        return;
-      }
-      if (route === "/browserctl/api/link") {
-        if (!tunnelGuard(res)) return;
-        let ttl = 86400;
-        const rawTtl = parseInt(url.searchParams.get("ttl") || "", 10);
-        if (!Number.isNaN(rawTtl)) ttl = Math.max(60, Math.min(604800, rawTtl));
-        let uses = 1;
-        const rawUses = parseInt(url.searchParams.get("uses") || "", 10);
-        if (!Number.isNaN(rawUses)) uses = Math.max(0, Math.min(99, rawUses));
-        try {
-          const r = await fetch("http://127.0.0.1:" + gatePort() + "/browserctl-gate/link?ttl=" + ttl + "&uses=" + uses, {
-            method: "GET",
-            headers: adminHeaders(),
-            signal: AbortSignal.timeout(4e3)
-          });
-          const j = await r.json();
-          if (!j.ok) {
-            sendJson(res, 503, { error: j.error || "\u95F8\u673A\u672A\u5C31\u7EEA" });
-            return;
-          }
-          let svg = "";
-          const uidUrl = toUidUrl(j.url);
-          try {
-            svg = await qrSvg(uidUrl);
-          } catch (e) {
-            svg = "";
-          }
-          sendJson(res, 200, { url: uidUrl, svg, ttl: j.ttl, exp: j.exp, uses: j.uses, panel: effectivePanelUrl() });
-        } catch (e) {
-          sendJson(res, 503, { error: '\u95F8\u673A\u672A\u8FD0\u884C:\u5148\u70B9"\u5F00\u59CB\u63A7\u5236"\u542F\u52A8\u96A7\u9053(\u6216\u8FD0\u884C browserctl.py start)' });
-        }
-        return;
-      }
-      if (route === "/browserctl/api/pair") {
-        if (!tunnelGuard(res)) return;
-        try {
-          const uses = Math.max(1, Math.min(50, parseInt(url.searchParams.get("uses") || "1", 10) || 1));
-          const r = await fetch("http://127.0.0.1:" + gatePort() + "/browserctl-gate/pair?uses=" + uses, {
-            method: "POST",
-            headers: adminHeaders(),
-            signal: AbortSignal.timeout(4e3)
-          });
-          const j = await r.json();
-          if (!j.ok) {
-            sendJson(res, 502, { error: j.error || "\u95F8\u673A\u62D2\u7EDD\u521B\u5EFA\u914D\u5BF9" });
-            return;
-          }
-          const uidUrl = toUidUrl(j.url);
-          const svg = await qrSvg(uidUrl);
-          sendJson(res, 200, {
-            url: uidUrl,
-            svg,
-            ttl: j.ttl || 60,
-            panel: effectivePanelUrl(),
-            once: true,
-            grant: j.grant || "",
-            uses: j.uses || uses,
-            remaining: j.remaining || uses,
-            kind: j.kind || "pair"
-          });
-        } catch (e) {
-          sendJson(res, 503, { error: '\u95F8\u673A\u672A\u8FD0\u884C\u6216\u7248\u672C\u8F83\u65E7:\u5148\u70B9"\u5F00\u59CB\u63A7\u5236"\u542F\u52A8\u96A7\u9053(\u6216\u8FD0\u884C browserctl.py start)' });
-        }
-        return;
-      }
-      if (route === "/browserctl/api/pair-status") {
-        const grant = (url.searchParams.get("g") || "").trim();
-        if (!grant) {
-          sendJson(res, 400, { ok: false, error: "\u7F3A\u5C11 g \u53C2\u6570" });
-          return;
-        }
-        try {
-          const r = await fetch("http://127.0.0.1:" + gatePort() + "/browserctl-gate/pair/status?g=" + encodeURIComponent(grant), {
-            headers: adminHeaders(),
-            signal: AbortSignal.timeout(4e3)
-          });
-          const j = await r.json();
-          sendJson(res, 200, j);
-        } catch (e) {
-          sendJson(res, 503, { ok: false, error: "\u95F8\u673A\u672A\u8FD0\u884C" });
-        }
-        return;
-      }
-      if (route === "/browserctl/api/pair-long") {
-        if (!tunnelGuard(res)) return;
-        try {
-          const r = await fetch("http://127.0.0.1:" + gatePort() + "/browserctl-gate/pair?ttl=long", {
-            method: "POST",
-            headers: adminHeaders(),
-            signal: AbortSignal.timeout(6e3)
-          });
-          const j = await r.json().catch(() => ({}));
-          if (!r.ok || !j.ok) {
-            sendJson(res, r.ok ? 502 : 503, { error: j && j.error || "\u95F8\u673A HTTP " + r.status });
-            return;
-          }
-          const uidUrl = toUidUrl(j.url);
-          let svg = "";
-          try {
-            svg = await qrSvg(uidUrl);
-          } catch (e) {
-            svg = "";
-          }
-          sendJson(res, 200, { ok: true, url: uidUrl, svg, long: true, ttl: j.ttl || 0, panel: effectivePanelUrl(), kind: j.kind || "long_pair", grant: j.grant || "", uses: j.uses || 1, remaining: j.remaining || 1 });
-        } catch (e) {
-          sendJson(res, 503, { error: "\u65E0\u6CD5\u8FDE\u63A5\u6D4F\u89C8\u5668\u63A7\u5236\u95F8\u673A:" + String(e && e.message || e) + ' (\u5148\u70B9"\u5F00\u59CB\u63A7\u5236"\u542F\u52A8\u96A7\u9053)' });
-        }
-        return;
-      }
-      if (route === "/browserctl/api/totp") {
-        const st = readState();
-        const enabled = !!st.totp_enabled;
-        const secret = st.totp_secret || null;
-        const base = { enabled, secret, sessions: readSessions(), devices: readDevices(), events: readEvents() };
-        if (enabled && secret) {
-          base.uri = totpUri(secret);
-          try {
-            base.svg = await qrSvg(base.uri);
-          } catch {
-          }
-        } else if (secret) {
-          base.uri = totpUri(secret);
-        }
-        sendJson(res, 200, base);
-        return;
-      }
-      if (route === "/browserctl/api/totp-toggle") {
-        const enabled = (url.searchParams.get("enabled") || "").trim();
-        const reset = (url.searchParams.get("reset") || "").trim();
-        const result = totpWrite(enabled === "1", reset === "1");
-        if (result.ok && result.enabled && result.secret) {
-          result.uri = totpUri(result.secret);
-          try {
-            result.svg = await qrSvg(result.uri);
-          } catch {
-          }
-        }
-        sendJson(res, 200, result);
-        return;
-      }
-      if (route === "/browserctl/api/totp-kick") {
-        const dev = (url.searchParams.get("dev") || "").trim();
-        const isLocalCall = !req.headers["x-real-ip"] && !req.headers["x-forwarded-for"];
-        if (isLocalCall) {
-          try {
-            const target = dev ? "http://127.0.0.1:" + gatePort() + "/browserctl-gate/kick?dev=" + encodeURIComponent(dev) : "http://127.0.0.1:" + gatePort() + "/browserctl-gate/kick-all";
-            const r = await fetch(target, {
-              method: "POST",
-              headers: adminHeaders(),
-              signal: AbortSignal.timeout(6e3)
-            });
-            const j = await r.json().catch(() => ({}));
-            if (r.ok && j && j.ok) {
-              sendJson(res, 200, { ok: true });
-              return;
-            }
-            if (r.status === 400 || r.status === 401 || r.status === 403) {
-              sendJson(res, r.status, { ok: false, error: j && j.error || "\u95F8\u673A\u62D2\u7EDD " + r.status });
-              return;
-            }
-          } catch {
-          }
-        }
-        const st = readState();
-        if (dev) {
-          st.gate_kick_devs = [...st.gate_kick_devs || [], dev];
-        } else {
-          st.gate_kick_seq = (st.gate_kick_seq || 0) + 1;
-        }
-        try {
-          writeState(st);
-        } catch (e) {
-          sendJson(res, 500, { ok: false, error: String(e) });
-          return;
-        }
-        sendJson(res, 200, { ok: true });
-        return;
-      }
-      if (route === "/browserctl/api/blacklist-remove") {
-        const ip = (url.searchParams.get("ip") || "").trim();
-        if (!ip) {
-          sendJson(res, 400, { ok: false, error: "\u7F3A\u5C11 ip \u53C2\u6570" });
-          return;
-        }
-        const rows = readBlacklist();
-        const next = rows.filter((r) => r.ip !== ip);
-        try {
-          writeBlacklist(next);
-        } catch (e) {
-          sendJson(res, 500, { ok: false, error: String(e) });
-          return;
-        }
-        sendJson(res, 200, { ok: true, blacklist: next });
-        return;
-      }
-      if (route === "/browserctl/api/blacklist-add") {
-        const ip = (url.searchParams.get("ip") || "").trim();
-        const dev = (url.searchParams.get("dev") || "").trim();
-        if (!ip && !dev) {
-          sendJson(res, 400, { ok: false, error: "\u7F3A\u5C11 ip \u6216 dev \u53C2\u6570" });
-          return;
-        }
-        const rows = readBlacklist();
-        const existing = rows.find((r) => r.ip === ip);
-        if (existing) {
-          const n = (url.searchParams.get("name") || "").trim();
-          const rs = (url.searchParams.get("reason") || "").trim();
-          if (n) existing.name = n;
-          if (rs) existing.reason = rs;
-        } else {
-          rows.push({
-            ip,
-            dev,
-            name: (url.searchParams.get("name") || "\u672A\u77E5").trim(),
-            reason: (url.searchParams.get("reason") || "\u7BA1\u7406\u5458\u5C01\u7981").trim(),
-            since: Date.now() / 1e3
-          });
-        }
-        try {
-          writeBlacklist(rows);
-        } catch (e) {
-          sendJson(res, 500, { ok: false, error: String(e) });
-          return;
-        }
-        sendJson(res, 200, { ok: true, blacklist: readBlacklist() });
-        return;
-      }
-      if (route === "/browserctl/api/session-days") {
-        const isPost = req.method === "POST";
-        try {
-          const target = "http://127.0.0.1:" + gatePort() + "/browserctl-gate/session-days" + (isPost ? "?days=" + encodeURIComponent(url.searchParams.get("days") || "") : "");
-          const r = await fetch(target, {
-            method: isPost ? "POST" : "GET",
-            headers: adminHeaders(),
-            signal: AbortSignal.timeout(6e3)
-          });
-          const j = await r.json().catch(() => ({}));
-          sendJson(res, r.status, j && j.ok ? j : { ok: false, error: j && j.error || "\u95F8\u673A\u8FD4\u56DE " + r.status });
-        } catch (e) {
-          sendJson(res, 503, { ok: false, error: "\u95F8\u673A\u672A\u8FD0\u884C\u6216\u4E0D\u53EF\u8FBE: " + String(e) });
-        }
-        return;
-      }
-      if (route === "/browserctl/api/sysinfo") {
-        try {
-          const r = await fetch("http://127.0.0.1:" + gatePort() + "/browserctl-gate/sysinfo", {
-            headers: adminHeaders(),
-            signal: AbortSignal.timeout(2e4)
-          });
-          const j = await r.json().catch(() => ({}));
-          sendJson(res, r.status, j && j.ok ? j : { ok: false, error: j && j.error || "\u95F8\u673A\u8FD4\u56DE " + r.status });
-        } catch (e) {
-          sendJson(res, 503, { ok: false, error: "\u95F8\u673A\u672A\u8FD0\u884C\u6216\u4E0D\u53EF\u8FBE: " + String(e) });
-        }
-        return;
-      }
-      if (route === "/browserctl/api/webpair") {
-        const target = "http://127.0.0.1:" + gatePort() + "/browserctl-gate/webpair/admin";
-        if (req.method !== "POST") {
-          try {
-            const r = await fetch(target, { method: "GET", headers: adminHeaders(), signal: AbortSignal.timeout(5e3) });
-            const j = await r.json().catch(() => ({}));
-            sendJson(
-              res,
-              j && j.ok ? 200 : r.status === 200 ? 503 : r.status,
-              j && j.ok ? j : { ok: false, error: j && j.error || "\u95F8\u673A\u672A\u54CD\u5E94" }
-            );
-          } catch (e) {
-            sendJson(res, 503, { ok: false, error: "\u95F8\u673A\u672A\u8FD0\u884C\u6216\u4E0D\u53EF\u8FBE" });
-          }
-          return;
-        }
-        let wpBody = {};
-        try {
-          wpBody = JSON.parse((await readRawBody(req)).toString("utf-8") || "{}");
-        } catch {
-          wpBody = {};
-        }
-        if (!wpBody || typeof wpBody !== "object" || !["toggle", "approve", "deny", "revoke"].includes(String(wpBody.action || ""))) {
-          sendJson(res, 400, { ok: false, error: "\u672A\u77E5\u64CD\u4F5C" });
-          return;
-        }
-        try {
-          const r = await fetch(target, {
-            method: "POST",
-            headers: { ...adminHeaders(), "content-type": "application/json" },
-            body: JSON.stringify(wpBody),
-            signal: AbortSignal.timeout(12e3)
-          });
-          const j = await r.json().catch(() => ({}));
-          sendJson(res, r.status, j && typeof j === "object" ? j : { ok: false, error: "\u95F8\u673A\u8FD4\u56DE\u5F02\u5E38" });
-        } catch (e) {
-          sendJson(res, 503, { ok: false, error: "\u95F8\u673A\u672A\u8FD0\u884C\u6216\u4E0D\u53EF\u8FBE" });
-        }
-        return;
-      }
-      if (route === "/browserctl/api/server/oauth/begin") {
-        if (req.method !== "POST") {
-          sendJson(res, 405, { ok: false, error: "POST only" });
-          return;
-        }
-        try {
-          const r = await fetch(OFFICIAL_API_BASE + "/api/oauth/device", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ client_id: OAUTH_CLIENT_ID }),
-            signal: AbortSignal.timeout(1e4)
-          });
-          const j = await r.json().catch(() => ({}));
-          if (!r.ok || !j.ok) {
-            sendJson(res, r.ok ? 400 : r.status, { ok: false, error: j.error || "\u5B98\u65B9\u670D\u52A1\u5668 HTTP " + r.status });
-            return;
-          }
-          sendJson(res, 200, {
-            ok: true,
-            deviceCode: j.device_code,
-            userCode: j.user_code,
-            verificationUri: j.verification_uri_complete || j.verification_uri,
-            expiresIn: Number(j.expires_in) || 900,
-            interval: Math.max(3, Number(j.interval) || 5)
-          });
-        } catch (e) {
-          sendJson(res, 502, { ok: false, error: "\u65E0\u6CD5\u8FDE\u63A5\u5B98\u65B9\u670D\u52A1\u5668:" + String(e && e.message || e) });
-        }
-        return;
-      }
-      if (route === "/browserctl/api/server/oauth/open") {
-        if (req.method !== "POST") {
-          sendJson(res, 405, { ok: false, error: "POST only" });
-          return;
-        }
-        const raw = (url.searchParams.get("url") || "").trim();
-        let target;
-        try {
-          target = new URL(raw);
-        } catch {
-          sendJson(res, 400, { ok: false, error: "url \u53C2\u6570\u65E0\u6548" });
-          return;
-        }
-        const host = target.hostname.toLowerCase();
-        if (!(host === "remote.ymzcc.com" || host.endsWith(".ymzcc.com"))) {
-          sendJson(res, 400, { ok: false, error: "\u4E0D\u5141\u8BB8\u6253\u5F00\u8BE5\u5730\u5740" });
-          return;
-        }
-        const href = target.toString();
-        const candidates = [
-          ["rundll32", ["url.dll,FileProtocolHandler", href]],
-          ["explorer", [href]]
-        ];
-        let launched = false;
-        for (const [bin, args] of candidates) {
-          try {
-            const child = spawn(bin, args, {
-              cwd: path.dirname(SCRIPT_PATH),
-              stdio: "ignore",
-              detached: true,
-              windowsHide: true
-            });
-            child.on("error", () => {
-            });
-            child.unref();
-            launched = true;
-          } catch {
-          }
-        }
-        if (!launched) {
-          sendJson(res, 500, { ok: false, error: "\u65E0\u6CD5\u6253\u5F00\u6D4F\u89C8\u5668,\u8BF7\u7528\u4E0B\u65B9\u94FE\u63A5\u624B\u52A8\u6253\u5F00" });
-          return;
-        }
-        sendJson(res, 200, { ok: true });
-        return;
-      }
-      if (route === "/browserctl/api/server/oauth/poll") {
-        if (req.method !== "POST") {
-          sendJson(res, 405, { ok: false, error: "POST only" });
-          return;
-        }
-        const deviceCode = (url.searchParams.get("device_code") || "").trim();
-        if (!deviceCode) {
-          sendJson(res, 400, { ok: false, error: "\u7F3A\u5C11 device_code \u53C2\u6570" });
-          return;
-        }
-        try {
-          const r = await fetch(OFFICIAL_API_BASE + "/api/oauth/token", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({
-              grant_type: "urn:ietf:params:oauth:grant-type:device_code",
-              device_code: deviceCode,
-              client_id: OAUTH_CLIENT_ID
-            }),
-            signal: AbortSignal.timeout(1e4)
-          });
-          const j = await r.json().catch(() => ({}));
-          if (!r.ok || !j.ok) {
-            const code = j.code || "";
-            if (code === "authorization_pending" || code === "slow_down") {
-              sendJson(res, 200, { ok: false, pending: true, interval: Math.max(3, Number(j.interval) || 5), error: j.error || "\u7B49\u5F85\u6388\u6743" });
-              return;
-            }
-            sendJson(res, 200, { ok: false, pending: false, error: j.error || "\u5B98\u65B9\u670D\u52A1\u5668 HTTP " + r.status, code });
-            return;
-          }
-          applyOfficialSession(j);
-          sendJson(res, 200, {
-            ok: true,
-            email: j.email || "",
-            uid: j.uid,
-            remotePort: Number(j.remotePort) || null,
-            panelUrl: j.panelUrl || null
-          });
-        } catch (e) {
-          sendJson(res, 502, { ok: false, error: "\u65E0\u6CD5\u8FDE\u63A5\u5B98\u65B9\u670D\u52A1\u5668:" + String(e && e.message || e) });
-        }
-        return;
-      }
-      if (route === "/browserctl/api/server/logout") {
-        if (req.method !== "POST") {
-          sendJson(res, 405, { ok: false, error: "POST only" });
-          return;
-        }
-        const sec = readSecrets();
-        delete sec.server_uid;
-        delete sec.server_email;
-        delete sec.server_token;
-        delete sec.server_link_secret;
-        delete sec.server_panel_url;
-        delete sec.frp_remote_port;
-        delete sec.frp_token;
-        delete sec.frp_token_official;
-        writeSecrets(sec);
-        try {
-          const st = readState();
-          st.link_secret = crypto.randomBytes(16).toString("hex");
-          st.gate_kick_seq = (st.gate_kick_seq || 0) + 1;
-          writeState(st);
-        } catch (e) {
-        }
-        sendJson(res, 200, { ok: true });
-        return;
-      }
-      if (route === "/browserctl/api/server/login") {
-        if (req.method !== "POST") {
-          sendJson(res, 405, { ok: false, error: "POST only" });
-          return;
-        }
-        try {
-          let body = {};
-          try {
-            body = JSON.parse((await readRawBody(req)).toString("utf-8") || "{}");
-          } catch {
-            body = {};
-          }
-          const email = String(body.email || "").trim();
-          const password = String(body.password || "");
-          if (!email || !password) {
-            sendJson(res, 400, { ok: false, error: "\u8BF7\u8F93\u5165\u90AE\u7BB1\u548C\u5BC6\u7801" });
-            return;
-          }
-          const r = await fetch(OFFICIAL_API_BASE + "/api/login", {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ login: email, password }),
-            signal: AbortSignal.timeout(15e3)
-          });
-          const j = await r.json().catch(() => ({}));
-          if (j && j.need2FA) {
-            sendJson(res, 401, { ok: false, need2FA: true, error: "\u8BE5\u8D26\u53F7\u5F00\u4E86\u4E24\u6B65\u9A8C\u8BC1,\u8BF7\u6539\u7528\u300C\u8BBE\u5907\u6388\u6743\u300D\u767B\u5F55" });
-            return;
-          }
-          if (!(j && j.token)) {
-            sendJson(res, r.ok ? 401 : r.status, { ok: false, error: j && j.error || "\u767B\u5F55\u5931\u8D25,\u8BF7\u68C0\u67E5\u90AE\u7BB1\u548C\u5BC6\u7801" });
-            return;
-          }
-          const sec = readSecrets();
-          sec.server_mode = "official";
-          sec.server_token = j.token;
-          sec.server_uid = j.uid || j.user && j.user.uid || sec.server_uid;
-          sec.server_email = j.email || email;
-          if (j.linkSecret) sec.server_link_secret = j.linkSecret;
-          if (j.frpToken) sec.frp_token = j.frpToken;
-          sec.server_panel_url = j.panelUrl || "";
-          if (Number(j.remotePort) > 0) sec.frp_remote_port = Number(j.remotePort);
-          else delete sec.frp_remote_port;
-          writeSecrets(sec);
-          sendJson(res, 200, { ok: true, email: sec.server_email, uid: sec.server_uid });
-        } catch (e) {
-          sendJson(res, 502, { ok: false, error: "\u767B\u5F55\u8BF7\u6C42\u5931\u8D25:" + String(e && e.message || e) });
-        }
-        return;
-      }
-      if (route === "/browserctl/api/server/me") {
-        const sec = readSecrets();
-        if (!sec.server_token) {
-          sendJson(res, 200, { ok: false, loggedIn: false });
-          return;
-        }
-        try {
-          const r = await fetch(OFFICIAL_API_BASE + "/api/me", {
-            headers: { authorization: "Bearer " + sec.server_token },
-            signal: AbortSignal.timeout(8e3)
-          });
-          const j = await r.json().catch(() => ({}));
-          if (!r.ok || !j.ok) {
-            sendJson(res, 200, { ok: true, loggedIn: false, stale: true });
-            return;
-          }
-          sendJson(res, 200, { ok: true, loggedIn: true, email: j.email, uid: j.uid, remotePort: j.remotePort, panelUrl: j.panelUrl, status: j.status });
-        } catch (e) {
-          sendJson(res, 502, { ok: false, error: "\u65E0\u6CD5\u8FDE\u63A5\u5B98\u65B9\u670D\u52A1\u5668:" + String(e && e.message || e) });
-        }
-        return;
-      }
-      if (route === "/browserctl/api/server/messages") {
-        const sec = readSecrets();
-        if (sec.server_token) {
-          try {
-            const r = await fetch(OFFICIAL_API_BASE + "/api/messages", {
-              headers: { authorization: "Bearer " + sec.server_token },
-              signal: AbortSignal.timeout(8e3)
-            });
-            if (r.status === 401) {
-            } else {
-              const j = await r.json().catch(() => ({}));
-              if (r.ok && j.ok) {
-                sendJson(res, 200, { ok: true, loggedIn: true, messages: Array.isArray(j.messages) ? j.messages : [], unread: Number(j.unread) || 0 });
-                return;
-              }
-              sendJson(res, 200, { ok: false, error: j && j.error || "HTTP " + r.status });
-              return;
-            }
-          } catch (e) {
-            sendJson(res, 200, { ok: false, error: "\u65E0\u6CD5\u8FDE\u63A5\u5B98\u65B9\u670D\u52A1\u5668:" + String(e && e.message || e) });
-            return;
-          }
-        }
-        try {
-          const r = await fetch(OFFICIAL_API_BASE + "/api/messages/public", { signal: AbortSignal.timeout(8e3) });
-          const j = await r.json().catch(() => ({}));
-          sendJson(res, 200, { ok: true, loggedIn: false, messages: Array.isArray(j.messages) ? j.messages : [] });
-        } catch (e) {
-          sendJson(res, 502, { ok: false, error: "\u65E0\u6CD5\u8FDE\u63A5\u5B98\u65B9\u670D\u52A1\u5668:" + String(e && e.message || e) });
-        }
-        return;
-      }
-      if (route === "/browserctl/api/server/messages/read") {
-        const sec = readSecrets();
-        if (!sec.server_token) {
-          sendJson(res, 200, { ok: true, unread: 0 });
-          return;
-        }
-        try {
-          const r = await fetch(OFFICIAL_API_BASE + "/api/messages/read", {
-            method: "POST",
-            headers: { authorization: "Bearer " + sec.server_token },
-            signal: AbortSignal.timeout(8e3)
-          });
-          const j = await r.json().catch(() => ({}));
-          if (!r.ok || !j.ok) {
-            sendJson(res, 200, { ok: false, error: j && j.error || "HTTP " + r.status });
-            return;
-          }
-          sendJson(res, 200, { ok: true, unread: Number(j.unread) || 0 });
-        } catch (e) {
-          sendJson(res, 502, { ok: false, error: "\u65E0\u6CD5\u8FDE\u63A5\u5B98\u65B9\u670D\u52A1\u5668:" + String(e && e.message || e) });
-        }
-        return;
-      }
-      if (route === "/browserctl/api/config") {
-        if (req.method === "POST" || req.method === "PUT") {
-          const mode = (url.searchParams.get("mode") || "official").trim();
-          try {
-            const sec2 = readSecrets();
-            if (sec2.frp_token && !sec2.frp_token_official) {
-              sec2.frp_token_official = sec2.frp_token;
-            }
-            if (mode === "selfhost") {
-              const host = (url.searchParams.get("host") || "").trim().replace(/^https?:\/\//, "").replace(/\/+$/, "");
-              const port = parseInt(url.searchParams.get("port") || "17000", 10);
-              const remotePort = parseInt(url.searchParams.get("remotePort") || "", 10);
-              let tokenBody = {};
-              try {
-                tokenBody = JSON.parse((await readRawBody(req)).toString("utf-8") || "{}");
-              } catch {
-                tokenBody = {};
-              }
-              const token = String(tokenBody.frp_token || url.searchParams.get("token") || "").trim();
-              if (!host) {
-                sendJson(res, 400, { ok: false, error: "\u7F3A\u5C11 host \u53C2\u6570" });
-                return;
-              }
-              if (!token && sec2.frp_token_official && sec2.frp_token === sec2.frp_token_official) {
-                sendJson(res, 400, { ok: false, error: "\u8BF7\u586B\u5199\u81EA\u5EFA frps token:\u5F53\u524D\u4FDD\u5B58\u7684\u662F\u5B98\u65B9\u670D\u52A1\u5668\u5206\u914D\u7684 token,\u7559\u7A7A\u4F1A\u5BFC\u81F4\u81EA\u5EFA\u96A7\u9053\u8BA4\u8BC1\u5931\u8D25" });
-                return;
-              }
-              sec2.server_mode = "selfhost";
-              sec2.ssh_host = host;
-              sec2.frp_server_port = Number.isFinite(port) && port > 0 ? port : 17e3;
-              sec2.frp_remote_port = Number.isFinite(remotePort) && remotePort > 0 ? remotePort : void 0;
-              if (!sec2.frp_remote_port) delete sec2.frp_remote_port;
-              if (token) sec2.frp_token = token;
-            } else {
-              sec2.server_mode = "official";
-              if (sec2.frp_token_official) sec2.frp_token = sec2.frp_token_official;
-              if (!sec2.server_uid) delete sec2.frp_remote_port;
-              delete sec2.ssh_host;
-              delete sec2.frp_server_port;
-            }
-            writeSecrets(sec2);
-            sendJson(res, 200, {
-              ok: true,
-              mode: sec2.server_mode,
-              account: sec2.server_uid ? { email: sec2.server_email, uid: sec2.server_uid, remotePort: Number(sec2.frp_remote_port) || null } : null
-            });
-          } catch (e) {
-            sendJson(res, 500, { ok: false, error: String(e) });
-          }
-          return;
-        }
-        const sec = readSecrets();
-        if (sec.server_mode === "selfhost") {
-          sendJson(res, 200, {
-            mode: "selfhost",
-            host: sec.ssh_host || "",
-            port: Number(sec.frp_server_port) || 17e3,
-            remotePort: Number(sec.frp_remote_port) || 0,
-            hasToken: !!sec.frp_token,
-            version: VERSION,
-            // 前端据此决定要不要给「以管理员身份启动」按钮(只有 Windows 才有 UAC)
-            canElevate: process.platform === "win32"
-          });
-        } else {
-          sendJson(res, 200, {
-            mode: "official",
-            account: sec.server_uid ? { email: sec.server_email || "", uid: sec.server_uid, remotePort: Number(sec.frp_remote_port) || null } : null,
-            version: VERSION,
-            canElevate: process.platform === "win32"
-          });
-        }
-        return;
-      }
-      if (route === "/browserctl/api/update-check") {
-        let rel = null;
-        if (updateCheckCache && Date.now() - updateCheckCache.at < 6e4) {
-          rel = updateCheckCache.rel;
-        } else {
-          rel = await fetchLatestRelease();
-          updateCheckCache = rel ? { at: Date.now(), rel } : null;
-        }
-        if (!rel) {
-          sendJson(res, 200, { ok: false, error: "\u65E0\u6CD5\u8FDE\u63A5\u66F4\u65B0\u670D\u52A1\u5668(\u5B98\u7F51\u4E0E GitHub \u5747\u5931\u8D25)" });
-          return;
-        }
-        const latest = String(rel.latest || "").trim() || VERSION;
-        let app = null;
-        try {
-          const origin = new URL(OFFICIAL_API_BASE).origin;
-          const appUrl = OFFICIAL_API_BASE + "/api/app/version";
-          const ctrl2 = new AbortController();
-          const timer2 = setTimeout(() => ctrl2.abort(), 5e3);
-          let r2;
-          try {
-            r2 = await fetch(appUrl, { signal: ctrl2.signal, cache: "no-store" });
-          } finally {
-            clearTimeout(timer2);
-          }
-          if (r2.ok) {
-            const aj = await r2.json();
-            let du = String(aj.download_url || "");
-            if (du && du.startsWith("/")) du = origin + du;
-            app = {
-              enabled: !!aj.enabled,
-              latest: String(aj.latest_version_name || ""),
-              downloadUrl: du,
-              notes: String(aj.release_notes || "")
-            };
-          }
-        } catch {
-        }
-        sendJson(res, 200, {
-          ok: true,
-          current: VERSION,
-          latest,
-          hasUpdate: cmpVersion(latest, VERSION) > 0,
-          downloadUrl: rel.downloadUrl || "",
-          notes: Array.isArray(rel.notes) ? rel.notes : [],
-          app,
-          // 安装形态(local=解压目录/link,package=npm/github)+ 本次结果来源,供前端分形态给更新指引
-          install: detectInstallForm(),
-          source: rel.source || ""
-        });
-        return;
-      }
-      if (route === "/browserctl/api/update-apply") {
-        if (updateApplying) {
-          sendJson(res, 409, { ok: false, error: "\u5DF2\u6709\u4E00\u6B21\u66F4\u65B0\u5728\u8FDB\u884C\u4E2D,\u8BF7\u7A0D\u5019" });
-          return;
-        }
-        if (/-test$/.test(name)) {
-          sendJson(res, 403, { ok: false, error: "\u4E0D\u652F\u6301\u4E00\u952E\u81EA\u66F4\u65B0:\u8986\u76D6\u5DE5\u4F5C\u533A\u4F1A\u4E22\u5F00\u53D1\u6001,\u8BF7\u7528\u53D1\u5E03\u5DE5\u5177\u540C\u6B65\u6B63\u5F0F\u7248" });
-          return;
-        }
-        const updForm = detectInstallForm();
-        if (updForm.form !== "local") {
-          sendJson(res, 400, { ok: false, error: "\u5F53\u524D\u662F\u5305\u5B89\u88C5(node_modules),\u8BF7\u7528\u547D\u4EE4\u884C\u66F4\u65B0:" + GITHUB_ADD_CMD });
-          return;
-        }
-        let gitRoot = null;
-        for (let d = updForm.dir, i = 0; d && i < 8; i++) {
-          if (existsSync(path.join(d, ".git"))) {
-            gitRoot = d;
-            break;
-          }
-          const parent = path.dirname(d);
-          if (parent === d) break;
-          d = parent;
-        }
-        if (gitRoot) {
-          sendJson(res, 403, { ok: false, error: "\u63D2\u4EF6\u76EE\u5F55\u4F4D\u4E8E git \u4ED3\u5E93\u5185,\u81EA\u66F4\u65B0\u4F1A\u5F04\u810F\u5DE5\u4F5C\u533A;\u8BF7\u5728\u4ED3\u5E93 git pull,\u6216\u628A zip \u89E3\u538B\u5230\u72EC\u7ACB\u76EE\u5F55\u5B89\u88C5" });
-          return;
-        }
-        updateApplying = true;
-        try {
-          const rel = await fetchLatestRelease();
-          if (!rel) {
-            sendJson(res, 200, { ok: false, error: "\u65E0\u6CD5\u83B7\u53D6\u6700\u65B0\u7248\u672C(\u5B98\u7F51\u4E0E GitHub \u5747\u5931\u8D25)" });
-            return;
-          }
-          if (cmpVersion(rel.latest, VERSION) <= 0) {
-            sendJson(res, 200, { ok: true, upToDate: true, current: VERSION, latest: rel.latest });
-            return;
-          }
-          if (!rel.downloadUrl || !/\.zip(?:\?|$)/i.test(rel.downloadUrl)) {
-            sendJson(res, 200, { ok: false, error: "\u66F4\u65B0\u6E90\u6CA1\u6709\u53EF\u7528\u7684 zip \u76F4\u94FE" });
-            return;
-          }
-          await runBrowserctlAsync(["stop"], 3e4);
-          await new Promise((r) => setTimeout(r, 1500));
-          const tmpDir = path.join(os.tmpdir(), "dshremote-update-" + Date.now());
-          mkdirSync(tmpDir, { recursive: true });
-          const zipPath = path.join(tmpDir, "update.zip");
-          let buf = null;
-          try {
-            const ctrl = new AbortController();
-            const timer = setTimeout(() => ctrl.abort(), 9e4);
-            try {
-              const r = await fetch(rel.downloadUrl, { signal: ctrl.signal, cache: "no-store" });
-              if (!r.ok) throw new Error("HTTP " + r.status);
-              buf = Buffer.from(await r.arrayBuffer());
-            } finally {
-              clearTimeout(timer);
-            }
-          } catch (e) {
-            sendJson(res, 200, { ok: false, error: "\u4E0B\u8F7D\u5B89\u88C5\u5305\u5931\u8D25:" + String(e && e.message || e) });
-            return;
-          }
-          if (rel.zipSize && buf.length !== rel.zipSize) {
-            sendJson(res, 200, { ok: false, error: "\u5B89\u88C5\u5305\u5927\u5C0F\u6821\u9A8C\u4E0D\u7B26(\u671F\u671B " + rel.zipSize + " \u5B57\u8282,\u5B9E\u5F97 " + buf.length + " \u5B57\u8282),\u5DF2\u653E\u5F03" });
-            return;
-          }
-          writeFileSync(zipPath, buf);
-          const py = resolvePython();
-          if (py.missing) {
-            sendJson(res, 200, { ok: false, error: PY_NOT_FOUND });
-            return;
-          }
-          const extDir = path.join(tmpDir, "pkg");
-          mkdirSync(extDir, { recursive: true });
-          const scriptPath = path.join(tmpDir, "_extract.py");
-          writeFileSync(scriptPath, EXTRACT_PY, "utf8");
-          const xr = await runProcessAsync(py.cmd, [...py.pre, scriptPath, zipPath, extDir], 6e4);
-          if (xr.status !== 0 || xr.out.indexOf("EXTRACTED") === -1) {
-            sendJson(res, 200, { ok: false, error: "\u89E3\u5305\u5931\u8D25,\u4E34\u65F6\u76EE\u5F55\u5DF2\u4FDD\u7559\u4F9B\u624B\u52A8\u5904\u7406:" + tmpDir, detail: xr.out.slice(-400) });
-            return;
-          }
-          const pkgRoot = findPackageRoot(extDir, 0);
-          if (!pkgRoot) {
-            sendJson(res, 200, { ok: false, error: "\u5B89\u88C5\u5305\u91CC\u627E\u4E0D\u5230\u63D2\u4EF6\u5305\u6839(package.json + browserctl.py),\u5DF2\u4E2D\u6B62" });
-            return;
-          }
-          let pkgVer = "";
-          try {
-            pkgVer = String(JSON.parse(readFileSync(path.join(pkgRoot, "package.json"), "utf8")).version || "");
-          } catch {
-          }
-          if (pkgVer !== rel.latest) {
-            sendJson(res, 200, { ok: false, error: "\u5305\u5185\u7248\u672C(" + (pkgVer || "\u672A\u77E5") + ")\u4E0E\u76EE\u6807\u7248\u672C(" + rel.latest + ")\u4E0D\u4E00\u81F4,\u5DF2\u4E2D\u6B62" });
-            return;
-          }
-          for (const f of ["lib/index.js", "lib/client.js", "browserctl.py", "cordis.patch.yml"]) {
-            if (!existsSync(path.join(pkgRoot, f))) {
-              sendJson(res, 200, { ok: false, error: "\u5B89\u88C5\u5305\u7F3A\u5173\u952E\u6587\u4EF6 " + f + ",\u5DF2\u4E2D\u6B62" });
-              return;
-            }
-          }
-          const result = { copied: 0, skipped: [], errors: [] };
-          await copyTreeInto(pkgRoot, PKG_ROOT, result);
-          const fatal = result.errors.filter((e) => !/^frpc\.exe$/i.test(e.file));
-          rmSync(tmpDir, { recursive: true, force: true });
-          if (fatal.length) {
-            sendJson(res, 200, {
-              ok: false,
-              error: "\u90E8\u5206\u6587\u4EF6\u8986\u76D6\u5931\u8D25(\u88AB\u5360\u7528):" + fatal.map((e) => e.file).join(", ") + "\u3002\u8BF7\u5173\u95ED\u5360\u7528\u7A0B\u5E8F\u540E\u91CD\u8BD5",
-              copied: result.copied
-            });
-            return;
-          }
-          sendJson(res, 200, {
-            ok: true,
-            updatedVersion: rel.latest,
-            filesCopied: result.copied,
-            skippedRuntime: result.skipped.length,
-            ...result.errors.length ? { warning: "frpc.exe \u88AB\u5360\u7528\u672A\u66F4\u65B0(\u65E7\u7248\u53EF\u7EE7\u7EED\u7528,\u91CD\u542F DSH \u540E\u53EF\u518D\u8BD5)" } : {},
-            restartRequired: true
-          });
-        } finally {
-          updateApplying = false;
-        }
-      }
-      if (route === "/browserctl/api/ticket/export-diag") {
-        if ((req.method || "GET") !== "GET") {
-          sendJson(res, 405, { ok: false, error: "GET only" });
-          return;
-        }
-        if (!apiAuthorized(req)) {
-          sendJson(res, 401, { ok: false, error: "\u672A\u6388\u6743:\u8BF7\u901A\u8FC7\u9762\u677F\u8BBF\u95EE" });
-          return;
-        }
-        const dirParam = String(url.searchParams.get("dir") || "").trim();
-        const withText = url.searchParams.get("withText") === "1";
-        let targetDir = exportDir();
-        if (dirParam) {
-          let resolved = "";
-          try {
-            resolved = path.resolve(dirParam);
-          } catch (e) {
-            resolved = "";
-          }
-          let okDir = false;
-          try {
-            okDir = !!resolved && existsSync(resolved) && statSync(resolved).isDirectory();
-          } catch {
-            okDir = false;
-          }
-          if (!okDir) {
-            sendJson(res, 400, { ok: false, error: "\u76EE\u5F55\u4E0D\u5B58\u5728\u6216\u4E0D\u662F\u6587\u4EF6\u5939: " + (resolved || dirParam) });
-            return;
-          }
-          targetDir = resolved;
-        }
-        const st = readState();
-        const sec = readSecrets();
-        const pad = (n) => String(n).padStart(2, "0");
-        const now = /* @__PURE__ */ new Date();
-        const y = now.getFullYear();
-        const mo = pad(now.getMonth() + 1);
-        const dd = pad(now.getDate());
-        const hh = pad(now.getHours());
-        const mi = pad(now.getMinutes());
-        const ss = pad(now.getSeconds());
-        const parts = [];
-        parts.push("DSH \u8FDC\u7A0B\u52A9\u624B \xB7 \u8BCA\u65AD\u65E5\u5FD7\u5BFC\u51FA");
-        parts.push("\u5BFC\u51FA\u65F6\u95F4: " + y + "-" + mo + "-" + dd + " " + hh + ":" + mi + ":" + ss);
-        parts.push("\u63D2\u4EF6\u7248\u672C: " + VERSION);
-        parts.push("\u8FDE\u63A5\u6A21\u5F0F: " + String(sec.server_mode || "unknown"));
-        parts.push("\u95F8\u673A: running=" + !!st.fwd_pid + " port=" + (Number(st.fwd_port) || 3080) + " remotePort=" + (Number(st.remote_port) || 0) + " tunnelOk=" + (st.tunnel_ok === true) + " dshPort=" + (Number(st.dsh_port) || 0));
-        if (st.last_error) parts.push("\u6700\u8FD1\u9519\u8BEF: " + diagRedact(String(st.last_error)));
-        parts.push("");
-        const fmtSec = (s) => {
-          const n = Number(s);
-          if (!n) return "-";
-          try {
-            return new Date(n * 1e3).toLocaleString("sv-SE");
-          } catch {
-            return String(s);
-          }
-        };
-        const readJsonFile = (file) => {
-          try {
-            const v = JSON.parse(readFileSync(file, "utf8"));
-            return v;
-          } catch {
-            return null;
-          }
-        };
-        try {
-          parts.push("---- \u7CFB\u7EDF\u4FE1\u606F ----");
-          parts.push("\u4E3B\u673A\u540D: " + (os.hostname() || "-"));
-          parts.push("\u7CFB\u7EDF: " + os.type() + " " + os.release() + " (" + os.arch() + ")");
-          const cpus = os.cpus() || [];
-          parts.push("CPU: " + (cpus[0] && cpus[0].model || "-") + " \xD7" + cpus.length);
-          parts.push("\u5185\u5B58: \u53EF\u7528 " + Math.round(os.freemem() / 1048576) + " MB / \u5171 " + Math.round(os.totalmem() / 1048576) + " MB");
-          parts.push("\u5F00\u673A\u65F6\u957F: " + Math.round(os.uptime() / 3600) + " \u5C0F\u65F6");
-          parts.push("\u63D2\u4EF6\u8FD0\u884C\u65F6: Node " + process.version);
-          if (Number(st.watchdog_last_respawn) > 0) parts.push("\u770B\u95E8\u72D7\u6700\u8FD1\u91CD\u62C9: " + fmtSec(st.watchdog_last_respawn));
-          if (Number(st.tunnel_ts) > 0) parts.push("\u96A7\u9053\u72B6\u6001\u66F4\u65B0: " + fmtSec(st.tunnel_ts));
-          if (st.push_enabled !== void 0) {
-            parts.push("\u624B\u673A\u63A8\u9001: \u603B\u5F00\u5173" + (st.push_enabled ? "\u5F00" : "\u5173") + "\uFF1B\u7CFB\u7EDF\u4E8B\u4EF6\u63A8\u9001" + (st.push_system ? "\u5F00" : "\u5173"));
-          }
-          if (Number(st.elevated_leftovers) > 0) parts.push("\u63D0\u6743\u6B8B\u7559\u8FDB\u7A0B: " + st.elevated_leftovers + "\uFF08\u4E0B\u6B21\u542F\u52A8\u4F1A\u5F39 UAC \u6E05\u7406\uFF09");
-          if (Number(st.gate_kick_seq) > 0) {
-            parts.push("\u95F8\u673A\u8E22\u51FA\u5E8F\u53F7: " + st.gate_kick_seq + (st.gate_kicked_devs ? "\uFF08" + diagRedact(String(st.gate_kicked_devs)) + "\uFF09" : ""));
-          }
-          parts.push("");
-        } catch {
-        }
-        try {
-          const fwdPort = Number(st.fwd_port) || 3080;
-          const remotePort = Number(st.remote_port) || 0;
-          const probeTcp = (host, port, timeoutMs) => new Promise((resolve) => {
-            let done = false;
-            const t0 = Date.now();
-            const sock = net.connect({ host, port });
-            const fin = (r) => {
-              if (done) return;
-              done = true;
-              try {
-                sock.destroy();
-              } catch {
-              }
-              resolve(r + "\uFF08" + (Date.now() - t0) + "ms\uFF09");
-            };
-            sock.setTimeout(timeoutMs);
-            sock.on("connect", () => fin("\u53EF\u8FBE"));
-            sock.on("timeout", () => fin("\u8D85\u65F6\uFF08" + timeoutMs + "ms \u65E0\u54CD\u5E94\uFF09"));
-            sock.on("error", (e) => fin("\u5931\u8D25\uFF08" + (e && e.code || e && e.message || "error") + "\uFF09"));
-          });
-          const probeHttp = async (url2, timeoutMs) => {
-            const t0 = Date.now();
-            try {
-              const r = await fetch(url2, { method: "GET", redirect: "manual", signal: AbortSignal.timeout(timeoutMs) });
-              try {
-                if (r.body) await r.body.cancel();
-              } catch {
-              }
-              return "HTTP " + r.status + "\uFF08" + (Date.now() - t0) + "ms\uFF09";
-            } catch (e) {
-              const code = e && e.cause && e.cause.code || e && e.code || "";
-              const msg = (e && e.name) === "TimeoutError" ? "\u8D85\u65F6\uFF08" + timeoutMs + "ms \u65E0\u54CD\u5E94\uFF09" : code || e && e.message || "\u5931\u8D25";
-              return "\u5931\u8D25\uFF08" + msg + "\uFF0C" + (Date.now() - t0) + "ms\uFF09";
-            }
-          };
-          parts.push("---- \u8FDE\u901A\u6027\u63A2\u6D4B ----");
-          const probes = [
-            probeTcp("127.0.0.1", fwdPort, 1500).then((r) => "\u672C\u673A\u95F8\u673A\u7AEF\u53E3 " + fwdPort + ": " + r),
-            remotePort > 0 ? probeHttp("https://remote.ymzcc.com/p/" + remotePort + "/", 6e3).then((r) => "\u516C\u7F51\u5165\u53E3 /p/" + remotePort + "/: " + r) : Promise.resolve("\u516C\u7F51\u5165\u53E3: \u672A\u5206\u914D\u516C\u7F51\u7AEF\u53E3"),
-            probeHttp(OFFICIAL_API_BASE + "/api/health", 6e3).then((r) => "\u5B98\u65B9\u670D\u52A1\u5668 /api/health: " + r)
-          ];
-          const results = await Promise.all(probes);
-          for (const line of results) parts.push(diagRedact(line));
-          parts.push("");
-        } catch {
-        }
-        try {
-          const evs = readJsonFile(EVENTS_PATH);
-          const rows = Array.isArray(evs) ? evs.slice(-24) : [];
-          parts.push("---- \u95F8\u673A\u4E8B\u4EF6\uFF08\u6700\u8FD1 " + rows.length + (Array.isArray(evs) ? "/" + evs.length : "") + " \u6761\uFF09----");
-          if (!rows.length) parts.push("\uFF08\u65E0\u4E8B\u4EF6\u8BB0\u5F55\uFF09");
-          for (const ev of rows) {
-            if (!ev || typeof ev !== "object") continue;
-            parts.push(fmtSec(ev.t) + "  [" + String(ev.typ || "?").slice(0, 20) + "]  " + diagRedact(String(ev.msg || "")));
-          }
-          parts.push("");
-        } catch {
-        }
-        try {
-          const sess = readJsonFile(SESSIONS_PATH);
-          const rows = Array.isArray(sess) ? sess : [];
-          parts.push("---- \u4F1A\u8BDD\u8BB0\u5F55\uFF08" + rows.length + " \u6761\uFF09----");
-          if (!rows.length) parts.push("\uFF08\u5F53\u524D\u65E0\u5728\u7EBF\u4F1A\u8BDD\uFF09");
-          for (const s of rows.slice(-10)) {
-            if (!s || typeof s !== "object") continue;
-            parts.push(fmtSec(s.ts || s.since) + "  " + diagRedact(String(s.name || s.devid || s.dev || "?")).slice(0, 60) + "  IP " + diagRedact(String(s.ip || "-")));
-          }
-          parts.push("");
-        } catch {
-        }
-        try {
-          const bl = readJsonFile(BLACKLIST_PATH);
-          const rows = Array.isArray(bl) ? bl : [];
-          parts.push("---- IP \u9ED1\u540D\u5355\uFF08" + rows.length + " \u6761\uFF09----");
-          for (const b of rows.slice(-10)) {
-            if (!b || typeof b !== "object") continue;
-            parts.push(diagRedact(String(b.ip || "?")) + "  " + diagRedact(String(b.reason || "")).slice(0, 80) + (b.until ? "  \u81F3 " + fmtSec(b.until) : ""));
-          }
-          if (!rows.length) parts.push("\uFF08\u7A7A\uFF09");
-          parts.push("");
-        } catch {
-        }
-        try {
-          const dv = readJsonFile(DEVICES_PATH);
-          const rows = Array.isArray(dv) ? dv.filter((x) => x && typeof x === "object") : [];
-          parts.push("---- \u914D\u5BF9\u8BBE\u5907\uFF08" + rows.length + " \u53F0\uFF09----");
-          if (!rows.length) parts.push("\uFF08\u65E0\uFF0C\u91CD\u65B0\u626B\u7801\u914D\u5BF9\u540E\u51FA\u73B0\uFF09");
-          for (const dvc of rows.slice(-10)) {
-            parts.push((dvc.name || "\u672A\u547D\u540D") + "  " + String(dvc.kind || "-") + "  \u8FDE\u63A5 " + (Number(dvc.times) || 0) + " \u6B21  \u6700\u8FD1\u6D3B\u8DC3 " + fmtSec(dvc.last_seen) + (dvc.online ? "  [\u5F53\u524D\u5728\u7EBF]" : ""));
-          }
-          parts.push("");
-        } catch {
-        }
-        try {
-          const nt = readJsonFile(path.join(CORE_DIR, "browserctl_notifications.json"));
-          const rows = Array.isArray(nt) ? nt.filter((x) => x && typeof x === "object") : [];
-          if (rows.length) {
-            parts.push("---- \u63A8\u9001\u901A\u77E5\u5386\u53F2\uFF08\u5171 " + rows.length + " \u6761\uFF0C\u5217\u6700\u8FD1 3 \u6761\uFF09----");
-            for (const n of rows.slice(-3)) {
-              parts.push(fmtSec(n.t) + "  [" + String(n.kind || "?") + "]  " + diagRedact(String(n.title || "")).slice(0, 60));
-            }
-            parts.push("");
-          }
-        } catch {
-        }
-        let logCount = 0;
-        for (const spec of TICKET_DIAG_LOG_SPECS) {
-          const r = tailLogText(spec.file, spec.max);
-          if (!r.text || !r.text.trim()) continue;
-          logCount++;
-          parts.push("==================== " + spec.name + (r.truncated ? "\uFF08\u622A\u5C3E\uFF09" : "") + " ====================");
-          parts.push(diagRedact(r.text));
-          parts.push("");
-        }
-        if (!logCount) parts.push("\uFF08\u672C\u673A\u6682\u65E0\u53EF\u8BFB\u53D6\u7684\u8FD0\u884C\u65E5\u5FD7:\u95F8\u673A\u53EF\u80FD\u8FD8\u6CA1\u542F\u52A8\u8FC7\uFF09");
-        const content = parts.join("\n");
-        const baseName = "DSH\u8BCA\u65AD\u65E5\u5FD7-" + y + mo + dd + "-" + hh + mi + ss + ".txt";
-        let name2 = baseName;
-        for (let i = 2; i <= 9; i++) {
-          if (!existsSync(path.join(targetDir, name2))) break;
-          name2 = baseName.replace(/\.txt$/, "-" + i + ".txt");
-        }
-        const full = path.join(targetDir, name2);
-        const fileContent = "\uFEFF" + content;
-        try {
-          writeFileSync(full, fileContent, "utf8");
-        } catch (e) {
-          sendJson(res, 500, { ok: false, error: "\u5199\u5165\u5931\u8D25: " + String(e && e.message || e) });
-          return;
-        }
-        const fileBytes = Buffer.byteLength(fileContent);
-        sendJson(res, 200, withText ? { ok: true, name: name2, path: full, bytes: fileBytes, content } : { ok: true, name: name2, path: full, bytes: fileBytes });
-        return;
-      }
-      if (route === "/browserctl/api/ticket/reveal") {
-        if ((req.method || "GET") !== "GET") {
-          sendJson(res, 405, { ok: false, error: "GET only" });
-          return;
-        }
-        if (!apiAuthorized(req) || csrfBlocked(req)) {
-          sendJson(res, 403, { ok: false, error: "\u672A\u6388\u6743:\u8BF7\u901A\u8FC7\u9762\u677F\u8BBF\u95EE" });
-          return;
-        }
-        if (process.platform !== "win32") {
-          sendJson(res, 400, { ok: false, error: "\u4EC5\u652F\u6301 Windows" });
-          return;
-        }
-        const p = String(url.searchParams.get("path") || "").trim();
-        let resolved = "";
-        try {
-          resolved = p ? path.resolve(p) : "";
-        } catch {
-          resolved = "";
-        }
-        if (!resolved || !existsSync(resolved)) {
-          sendJson(res, 400, { ok: false, error: "\u6587\u4EF6\u4E0D\u5B58\u5728: " + (resolved || p) });
-          return;
-        }
-        try {
-          const child = spawn("explorer", ["/select," + resolved], { detached: true, stdio: "ignore" });
-          child.on("error", () => {
-          });
-          child.unref();
-        } catch (e) {
-          sendJson(res, 500, { ok: false, error: "\u6253\u5F00\u5931\u8D25: " + String(e && e.message || e) });
-          return;
-        }
-        sendJson(res, 200, { ok: true });
-        return;
-      }
-      if (route === "/browserctl/api/sig") {
-        try {
-          const r = await fetch("http://127.0.0.1:" + gatePort() + "/browserctl-gate/sig-toggle", {
-            method: "GET",
-            headers: adminHeaders(),
-            signal: AbortSignal.timeout(4e3)
-          });
-          const j = await r.json();
-          sendJson(res, j && j.ok ? 200 : 503, j);
-        } catch (e) {
-          sendJson(res, 503, { ok: false, error: "\u95F8\u673A\u672A\u8FD0\u884C" });
-        }
-        return;
-      }
-      if (route === "/browserctl/api/sig-toggle") {
-        const enforce = (url.searchParams.get("enforce") || "").trim() === "1" ? "1" : "0";
-        const force = (url.searchParams.get("force") || "").trim() === "1" ? "&force=1" : "";
-        try {
-          const r = await fetch("http://127.0.0.1:" + gatePort() + "/browserctl-gate/sig-toggle?enforce=" + enforce + force, {
-            method: "POST",
-            headers: adminHeaders(),
-            signal: AbortSignal.timeout(4e3)
-          });
-          const j = await r.json();
-          sendJson(res, r.status, j);
-        } catch (e) {
-          sendJson(res, 503, { ok: false, error: "\u95F8\u673A\u672A\u8FD0\u884C" });
-        }
-        return;
-      }
-      if (route === "/browserctl/api/sig-health") {
-        try {
-          const r = await fetch("http://127.0.0.1:" + gatePort() + "/browserctl-gate/healthz", {
-            method: "GET",
-            headers: adminHeaders(),
-            signal: AbortSignal.timeout(4e3)
-          });
-          const j = await r.json();
-          sendJson(res, j && j.ok ? 200 : 503, j);
-        } catch (e) {
-          sendJson(res, 503, { ok: false, error: "\u95F8\u673A\u672A\u8FD0\u884C" });
-        }
-        return;
-      }
-      if (route === "/browserctl/api/gate-restart") {
-        try {
-          const r = await fetch("http://127.0.0.1:" + gatePort() + "/browserctl-gate/gate-restart", {
-            method: "POST",
-            headers: adminHeaders(),
-            signal: AbortSignal.timeout(4e3)
-          });
-          const j = await r.json().catch(() => ({}));
-          sendJson(res, j && j.ok ? 200 : 502, j);
-        } catch (e) {
-          sendJson(res, 200, { ok: true, restarting: true, hint: "\u95F8\u673A\u5DF2\u9000\u51FA,\u6B63\u5728\u91CD\u542F" });
-        }
-        return;
-      }
-      if (route === "/browserctl/api/revoke-all") {
-        try {
-          const r = await fetch("http://127.0.0.1:" + gatePort() + "/browserctl-gate/revoke-all", {
-            method: "POST",
-            headers: adminHeaders(),
-            signal: AbortSignal.timeout(15e3)
-          });
-          const j = await r.json();
-          sendJson(res, j && j.ok ? 200 : 502, j);
-        } catch (e) {
-          sendJson(res, 503, { ok: false, error: "\u95F8\u673A\u672A\u8FD0\u884C" });
-        }
+      const routeHandler = ROUTES7[route];
+      if (routeHandler) {
+        await routeHandler(req, res, url);
         return;
       }
       sendJson(res, 404, { error: "unknown route" });
@@ -7018,7 +7287,7 @@ function apply(ctx, config = {}) {
       } catch {
       }
       const body = Buffer.concat(chunks);
-      const isLocalCall = !req.headers["x-real-ip"] && !req.headers["x-forwarded-for"];
+      const isLocalCall2 = !req.headers["x-real-ip"] && !req.headers["x-forwarded-for"];
       let upstream;
       try {
         upstream = await fetch("http://127.0.0.1:" + gatePort() + url.pathname + url.search, {
@@ -7026,7 +7295,7 @@ function apply(ctx, config = {}) {
           headers: {
             "content-type": req.headers["content-type"] || "application/json",
             cookie: req.headers["cookie"] || "",
-            ...isLocalCall ? adminHeaders() : {}
+            ...isLocalCall2 ? adminHeaders() : {}
           },
           body: body.length ? body : void 0,
           signal: AbortSignal.timeout(1e4)
@@ -7047,15 +7316,15 @@ function apply(ctx, config = {}) {
   }), "dshremote: gate proxy");
   if (process.platform === "win32") {
     ctx.effect(() => {
-      const script = path.join(CORE_DIR, "win_push.py");
-      if (!existsSync(script)) return void 0;
+      const script = path8.join(CORE_DIR, "win_push.py");
+      if (!existsSync7(script)) return void 0;
       const py = resolvePython();
       if (py.missing) {
         ctx.logger.warn("dshremote: \u672A\u627E\u5230 Python,\u8DF3\u8FC7 Windows \u63A8\u9001\u9A7B\u7559(\u96A7\u9053\u529F\u80FD\u4E0D\u53D7\u5F71\u54CD)");
         return void 0;
       }
       try {
-        const child = spawn(py.cmd, [...py.pre, script], {
+        const child = spawn7(py.cmd, [...py.pre, script], {
           cwd: CORE_DIR,
           env: { ...process.env, BC_FWD_PORT: String(gatePort()) },
           stdio: "ignore",
@@ -7081,12 +7350,10 @@ function apply(ctx, config = {}) {
       const sec = readSecrets();
       const st = readState();
       const ready = sec.server_mode === "official" && sec.server_token || Number(sec.frp_remote_port) > 0 || Number(st.remote_port) > 0;
-      void sec;
-      void st;
       if (!ready) return void 0;
       timer = setTimeout(() => {
-        if (ensureRunning) return;
-        ensureRunning = (async () => {
+        if (tunnelState.ensureRunning) return;
+        tunnelState.ensureRunning = (async () => {
           try {
             for (let attempt = 1; attempt <= 10; attempt++) {
               try {
@@ -7104,7 +7371,7 @@ function apply(ctx, config = {}) {
           } catch (e) {
             ctx.logger.error("dshremote: \u542F\u52A8\u81EA\u52A8\u5EFA\u96A7\u9053\u5F02\u5E38:", e);
           } finally {
-            ensureRunning = null;
+            tunnelState.ensureRunning = null;
           }
         })();
       }, 4e3);
@@ -7129,8 +7396,8 @@ function apply(ctx, config = {}) {
         try {
           const py = resolvePython();
           if (py.missing) throw new Error("no python");
-          const stopper = spawn(py.cmd, [...py.pre, SCRIPT_PATH, "stop"], {
-            cwd: path.dirname(SCRIPT_PATH),
+          const stopper = spawn7(py.cmd, [...py.pre, SCRIPT_PATH, "stop"], {
+            cwd: path8.dirname(SCRIPT_PATH),
             stdio: "ignore",
             detached: true,
             windowsHide: true,

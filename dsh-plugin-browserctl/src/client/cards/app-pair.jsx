@@ -69,6 +69,11 @@ export function PairLongSegment({ t, reloadToken }) {
               : <span style={{ color: '#666', fontSize: 12 }}>{t('appNoQr')}</span>}
           </div>
           <p className="dshBrowserCtlCardDesc" style={{ textAlign: 'center' }}>{t('appOnceHint')}</p>
+          {data.inst > 0 ? (
+            <p className="dshBrowserCtlCardDesc" style={{ textAlign: 'center', fontSize: 11, opacity: 0.8 }}>
+              {t('appInstHint').replace('{inst}', String(data.inst))}
+            </p>
+          ) : null}
           <div className="dshBrowserCtlUrlRow">
             <div className="dshBrowserCtlUrl" title={data.url}>{data.url}</div>
             <Button variant="ghost" size="sm" onClick={() => {

@@ -1,0 +1,266 @@
+/**
+ * host/gate-readers.js — 闸机数据文件读取 + TOTP + 面板链接(批次②a 自 src/index.js
+ * L588-672/774-851/1008-1084 纯搬运):readSessions/readEvents/readDevices/totpWrite/
+ * totpUri/base32Encode/applyOfficialSession/面板 url 系(uidPanelBase/effectivePanelUrl/
+ * toUidUrl)/secretLink + 工单诊断日志读取(TICKET_DIAG_LOG_SPECS/tailLogText/diagRedact/exportDir)。
+ */
+import crypto from 'node:crypto'
+import { closeSync, existsSync, openSync, readFileSync, readSync, statSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import {
+  DEVICES_PATH,
+  EVENTS_PATH,
+  FWD_LOG,
+  FRPC_LOG,
+  SESSIONS_PATH,
+  START_LOG,
+  WATCH_LOG,
+} from './const.js'
+import { readSecrets, readState, writeSecrets, writeState } from './state-io.js'
+import { decodeLogBuffer } from './tunnel.js'
+
+// 官方登录/设备授权成功 → 落 per-user 密钥与分配端口(secrets/state)。
+// 闸机每次请求都现读 state,热切换立即生效;frp_remote_port 由 client 触发
+// stop+start 重建隧道后生效。绝不把 token 明文返回给前端。
+function applyOfficialSession(j) {
+  const sec = readSecrets()
+  sec.server_mode = 'official'
+  sec.server_uid = j.uid
+  sec.server_email = j.email || ''
+  sec.server_token = j.access_token || j.token
+  sec.server_link_secret = j.linkSecret || ''
+  sec.server_panel_url = j.panelUrl || ''
+  if (Number(j.remotePort) > 0) sec.frp_remote_port = Number(j.remotePort)
+  // 官方 frps token 由服务器下发(不进插件源码);服务器没配则保留现值
+  if (j.frpToken) sec.frp_token = j.frpToken
+  writeSecrets(sec)
+  try {
+    const st = readState()
+    if (j.linkSecret) st.link_secret = j.linkSecret
+    if (Number(j.remotePort) > 0) st.remote_port = Number(j.remotePort)
+    writeState(st)
+  } catch (e) {
+    // state 写失败(ACL/占用)不算失败,下次重启闸机后 secrets 仍会生效
+  }
+}
+
+// 面板链接自适应:自建模式 = https://<host>/p/<remotePort>/;
+// 官方多用户(已登录)= uid 稳定链接 /dsh-remote/p/<uid>/(端口变化也不失效,
+// 服务端按 uid 解析当前端口;App 长期配对存这个,重启换端口后仍能连回自己机器);
+// 都没有 = null(绝不回退写死端口,防止未登录用户指向别人的机器)。
+function uidPanelBase() {
+  try {
+    const sec = readSecrets()
+    if (sec && sec.server_mode === 'official' && sec.server_uid) {
+      return 'https://remote.ymzcc.com/dsh-remote/p/' + sec.server_uid + '/'
+    }
+  } catch {}
+  return null
+}
+
+function effectivePanelUrl() {
+  try {
+    const sec = readSecrets()
+    if (sec && sec.server_mode === 'selfhost' && sec.ssh_host) {
+      const host = String(sec.ssh_host).replace(/^https?:\/\//, '').replace(/\/+$/, '')
+      const rp = Number(sec.frp_remote_port)
+      if (host && rp > 0) return 'https://' + host + '/p/' + rp + '/'
+    }
+    if (sec && sec.server_mode === 'official' && sec.server_uid) {
+      const uidBase = uidPanelBase()
+      if (uidBase) return uidBase
+      if (sec.server_panel_url) return String(sec.server_panel_url)
+      const rp = Number(sec.frp_remote_port)
+      if (rp > 0) return 'https://remote.ymzcc.com/p/' + rp + '/'
+    }
+  } catch {}
+  return null
+}
+
+// 把闸机生成的端口形态链接重写成 uid 稳定形态。App 扫码/配对拿到的一律是
+// uid 链接 —— 端口每次重启都变,uid 永不变。
+function toUidUrl(url) {
+  const base = uidPanelBase()
+  if (!base || !url) return url
+  const s = String(url)
+  // 形态一:配对 claim / 面板链接 https://host/p/<port>/<rest> → /dsh-remote/p/<uid>/<rest>
+  if (/^https:\/\/remote\.ymzcc\.com\/p\/\d{4,5}\//.test(s)) {
+    return s.replace(/^https:\/\/remote\.ymzcc\.com\/p\/\d{4,5}\//, base)
+  }
+  // 形态二:引导链接 https://host/dsh-auth.html?p=<port>&k=<token>
+  // p= 只给边缘 nginx Lua 路由用;uid 代理取代它 → 直连闸机 bootstrap,只要 k=
+  try {
+    const u = new URL(s)
+    if (u.hostname === 'remote.ymzcc.com' && u.pathname === '/dsh-auth.html') {
+      const k = u.searchParams.get('k')
+      if (k) return base + 'browserctl-gate/bootstrap?k=' + encodeURIComponent(k)
+    }
+  } catch {}
+  return s
+}
+
+function secretLink() {
+  // 安全:不再把永久 link_secret 下发给前端。引导链接统一走闸机 /browserctl-gate/link
+  // (HMAC + 24h 过期),一次性配对走 /browserctl-gate/pair。
+  return null
+}
+
+// ---- 工单诊断日志:本机日志尾部 + 脱敏 -------------------------------------
+// 与服务端 src/ticketdiag.js 同一套思路(顺序很重要:JWT/Bearer 必须在通用 KV 规则之前,
+// 否则 Authorization 整行会被吞掉)。这里的结果会原样展示给用户预览,再随工单上传。
+const TICKET_DIAG_LOG_SPECS = [
+  { name: 'browserctl_fwd.log', file: FWD_LOG, max: 64 * 1024 },
+  { name: 'browserctl_frpc.log', file: FRPC_LOG, max: 48 * 1024 },
+  { name: 'browserctl_start.log', file: START_LOG, max: 48 * 1024 },
+  { name: 'browserctl_watch.log', file: WATCH_LOG, max: 48 * 1024 },
+]
+
+/** 读文件尾部 maxBytes 字节(从行首切,避免半行);返回 {text, truncated}。 */
+function tailLogText(file, maxBytes) {
+  try {
+    const st = statSync(file)
+    if (!Number(st.size)) return { text: '', truncated: false }
+    const start = Math.max(0, Number(st.size) - maxBytes)
+    const fd = openSync(file, 'r')
+    try {
+      const buf = Buffer.alloc(Number(st.size) - start)
+      readSync(fd, buf, 0, buf.length, start)
+      let text = decodeLogBuffer(buf)
+      if (start > 0) {
+        const nl = text.indexOf('\n')
+        if (nl >= 0 && nl < text.length - 1) text = text.slice(nl + 1)
+        return { text: '…（日志过长，仅保留最后 ' + Math.round(maxBytes / 1024) + ' KB）\n' + text, truncated: true }
+      }
+      return { text, truncated: false }
+    } finally { closeSync(fd) }
+  } catch { return { text: '', truncated: false } }
+}
+
+/** 日志脱敏:令牌/凭据/签名/IP 末两段/账号目录/他人邮箱。 */
+function diagRedact(input) {
+  let s = String(input == null ? '' : input)
+  // ANSI 颜色控制符
+  s = s.replace(/\u001b\[[0-9;]*[A-Za-z]/g, '')
+  // JWT
+  s = s.replace(/\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b/g, '***')
+  // Bearer xxx(必须早于通用 KV,否则会把整行吞掉)
+  s = s.replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, '$1***')
+  // 敏感键值:token=xxx / password: xxx / sig=xxx ...
+  s = s.replace(/\b(token|secret|password|passwd|pwd|sig|signature|apikey|api_key|access_key|auth_key|privkey)\s*([=:])\s*("[^"]*"|'[^']*'|[^\s,;&"'}]+)/gi, '$1$2***')
+  // 引导/管理令牌查询参数:?k=... / ?at=...（browserctl_start.log 里的 dsh-auth 引导链接）
+  s = s.replace(/([?&])(k|at)=[^&\s"'<>]+/gi, '$1$2=***')
+  // Cookie / Authorization 头(日志行常带时间戳/模块前缀,所以不能按行首锚定)
+  s = s.replace(/(^|[\s\[])(cookie|set-cookie|authorization)[ \t]*:[ \t]*[^\r\n]+/gim, '$1$2: ***')
+  // 长十六进制串 / 长 base64url 串(会话令牌、签名片段)
+  s = s.replace(/\b[0-9a-f]{32,}\b/gi, '***')
+  s = s.replace(/\b[A-Za-z0-9_-]{40,}\b/g, '***')
+  // 账号目录
+  s = s.replace(/[A-Z]:\\Users\\[^\\\s"']+/gi, m => m.split('\\').slice(0, 2).join('\\') + '\\***')
+  s = s.replace(/\/home\/[^/\s"']+/g, '/home/***')
+  // 邮箱:保留域名,本地部分打码
+  s = s.replace(/\b[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})\b/g, '***@$1')
+  // IPv4:保留前两段(回环/未指定不做处理);前后向断言避免把版本号当 IP
+  s = s.replace(/(?<![\w./-])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\w.])/g, (m, a, b, c, d) => {
+    const n = [a, b, c, d].map(Number)
+    if (n.some(x => x > 255)) return m
+    if (m === '127.0.0.1' || m === '0.0.0.0' || m === '255.255.255.255') return m
+    return a + '.' + b + '.x.x'
+  })
+  return s
+}
+
+// 诊断日志导出的落盘目录:优先桌面(用户最容易找到),其次下载,再退用户主目录。
+function exportDir() {
+  let base = String(process.env.USERPROFILE || process.env.HOME || '.')
+  try { base = os.homedir() } catch { /* 用环境变量兜底 */ }
+  const candidates = [
+    path.join(base, 'Desktop'),
+    path.join(base, 'Downloads'),
+    base,
+  ]
+  for (const dir of candidates) {
+    try { if (existsSync(dir) && statSync(dir).isDirectory()) return dir } catch { /* 忽略 */ }
+  }
+  return base
+}
+
+function totpWrite(enabled, reset) {
+  const st = readState()
+  if (enabled && (reset || !st.totp_secret)) {
+    st.totp_secret = base32Encode(crypto.randomBytes(20))
+  }
+  if (!enabled && reset) delete st.totp_secret
+  st.totp_enabled = !!enabled
+  st.gate_kick_seq = (st.gate_kick_seq || 0) + 1
+  if (enabled) delete st.gate_kicked_devs // 2FA 启用后由动态码把关,清空"2FA 关闭时"的已踢名单
+  try {
+    writeState(st)
+  } catch (e) {
+    return { ok: false, error: String(e) }
+  }
+  return { ok: true, enabled: !!enabled, secret: st.totp_secret || null }
+}
+
+const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
+function base32Encode(buf) {
+  let bits = 0, value = 0, out = ''
+  for (const byte of buf) {
+    value = (value << 8) | byte
+    bits += 8
+    while (bits >= 5) {
+      out += B32[(value >>> (bits - 5)) & 31]
+      bits -= 5
+    }
+  }
+  if (bits > 0) out += B32[(value << (5 - bits)) & 31]
+  return out
+}
+
+function readSessions() {
+  try {
+    let rows = JSON.parse(readFileSync(SESSIONS_PATH, 'utf8'))
+    if (!Array.isArray(rows)) return []
+    const now = Date.now() / 1000
+    // 去重:同一 (ip, name) 只保留最近一条,同时清理超过 30 天的旧会话
+    const seen = new Map()
+    for (const r of rows) {
+      if (!r || !r.dev) continue
+      const age = now - (r.ts || r.since || now)
+      if (age > 30 * 86400) continue // 超过 30 天不显示了
+      const key = (r.ip || '') + '::' + (r.name || '')
+      const prev = seen.get(key)
+      if (!prev || (r.ts || 0) > (prev.ts || 0)) {
+        seen.set(key, r)
+      }
+    }
+    return [...seen.values()]
+  } catch {
+    return []
+  }
+}
+
+function readEvents() {
+  try {
+    const rows = JSON.parse(readFileSync(EVENTS_PATH, 'utf8'))
+    return Array.isArray(rows) ? rows.slice(-60) : []
+  } catch {
+    return []
+  }
+}
+
+function readDevices() {
+  // 设备历史注册表:在册设备(含当前在线和历史上线),由闸机 housekeeping 维护。
+  try {
+    const rows = JSON.parse(readFileSync(DEVICES_PATH, 'utf8'))
+    return Array.isArray(rows) ? rows : []
+  } catch {
+    return []
+  }
+}
+
+function totpUri(secret) {
+  return 'otpauth://totp/DshRemote:DeepSeekPanel?secret=' + secret +
+    '&issuer=DshRemote&algorithm=SHA1&digits=6&period=30'}
+
+export { applyOfficialSession, uidPanelBase, effectivePanelUrl, toUidUrl, secretLink, TICKET_DIAG_LOG_SPECS, tailLogText, diagRedact, exportDir, totpWrite, readSessions, readEvents, readDevices, totpUri }

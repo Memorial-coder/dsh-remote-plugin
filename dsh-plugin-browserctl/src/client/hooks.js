@@ -52,8 +52,10 @@ export function useQr(open, reloadToken, uses) {
         try { j = JSON.parse(tx) } catch { return { ok: false, retryable: false, error: '路由未加载(HTTP ' + r.status + ');请重启 DSH 后重试' } }
         if (!alive) return { ok: false, retryable: false }
         if (j.error) {
-          // 带 tunnel 字段 = 被隧道门禁拦下的(隧道还没就绪 / 正在自愈):属于瞬时态
-          return { ok: false, retryable: !!(j.tunnel && j.tunnel.ok === false), error: j.error }
+          // 带 tunnel 字段 = 被隧道门禁拦下:只有 pending(闸机正在自愈/启动中)才值得
+          // 自动重试;pending=false 是「闸机已死/从未启动」,没有任何东西会把它救活,
+          // 重试 45s 只会让人对着转圈干等,必须立刻交回「开始控制」按钮(2026-11-29)。
+          return { ok: false, retryable: !!(j.tunnel && j.tunnel.ok === false && j.tunnel.pending !== false), error: j.error }
         }
         setError(null)
         setData(j)
@@ -69,7 +71,7 @@ export function useQr(open, reloadToken, uses) {
           try { j2 = JSON.parse(tx2) } catch { return { ok: false, retryable: false, error: '路由未加载(HTTP ' + r2.status + ');请重启 DSH 后重试' } }
           if (!alive) return { ok: false, retryable: false }
           if (j2.error) {
-            return { ok: false, retryable: !!(j2.tunnel && j2.tunnel.ok === false), error: j2.error }
+            return { ok: false, retryable: !!(j2.tunnel && j2.tunnel.ok === false && j2.tunnel.pending !== false), error: j2.error }
           }
           setError(null)
           setData(j2)
@@ -133,6 +135,45 @@ export function useCountdown(expiresAt) {
     return () => clearInterval(id)
   }, [expiresAt])
   return left
+}
+
+// ---------- 隧道实时状态轮询(横幅与「开始/停止控制」按钮的唯一判据) ----------
+// 旧实现用 useQr 的 data.forwarder 判断是否「正在控制」,但 /api/pair、/api/qr 的
+// 响应从来没有 forwarder 字段(死分支),data 又只在开面板/换码时刷新一次——
+// 闸机死掉/换端口后横幅仍显示「隧道就绪」、按钮停在「停止控制」,二维码区域却报
+// 「先点开始控制」,两处判定互相矛盾(2026-11-29 用户反馈)。
+// 现在统一以 /api/status 的实时探测为准(host 半 portOpen 实连闸机端口),面板打开
+// 期间每 5s 轮询;开面板/刷新令牌变化时立即拉一拍,启停链路结束后即刻纠正。
+export function useCtlStatus(open, reloadToken) {
+  const [ctl, setCtl] = useState(null)
+  useEffect(() => {
+    if (!open) return
+    let alive = true
+    let timer = null
+    async function tick() {
+      try {
+        const r = await fetch(API_P + '/browserctl/api/status', { cache: 'no-store' })
+        const j = await r.json().catch(() => ({}))
+        if (alive) {
+          const next = {
+            forwarder: !!j.forwarder,
+            tunnelOk: !(j.tunnel && j.tunnel.ok === false),
+            tunnelPending: !!(j.tunnel && j.tunnel.pending),
+            tunnelError: (j.tunnel && j.tunnel.error) || '',
+          }
+          // 值没变就不换引用,避免每 5s 一次无意义重渲染
+          setCtl(prev => (prev && prev.forwarder === next.forwarder && prev.tunnelOk === next.tunnelOk
+            && prev.tunnelPending === next.tunnelPending && prev.tunnelError === next.tunnelError) ? prev : next)
+        }
+      } catch {
+        // /api/status 本身不可达 = DSH 宿主接口忙/重启中:保留上一拍,下一轮再纠正
+      }
+      if (alive) timer = setTimeout(tick, 5000)
+    }
+    tick()
+    return () => { alive = false; if (timer) clearTimeout(timer) }
+  }, [open, reloadToken])
+  return ctl
 }
 
 export function fmtPlatform(ua) {
