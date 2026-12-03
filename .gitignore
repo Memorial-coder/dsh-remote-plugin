@@ -33,3 +33,7 @@ browserctl_*.log.*
 # local security audit artifacts (contains server credentials; never publish)
 _audit/
 browserctl_app/
+browserctl_iploc.json
+browserctl_ipbl_cache.json
+browserctl_owner.json
+browserctl_usage.json
