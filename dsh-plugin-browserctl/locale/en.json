@@ -1,7 +1,7 @@
 {
   "meta": {
     "description": "Securely tunnel this DeepSeek assistant web panel to your phone or any browser for remote control, anywhere.",
-    "title": "DshRemote (Test)"
+    "title": "DshRemote"
   },
   "panel": {
     "about": "About",
@@ -349,7 +349,7 @@
     "sysHint": "Sampled by the local gate, ~10s cache.",
     "sysMem": "Memory",
     "sysTitle": "Host status",
-    "tab": "DshRemote (Test)",
+    "tab": "DshRemote",
     "tab2fa": "2FA",
     "tabApp": "App Pairing",
     "tabBan": "Blacklist",

@@ -1,7 +1,7 @@
 {
   "meta": {
     "description": "把本机 DeepSeek 助手 Web 面板安全穿透到手机与外网, 侧边栏一键开启",
-    "title": "DSH远程助手（测试）"
+    "title": "DSH 远程助手"
   },
   "panel": {
     "about": "关于",
@@ -349,7 +349,7 @@
     "sysHint": "数据来自本机闸机,约 10 秒缓存。",
     "sysMem": "内存",
     "sysTitle": "主机状态",
-    "tab": "DSH远程助手（测试）",
+    "tab": "DSH 远程助手",
     "tab2fa": "2FA",
     "tabApp": "App 配对",
     "tabBan": "黑名单",

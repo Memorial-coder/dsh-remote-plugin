@@ -6442,7 +6442,7 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
 var zh_default = {
   meta: {
     description: "\u628A\u672C\u673A DeepSeek \u52A9\u624B Web \u9762\u677F\u5B89\u5168\u7A7F\u900F\u5230\u624B\u673A\u4E0E\u5916\u7F51, \u4FA7\u8FB9\u680F\u4E00\u952E\u5F00\u542F",
-    title: "DSH\u8FDC\u7A0B\u52A9\u624B\uFF08\u6D4B\u8BD5\uFF09"
+    title: "DSH \u8FDC\u7A0B\u52A9\u624B"
   },
   panel: {
     about: "\u5173\u4E8E",
@@ -6790,7 +6790,7 @@ var zh_default = {
     sysHint: "\u6570\u636E\u6765\u81EA\u672C\u673A\u95F8\u673A,\u7EA6 10 \u79D2\u7F13\u5B58\u3002",
     sysMem: "\u5185\u5B58",
     sysTitle: "\u4E3B\u673A\u72B6\u6001",
-    tab: "DSH\u8FDC\u7A0B\u52A9\u624B\uFF08\u6D4B\u8BD5\uFF09",
+    tab: "DSH \u8FDC\u7A0B\u52A9\u624B",
     tab2fa: "2FA",
     tabApp: "App \u914D\u5BF9",
     tabBan: "\u9ED1\u540D\u5355",
@@ -6883,7 +6883,7 @@ var zh_default = {
 var en_default = {
   meta: {
     description: "Securely tunnel this DeepSeek assistant web panel to your phone or any browser for remote control, anywhere.",
-    title: "DshRemote (Test)"
+    title: "DshRemote"
   },
   panel: {
     about: "About",
@@ -7231,7 +7231,7 @@ var en_default = {
     sysHint: "Sampled by the local gate, ~10s cache.",
     sysMem: "Memory",
     sysTitle: "Host status",
-    tab: "DshRemote (Test)",
+    tab: "DshRemote",
     tab2fa: "2FA",
     tabApp: "App Pairing",
     tabBan: "Blacklist",
