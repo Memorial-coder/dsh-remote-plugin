@@ -160,12 +160,50 @@ const fixAv = async (req, res, url) => {
           return
 }
 
+const repairTunnel = async (req, res, url) => {
+          // 就地修隧道(2026-12-03 用户反馈「报错按钮太乱」+ 端口反复跳):
+          // 不 stop、不 claim 新端口,直接 `browserctl.py start`。cmd_start 幂等——
+          // fwd 活着就复用;frpc 注册端口与 secrets.frp_remote_port 不一致时由
+          // ensure_tunnel 杀掉重拉(端口不变);看门狗缺了就补。
+          // 覆盖「隧道端口不一致 / frpc 进程退出」的绝大多数场景(~10-60s,公网端口
+          // 不变,手机收藏的链接继续有效);只有服务端租约真丢了(token 失效/端口被
+          // 收回)才需要客户端退回完整 stop+claim 重建。
+          // 老版本 host 没有这条路由 → 客户端 fetch 404 后自动走完整重建,向后兼容。
+          const result = runBrowserctl(['start'])
+          if (result.started === false) {
+            sendJson(res, 503, { ok: false, error: result.error || '无法启动 browserctl.py', tunnel: tunnelReady().tunnel })
+            return
+          }
+          // start 是分离进程:在这里轮询到「闸机端口通 + 隧道就绪」为止(单循环 100s 上限,
+          // 覆盖冷启动 45s+frpc 注册;不判死中间态——cmd_start 自己会走完)。
+          const deadline = Date.now() + 100000
+          let fwd = false
+          let tunnel = tunnelReady()
+          while (Date.now() < deadline) {
+            fwd = await portOpen(gatePort())
+            if (fwd) {
+              tunnel = tunnelReady()
+              if (tunnel.ok) break
+            }
+            await new Promise(r => setTimeout(r, 600))
+          }
+          const ok = !!(fwd && tunnel.ok)
+          sendJson(res, ok ? 200 : 503, {
+            ok,
+            forwarder: fwd,
+            error: ok ? '' : (tunnel.error || (fwd ? 'frp 隧道未就绪' : '本机闸机未就绪')),
+            tunnel: tunnel.tunnel,
+          })
+          return
+}
+
 export const ROUTES = {
   '/browserctl/api/ensure': ensure,
   '/browserctl/api/status': status,
   '/browserctl/api/stop': stop,
   '/browserctl/api/elevate': elevate,
   '/browserctl/api/fix-av': fixAv,
+  '/browserctl/api/repair-tunnel': repairTunnel,
   '/browserctl/api/qr': qr,
   '/browserctl/api/link': link,
 }

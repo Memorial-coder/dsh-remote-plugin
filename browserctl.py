@@ -5422,11 +5422,16 @@ def _dump_devices():
     try:
         with _devices_lock:
             rows = [dict(d) for d in _devices.values()]
-        # 锁外补 IP 归属地(ip_location 内部会取 _gate_lock,持 _devices_lock 调会锁序反转死锁)。
-        # 归属地只写文件不写内存:ip_location 自带 12h 缓存,重复调用是内存命中。
+        # 锁外补 IP 归属地:**只读内存缓存,绝不联网**。
+        # 2026-12-03:原来对每个没有 loc 的设备同步调 ip_location(3s 超时网络请求),
+        # 冷启动/新装机时几百台设备就是几分钟起步(与 _dump_sessions 同源痛点);
+        # 而且 housekeeping 每 2s 一轮,查不到的会一轮一轮重试,把心跳线程拖住。
+        # 归属地是纯展示字段:有缓存就填,没有就留空,等设备下次活动时后台补。
         for r in rows:
             if not r.get("loc"):
-                r["loc"] = ip_location(r.get("ip", ""))
+                hit, loc = _ip_loc_cached(r.get("ip", ""))
+                if hit and loc:
+                    r["loc"] = loc
         # 条件写盘:housekeeping 每 2s 调一次,内容没变就跳过(空闲时从每 2s 一写变零写)
         payload = json.dumps(rows, ensure_ascii=False, indent=1)
         if payload != _last_devices_payload:
@@ -5654,9 +5659,22 @@ def _notify_session(dev, name, kind, ip, ua, trigger, via):
 
 
 def _ip_loc_display(ip):
-    """IP 归属地(给通知/日志用)。内网或查询失败返回「内网」/空,不抛异常。"""
+    """IP 归属地(给通知/日志用)。只读缓存;缺了排后台补,绝不阻塞当前请求。
+
+    2026-12-03:原来直接 `ip_location(ip)` = 同步 3s 网络调用,而它被
+    `_notify_session()`(设备登录通知)调用 → 新设备首开最多被拖 3 秒。
+    归属地只是文案,查不到就先不带,后台查完下次通知/列表自然带上。
+    """
     try:
-        return ip_location(ip)
+        hit, loc = _ip_loc_cached(ip)
+        if hit:
+            return loc
+        # 缺结论:排后台(按 ip 去重;dev 传空串时 _spawn_loc_backfill 只回填缓存)
+        try:
+            _spawn_loc_backfill("", ip)
+        except Exception:
+            pass
+        return ""
     except Exception:
         return ""
 
@@ -5665,6 +5683,61 @@ def _ip_loc_display(ip):
 _IP_LOC_CACHE = {}  # ip -> {"loc": str, "ts": float}
 IP_LOC_TTL = 12 * 3600.0
 IP_LOC_FAIL_TTL = 600.0
+# 缓存落盘(2026-12-03 用户要求「缓存放服务端」):归属地是纯展示字段,但每次
+# 进程重启都要重新联网查一遍太浪费——持久化后重启即命中,列表/通知立刻就有归属地,
+# 后台线程只负责真正没见过的 IP。文件是本机运行态,已 gitignore,随闸机目录走。
+IP_LOC_FILE = HERE / "browserctl_iploc.json"
+IP_LOC_MAX = 800          # 上限:超出按 ts 丢最旧的(防文件无限长)
+_ip_loc_dirty = False
+
+
+def _ip_loc_load():
+    """启动时恢复归属地缓存(纯本地读盘,不联网)。损坏/缺失都静默当空。"""
+    global _ip_loc_dirty
+    try:
+        rows = json.loads(IP_LOC_FILE.read_text(encoding="utf-8"))
+    except Exception:
+        return 0
+    if not isinstance(rows, dict):
+        return 0
+    now = time.time()
+    kept = 0
+    with _gate_lock:
+        for ip, v in rows.items():
+            if not isinstance(v, dict):
+                continue
+            ts = float(v.get("ts") or 0)
+            loc = str(v.get("loc") or "")
+            ttl = IP_LOC_TTL if loc else IP_LOC_FAIL_TTL
+            if now - ts >= ttl:      # 过期的不载入,让后台重新查
+                continue
+            _IP_LOC_CACHE[str(ip)] = {"loc": loc, "ts": ts}
+            kept += 1
+    _ip_loc_dirty = False
+    return kept
+
+
+def _ip_loc_save():
+    """把缓存原子落盘(有变化才写)。失败静默:归属地丢了不影响任何功能。"""
+    global _ip_loc_dirty
+    if not _ip_loc_dirty:
+        return False
+    try:
+        with _gate_lock:
+            items = [(ip, dict(v)) for ip, v in _IP_LOC_CACHE.items()]
+            _ip_loc_dirty = False
+        if len(items) > IP_LOC_MAX:
+            items.sort(key=lambda kv: kv[1].get("ts", 0), reverse=True)
+            items = items[:IP_LOC_MAX]
+            with _gate_lock:
+                _IP_LOC_CACHE.clear()
+                _IP_LOC_CACHE.update({ip: v for ip, v in items})
+        payload = json.dumps(dict(items), ensure_ascii=False, indent=0)
+        _atomic_write_file(IP_LOC_FILE, payload)
+        return True
+    except Exception:
+        _ip_loc_dirty = True
+        return False
 
 
 def _is_private_ip(ip):
@@ -5682,6 +5755,24 @@ def _is_private_ip(ip):
     if ip == "::1" or ip.lower().startswith("fe80"):
         return True
     return False
+
+
+def _ip_loc_cached(ip):
+    """只读内存缓存,绝不联网。返回 (是否已有结论, 归属地)。
+
+    冷启动/心跳/落盘等热路径一律用它;没有结论时返回 (False, ""),
+    由调用方交给后台线程 `_spawn_loc_backfill` 去查(3s 超时的网络调用)。
+    """
+    if not ip or _is_private_ip(ip):
+        return True, "内网"
+    with _gate_lock:
+        hit = _IP_LOC_CACHE.get(ip)
+        now = time.time()
+    if hit:
+        ttl = IP_LOC_TTL if hit.get("loc") else IP_LOC_FAIL_TTL
+        if now - hit.get("ts", 0.0) < ttl:
+            return True, hit.get("loc") or ""
+    return False, ""
 
 
 def ip_location(ip):
@@ -5714,8 +5805,12 @@ def ip_location(ip):
     except Exception:
         loc = ""
     ttl = IP_LOC_TTL if loc else IP_LOC_FAIL_TTL
+    global _ip_loc_dirty
     with _gate_lock:
         _IP_LOC_CACHE[ip] = {"loc": loc, "ts": time.time()}
+        _ip_loc_dirty = True
+    # 落盘(原子写、失败静默):下次进程重启直接命中,不再联网重查
+    _ip_loc_save()
     return loc or ""
 
 
@@ -5729,7 +5824,7 @@ def _spawn_loc_backfill(dev, ip):
     (闸机重启后首开/新设备首开感知可达秒级)。查完回填会话与设备档案;
     同 (dev, ip) 去重防并发重复查询;失败静默(loc 留待下次 _dump_sessions 补)。
     锁内绝不调用的原则不变(2026-11-16 修复,py-spy 实测 45 线程堵 _gate_lock)。"""
-    key = (dev, ip)
+    key = ip
     with _loc_inflight_lock:
         if key in _loc_inflight:
             return
@@ -5756,14 +5851,27 @@ def _spawn_loc_backfill(dev, ip):
             try:
                 _device_ensure(_device_key({"dev": dev, **snap}),
                                {"dev": dev, **snap})
-                _dump_sessions()
+                # allow_backfill=False:本线程自己刚补完,别再排程(否则 loc 查不到时
+                # 会在 discard 之后又被 _dump_sessions 重新排上,成环刷网络)。
+                _dump_sessions(allow_backfill=False)
             except Exception:
                 pass
 
     threading.Thread(target=_work, daemon=True, name="bc-loc-backfill").start()
 
 
-def _dump_sessions():
+def _dump_sessions(allow_backfill=True):
+    """把内存会话落盘(housekeeping 每 2s 一次、启动恢复时一次)。
+
+    ⚠️ 2026-12-03 性能根因(用户报「测试版转圈 2 分钟,正式版 20 秒」):
+    这里原来对**每一行**同步调 `ip_location()`——即对 whois.pconline.com.cn 的
+    HTTPS 请求,3s 超时。冷启动 `_load_sessions()` 恢复 15 个会话 → 15×3s ≈ 45s,
+    fwd 才迟迟绑不上端口(实测 bench:冷启动 48.39s,其中 `_load_sessions` 43.95s,
+    其它全部 <2s)。正式版只有 1 个会话所以 ~3s,看起来"正常"。
+    归属地纯展示用,绝不能拖住启动/心跳:现在只读内存缓存(不联网),缺失的行
+    先落空串,交给已有后台线程 `_spawn_loc_backfill`(同 (dev,ip) 去重,查完回填)。
+    `allow_backfill=False` 供后台线程自己回写时用,避免自我再排程成环。
+    """
     global _last_sessions_payload
     with _gate_lock:
         now = time.time()
@@ -5775,9 +5883,13 @@ def _dump_sessions():
              "ts": info.get("ts", now)}
             for dev, info in _sessions.items()
         ]
-    # 锁外查 IP 归属地:避免网络请求卡住其他闸机操作
+    # 锁外定归属地:只查内存缓存,绝不联网(理由见函数头)
+    pending = []
     for row in rows:
-        row["loc"] = ip_location(row.get("ip", ""))
+        hit, loc = _ip_loc_cached(row.get("ip", ""))
+        row["loc"] = loc
+        if not hit and row.get("dev"):
+            pending.append((row.get("dev"), row.get("ip", "")))
     # 条件写盘:housekeeping 每 2s 调一次,内容没变就跳过。锁内只剩序列化,
     # 空闲时(设备无新请求)不再每 2s 两次写盘,锁竞争窗口也随之消失。
     payload = json.dumps(rows, ensure_ascii=False, indent=1)
@@ -5787,6 +5899,13 @@ def _dump_sessions():
         _atomic_write_file(SESSIONS_FILE, payload)
     # 同步写入设备历史注册表
     _dump_devices()
+    # 缺归属地的排后台查(去重),完全不阻塞调用方
+    if allow_backfill:
+        for dev, ip in pending:
+            try:
+                _spawn_loc_backfill(dev, ip)
+            except Exception:
+                pass
 
 
 def _load_sessions():
@@ -12773,6 +12892,11 @@ def gate_serve():
     # 不创建的话 _is_admin_call 会一律拒绝(fail-closed),面板就点不动了。
     admin_token()
     harden_credential_files()
+    # 归属地缓存先恢复到内存(纯本地读盘,不联网):随后 _load_sessions 落盘时
+    # 就能直接命中,不必在启动路径上串行查 15 个 IP(2026-12-03 冷启动 48s→0.34s)。
+    loc_restored = _ip_loc_load()
+    if loc_restored:
+        print("已恢复 %d 条 IP 归属地缓存" % loc_restored, flush=True)
     restored = _load_sessions()
     if restored:
         print("已恢复 %d 台已认证设备(免重复 2FA)" % restored, flush=True)

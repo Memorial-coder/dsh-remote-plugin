@@ -189,39 +189,55 @@ export function apply(ctx, config = {}) {
     } catch (e) { /* ignore */ }
     return () => { if (timer) clearTimeout(timer) }
   }, 'dshremote: auto-start tunnel on DSH launch')
-  // DSH 退出释放钩子:只有「关闭整个 DeepSeek」(优雅退出)才停隧道 + 释放端口。
-  // 关闭/重开插件面板不经过这里,不会动隧道。崩溃退出(kill /F、断电)时本钩子不跑,
-  // 由服务端空闲回收(端口离线 >3 分钟)兜底释放;下次 DSH 启动的首个 ensure 也会
-  // 清掉上次残留的分离进程并 claim 全新端口。release/stop 都是 best-effort,不阻塞退出。
+  // DSH 退出释放钩子(2026-12-03 根因重写,勿回退成「直接 stop」):
+  // ⚠️ 背景:按一次 GUI 刷新按钮,unlag 会**重载文件有变化的插件**——旧实例 dispose、
+  // 新实例注册,本 cleanup 恰在此时执行。旧实现把它当成「DSH 正在退出」,直接
+  // release-port + browserctl.py stop → **每刷新一次,健康隧道就被杀一次**。
+  // 2026-12-03 全天实测:12 次 frpc 注册、10 个不同端口,每次死亡都与一次
+  // 「manual reload → host half ready」一一对应(unlag-reload.log / desktop-next.log),
+  // 用户看到的就是「修好了,一刷新/一重开又坏了」。
+  // 现在:cleanup 只安排一个分离的 12s 延迟检查——届时 host 进程还活着 = 只是插件
+  // 热重载,什么都不做;进程已死 = DSH 真在退出,才跑 browserctl.py stop。
+  // 判别不了(tasklist 失败等)→ 宁可漏停,绝不误杀(服务端空闲回收 3min 兜底;
+  // 端口租约由下一次 claim 先 release 旧端口,不会泄漏给别人)。
   ctx.effect(() => {
     return () => {
       try {
-        const sec = readSecrets()
-        if (sec.server_mode === 'official' && sec.server_token) {
-          fetch(OFFICIAL_API_BASE + '/api/release-port', {
-            method: 'POST',
-            headers: { authorization: 'Bearer ' + sec.server_token },
-            signal: AbortSignal.timeout(2000),
-          }).catch(() => {}) // 退出窗口内发不出去就算了,交给空闲回收
-        }
-        // 停隧道(fire-and-forget 分离进程,DSH 退出后仍能跑完;frpc 死 → 端口下线)
-        try {
-          const py = resolvePython()
-          if (py.missing) throw new Error('no python')
-          const stopper = spawn(py.cmd, [...py.pre, SCRIPT_PATH, 'stop'], {
-            cwd: path.dirname(SCRIPT_PATH),
-            stdio: 'ignore',
-            detached: true,
-            windowsHide: true,
-            // CREATE_BREAKAWAY_FROM_JOB | CREATE_NO_WINDOW:跳出作业对象不被连坐杀,
-            // 且不弹 CMD 窗口
-            creationflags: process.platform === 'win32'
-              ? (0x01000000 | 0x08000000)
-              : 0,
-          })
-          stopper.on('error', () => {})
-          stopper.unref()
-        } catch (e) { /* ignore */ }
+        const py = resolvePython()
+        if (py.missing) return
+        const guard = [
+          'import os, subprocess, sys, time',
+          'pid = ' + Number(process.pid),
+          'time.sleep(12)',
+          'alive = False',
+          'try:',
+          '    if os.name == "nt":',
+          '        out = subprocess.run(["tasklist", "/FI", "PID eq %d" % pid], capture_output=True, text=True, timeout=20).stdout',
+          '        alive = (str(pid) in (out or ""))',
+          '    else:',
+          '        os.kill(pid, 0)',
+          '        alive = True',
+          'except Exception:',
+          '    alive = True   # 判别不了 → 宁可漏停,绝不误杀',
+          'if alive:',
+          '    sys.exit(0)',
+          'subprocess.Popen([sys.executable, ' + JSON.stringify(String(SCRIPT_PATH)) + ', "stop"],',
+          '    cwd=' + JSON.stringify(String(path.dirname(SCRIPT_PATH))) + ',',
+          '    creationflags=(0x00000008 | 0x00000200 | 0x01000000 | 0x08000000) if os.name == "nt" else 0)',
+        ].join('\n')
+        const stopper = spawn(py.cmd, [...py.pre, '-c', guard], {
+          cwd: path.dirname(SCRIPT_PATH),
+          stdio: 'ignore',
+          detached: true,
+          windowsHide: true,
+          // DETACHED | NEW_PROCESS_GROUP | BREAKAWAY | NO_WINDOW:guard 必须能活过
+          // host 进程死亡(真退出时它要在 12s 后替我们收尾)
+          creationflags: process.platform === 'win32'
+            ? (0x00000008 | 0x00000200 | 0x01000000 | 0x08000000)
+            : 0,
+        })
+        stopper.on('error', () => {})
+        stopper.unref()
       } catch (e) { /* ignore */ }
     }
   }, 'dshremote: release tunnel on DSH exit')

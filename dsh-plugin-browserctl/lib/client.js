@@ -3815,69 +3815,19 @@ function SigEnforceCard({ t, reloadToken }) {
 // src/client/cards/webpair.jsx
 var import_react10 = require("react");
 var import_jsx_runtime10 = require("react/jsx-runtime");
-var BASE = API_P + "/browserctl/api/webpair";
-function WebpairCard({ t, reloadToken, disabled }) {
-  const [data, setData] = (0, import_react10.useState)(null);
-  const [busy, setBusy] = (0, import_react10.useState)("");
-  const [err, setErr] = (0, import_react10.useState)("");
+function WebpairBody({ t, data, busy, err, disabled, onAct }) {
   const [confirmUid, setConfirmUid] = (0, import_react10.useState)("");
-  const load = () => {
-    fetch(BASE, { cache: "no-store" }).then((r) => r.json().catch(() => ({}))).then((j) => {
-      if (j && j.ok) setData(j);
-      else setErr(j && j.error || t("wpLoadFail"));
-    }).catch(() => setErr(t("wpLoadFail")));
-  };
-  (0, import_react10.useEffect)(() => {
-    let alive = true;
-    const tick = () => {
-      if (!alive) return;
-      fetch(BASE, { cache: "no-store" }).then((r) => r.json().catch(() => ({}))).then((j) => {
-        if (alive && j && j.ok) {
-          setData(j);
-          setErr("");
-        }
-      }).catch(() => {
-      });
-    };
-    tick();
-    const timer = setInterval(tick, 12e3);
-    return () => {
-      alive = false;
-      clearInterval(timer);
-    };
-  }, [reloadToken]);
-  async function post(body, tag) {
-    if (disabled || busy) return;
-    setBusy(tag);
-    setErr("");
-    try {
-      const r = await fetch(BASE, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify(body),
-        cache: "no-store"
-      });
-      const j = await r.json().catch(() => ({}));
-      if (!j || !j.ok) {
-        setErr(j && j.error || t("wpActionFail"));
-        return;
-      }
-      if (body.action === "toggle") setData((d) => ({ ...d || {}, enabled: !!body.enabled }));
-      load();
-    } catch (e) {
-      setErr(t("wpActionFail"));
-    } finally {
-      setBusy("");
-      setConfirmUid("");
-    }
-  }
   const enabled = !!(data && data.enabled);
   const pending = data && Array.isArray(data.pending) ? data.pending : [];
   const bindings = data && Array.isArray(data.bindings) ? data.bindings : [];
-  return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "dshBrowserCtlCard", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "dshBrowserCtlCardHead", "data-open": "true", style: { cursor: "default" }, children: [
-      Svg.lock,
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { children: t("wpTitle") }),
+  const act = (body, tag) => Promise.resolve(onAct(body, tag)).then((ok) => {
+    if (ok !== false) setConfirmUid("");
+    return ok;
+  });
+  return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", marginBottom: 8 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { style: { display: "inline-flex", color: "var(--dsw-alias-label-secondary,#b6bac2)" }, "aria-hidden": "true", children: Svg.lock }),
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { style: { fontSize: 12.5, fontWeight: 600, color: "var(--dsw-alias-label-primary,#e7e9ee)" }, children: t("wpTitle") }),
       /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { style: {
         fontWeight: 500,
         fontSize: 12,
@@ -3894,105 +3844,121 @@ function WebpairCard({ t, reloadToken, disabled }) {
         color: "#1b1d22"
       }, children: t("wpPendingTag").replace("{n}", pending.length) })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "dshBrowserCtlCardBody", "data-open": "true", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "dshBrowserCtlActions", children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "dshBrowserCtlActions", children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+      Button,
+      {
+        variant: enabled ? "secondary" : "primary",
+        size: "sm",
+        disabled: disabled || busy === "toggle",
+        onClick: () => act({ action: "toggle", enabled: !enabled }, "toggle"),
+        children: busy === "toggle" ? /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_jsx_runtime10.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+          " ",
+          t("wpSaving")
+        ] }) : enabled ? t("wpDisable") : t("wpEnable")
+      }
+    ) }),
+    pending.map((p) => /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: {
+      display: "flex",
+      alignItems: "center",
+      gap: 8,
+      flexWrap: "wrap",
+      padding: "8px 0",
+      borderTop: "1px solid var(--dsw-alias-border-l2,#2a2c33)"
+    }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { style: {
+        flex: "1 1 140px",
+        minWidth: 0,
+        fontSize: 12,
+        lineHeight: "17px",
+        color: "var(--dsw-alias-label-primary,#e7e9ee)",
+        wordBreak: "break-all"
+      }, children: p.email || p.uid.slice(0, 12) }),
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
         Button,
         {
-          variant: enabled ? "secondary" : "primary",
+          variant: "primary",
           size: "sm",
-          disabled: disabled || busy === "toggle",
-          onClick: () => post({ action: "toggle", enabled: !enabled }, "toggle"),
-          children: busy === "toggle" ? /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_jsx_runtime10.Fragment, { children: [
+          disabled: disabled || !!busy,
+          onClick: () => act({ action: "approve", uid: p.uid }, p.uid),
+          children: busy === p.uid ? /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_jsx_runtime10.Fragment, { children: [
             /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
             " ",
-            t("wpSaving")
-          ] }) : enabled ? t("wpDisable") : t("wpEnable")
+            t("wpWorking")
+          ] }) : t("wpApprove")
         }
-      ) }),
-      pending.map((p) => /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: {
-        display: "flex",
-        alignItems: "center",
-        gap: 8,
-        flexWrap: "wrap",
-        padding: "8px 0",
-        borderTop: "1px solid var(--dsw-alias-border-l2,#2a2c33)"
-      }, children: [
+      ),
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+        Button,
+        {
+          variant: "secondary",
+          size: "sm",
+          disabled: disabled || !!busy,
+          onClick: () => act({ action: "deny", uid: p.uid }, p.uid),
+          children: busy === p.uid ? /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_jsx_runtime10.Fragment, { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+            " ",
+            t("wpWorking")
+          ] }) : t("wpDeny")
+        }
+      )
+    ] }, p.uid)),
+    data && pending.length === 0 && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { style: {
+      margin: "6px 0 0",
+      fontSize: 12,
+      lineHeight: "17px",
+      color: "var(--dsw-alias-label-tertiary,#8b8f98)"
+    }, children: t("wpNone") }),
+    bindings.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { borderTop: "1px solid var(--dsw-alias-border-l2,#2a2c33)", paddingTop: 8 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { style: {
+        margin: "0 0 4px",
+        fontSize: 11,
+        lineHeight: "16px",
+        color: "var(--dsw-alias-label-tertiary,#8b8f98)"
+      }, children: t("wpBoundHint").replace("{n}", bindings.length) }),
+      bindings.map((b) => /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, padding: "4px 0" }, children: [
         /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { style: {
-          flex: "1 1 140px",
+          flex: 1,
           minWidth: 0,
           fontSize: 12,
           lineHeight: "17px",
-          color: "var(--dsw-alias-label-primary,#e7e9ee)",
+          color: "var(--dsw-alias-label-secondary,#b6bac2)",
           wordBreak: "break-all"
-        }, children: p.email || p.uid.slice(0, 12) }),
-        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
-          Button,
-          {
-            variant: "primary",
-            size: "sm",
-            disabled: disabled || !!busy,
-            onClick: () => post({ action: "approve", uid: p.uid }, p.uid),
-            children: busy === p.uid ? t("wpWorking") : t("wpApprove")
-          }
-        ),
+        }, children: b.email || b.uid.slice(0, 12) }),
         /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
           Button,
           {
             variant: "secondary",
             size: "sm",
             disabled: disabled || !!busy,
-            onClick: () => post({ action: "deny", uid: p.uid }, p.uid),
-            children: t("wpDeny")
+            onClick: () => {
+              if (confirmUid !== b.uid) {
+                setConfirmUid(b.uid);
+                return;
+              }
+              act({ action: "revoke", uid: b.uid }, b.uid);
+            },
+            children: busy === b.uid ? /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_jsx_runtime10.Fragment, { children: [
+              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+              " ",
+              t("wpWorking")
+            ] }) : confirmUid === b.uid ? t("wpRevokeConfirm") : t("wpRevoke")
           }
         )
-      ] }, p.uid)),
-      bindings.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { borderTop: "1px solid var(--dsw-alias-border-l2,#2a2c33)", paddingTop: 8 }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { style: {
-          margin: "0 0 4px",
-          fontSize: 11,
-          lineHeight: "16px",
-          color: "var(--dsw-alias-label-tertiary,#8b8f98)"
-        }, children: t("wpBoundHint").replace("{n}", bindings.length) }),
-        bindings.map((b) => /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, padding: "4px 0" }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { style: {
-            flex: 1,
-            minWidth: 0,
-            fontSize: 12,
-            lineHeight: "17px",
-            color: "var(--dsw-alias-label-secondary,#b6bac2)",
-            wordBreak: "break-all"
-          }, children: b.email || b.uid.slice(0, 12) }),
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
-            Button,
-            {
-              variant: "secondary",
-              size: "sm",
-              disabled: disabled || !!busy,
-              onClick: () => {
-                if (confirmUid !== b.uid) {
-                  setConfirmUid(b.uid);
-                  return;
-                }
-                post({ action: "revoke", uid: b.uid }, b.uid);
-              },
-              children: busy === b.uid ? t("wpWorking") : confirmUid === b.uid ? t("wpRevokeConfirm") : t("wpRevoke")
-            }
-          )
-        ] }, b.uid))
-      ] }),
-      err && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { style: {
-        margin: 0,
-        fontSize: 12,
-        lineHeight: "17px",
-        color: "var(--dsw-alias-state-error-primary,#e5655c)"
-      }, children: err }),
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { style: {
-        margin: 0,
-        fontSize: 12,
-        lineHeight: "17px",
-        color: "var(--dsw-alias-label-tertiary,#8b8f98)"
-      }, children: t("wpHint") })
-    ] })
+      ] }, b.uid))
+    ] }),
+    err && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { style: {
+      margin: "6px 0 0",
+      fontSize: 12,
+      lineHeight: "17px",
+      color: "var(--dsw-alias-state-error-primary,#e5655c)"
+    }, children: err }),
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { style: {
+      margin: "6px 0 0",
+      fontSize: 12,
+      lineHeight: "17px",
+      color: "var(--dsw-alias-label-tertiary,#8b8f98)"
+    }, children: t("wpHint") })
   ] });
 }
 
@@ -5682,55 +5648,12 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
     }
     setStartErr("");
     run("start", async () => {
-      let lastErr = "";
-      for (let attempt = 1; attempt <= 3; attempt++) {
-        try {
-          const r = await fetch(API_P + "/browserctl/api/ensure", { cache: "no-store" });
-          const j = await r.json().catch(() => ({}));
-          if (j && (j.ok || j.pending)) {
-            lastErr = "";
-            break;
-          }
-          lastErr = j && j.error || "HTTP " + r.status;
-        } catch (e) {
-          lastErr = String(e && e.message || e);
-        }
-        if (attempt < 3) await new Promise((r) => setTimeout(r, attempt * 1e3));
+      if (await repairTunnelOnce()) {
+        await new Promise((r) => setTimeout(r, 400));
+        setReloadToken((x) => x + 1);
+        return;
       }
-      if (!lastErr) {
-        const deadline = Date.now() + 3e4;
-        let fwd = false;
-        let tunnelErr = "";
-        while (Date.now() < deadline) {
-          try {
-            const r = await fetch(API_P + "/browserctl/api/status", { cache: "no-store" });
-            const j = await r.json().catch(() => ({}));
-            fwd = !!j.forwarder;
-            const tun = j.tunnel;
-            const tunnelOk = !tun || tun.ok !== false;
-            if (!tunnelOk && tun && tun.error) tunnelErr = String(tun.error);
-            if (fwd && tunnelOk) break;
-            if (j.startError) {
-              lastErr = String(j.startError);
-              break;
-            }
-          } catch {
-            fwd = false;
-          }
-          await new Promise((r) => setTimeout(r, 300));
-        }
-        if (!lastErr && !fwd) {
-          try {
-            const r = await fetch(API_P + "/browserctl/api/status", { cache: "no-store" });
-            const j = await r.json().catch(() => ({}));
-            lastErr = String(j.startError || "") || (j.tunnel && j.tunnel.error ? String(j.tunnel.error) : "") || t("startTimeout");
-          } catch {
-            lastErr = t("startTimeoutShort");
-          }
-        }
-        if (!lastErr && tunnelErr) lastErr = tunnelErr;
-      }
-      if (lastErr) console.error("[browserctl] ensure \u5168\u90E8\u91CD\u8BD5\u5931\u8D25:", lastErr);
+      const lastErr = await fullRebuildTunnel();
       setStartErr(lastErr);
       setElevNeed(lastErr ? "start" : "");
       await new Promise((r) => setTimeout(r, 600));
@@ -5765,8 +5688,20 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
     await new Promise((r) => setTimeout(r, 200));
     setReloadToken((x) => x + 1);
   });
-  const rebuildTunnel = async () => {
-    healTriedRef.current += 1;
+  const repairTunnelOnce = async () => {
+    try {
+      const r = await fetch(API_P + "/browserctl/api/repair-tunnel", { cache: "no-store" });
+      if (r.status === 404) return false;
+      const j = await r.json().catch(() => ({}));
+      if (j && j.ok) return true;
+      setStartErr(j && j.error || "HTTP " + r.status);
+      return false;
+    } catch (e) {
+      setStartErr(String(e && e.message || e));
+      return false;
+    }
+  };
+  const fullRebuildTunnel = async () => {
     try {
       await fetch(API_P + "/browserctl/api/stop", { cache: "no-store" });
     } catch {
@@ -5784,24 +5719,15 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
       await new Promise((r) => setTimeout(r, 300));
     }
     let lastErr = "";
-    let ensureRejected = "";
-    for (let attempt = 1; attempt <= 3; attempt++) {
-      try {
-        const r = await fetch(API_P + "/browserctl/api/ensure", { cache: "no-store" });
-        const j = await r.json().catch(() => ({}));
-        if (j && (j.ok || j.pending)) {
-          lastErr = "";
-          break;
-        }
-        ensureRejected = j && j.error || "HTTP " + r.status;
-      } catch (e) {
-        ensureRejected = String(e && e.message || e);
-      }
-      if (attempt < 3) await new Promise((r) => setTimeout(r, 1500));
+    try {
+      const r = await fetch(API_P + "/browserctl/api/ensure", { cache: "no-store" });
+      const j = await r.json().catch(() => ({}));
+      if (!(j && (j.ok || j.pending))) lastErr = j && j.error || "HTTP " + r.status;
+    } catch (e) {
+      lastErr = String(e && e.message || e);
     }
-    if (ensureRejected) lastErr = ensureRejected;
     {
-      const dl = Date.now() + 6e4;
+      const dl = Date.now() + 1e5;
       let ready = false;
       while (Date.now() < dl) {
         try {
@@ -5822,6 +5748,17 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
       if (ready) lastErr = "";
       else if (!lastErr) lastErr = t("startTimeout");
     }
+    return lastErr;
+  };
+  const rebuildTunnel = async () => {
+    healTriedRef.current += 1;
+    setStartErr("");
+    if (await repairTunnelOnce()) {
+      await new Promise((r) => setTimeout(r, 400));
+      setReloadToken((x) => x + 1);
+      return;
+    }
+    const lastErr = await fullRebuildTunnel();
     setStartErr(lastErr);
     if (lastErr) setElevNeed("start");
     await new Promise((r) => setTimeout(r, 400));
@@ -5841,11 +5778,16 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
       setStartErr(msg);
       await new Promise((r2) => setTimeout(r2, 300));
       setReloadToken((x) => x + 1);
-      return;
+      return false;
     }
     setStartErr("");
-    await rebuildTunnel();
+    return true;
   });
+  const fixAvThenRebuild = () => {
+    fixAvChain().then((fixed) => {
+      if (fixed) rebuildChain();
+    });
+  };
   const openPanelChain = () => run("open", async () => {
     const w = window.open("", "_blank");
     const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
@@ -5965,21 +5907,68 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   const showStart = ctl ? !ctlReady && !ctlBuilding : !data;
   const showStop = ctl ? ctlFwd : !!data;
   const showRebuild = !!(ctl && ctlFwd && !ctlReady || startErr && !busy || error && (!ctl || ctlFwd));
-  const avLikely = !!(canFixAv && /杀软|杀毒|Defender|PUA|WinError\s*5|拒绝访问|Access is denied|受保护|权限/i.test(String(startErr || "")));
-  const TUNNEL_ERR_RE = /隧道端口不一致|隧道进程已退出|隧道未连通|隧道未建立|闸机未运行|无法连接浏览器控制闸机/;
+  const lastErrText = String(ctl && ctl.tunnelError || startErr || error || "");
+  const avLikely = !!(canFixAv && /杀软|杀毒|Defender|PUA|WinError\s*5|拒绝访问|Access is denied|受保护|权限/i.test(lastErrText));
+  const uiErr = ctl && ctlBuilding && ctl.tunnelError ? ctl.tunnelError : startErr || error || "";
   (0, import_react19.useEffect)(() => {
-    if (!open) {
-      healTriedRef.current = 0;
-      return;
-    }
-    if (!error || busy) return;
-    if (!ctl || !ctl.forwarder) return;
-    if (ctl.tunnelPending) return;
-    if (!TUNNEL_ERR_RE.test(String(error))) return;
-    if (healTriedRef.current >= 1) return;
-    rebuildChain();
-  }, [open, error, ctl, busy]);
+    if (ctlReady && startErr) setStartErr("");
+  }, [ctlReady, startErr]);
+  const [wpData, setWpData] = (0, import_react19.useState)(null);
+  const [wpBusy, setWpBusy] = (0, import_react19.useState)("");
+  const [wpErr, setWpErr] = (0, import_react19.useState)("");
+  (0, import_react19.useEffect)(() => {
+    if (!open) return;
+    let alive = true;
+    const tick = () => {
+      fetch(API_P + "/browserctl/api/webpair", { cache: "no-store" }).then((r) => r.json().catch(() => ({}))).then((j) => {
+        if (alive && j && j.ok) {
+          setWpData(j);
+          setWpErr("");
+        }
+      }).catch(() => {
+      });
+    };
+    tick();
+    const h = setInterval(tick, 3e3);
+    return () => {
+      alive = false;
+      clearInterval(h);
+    };
+  }, [open, reloadToken]);
   const gating = !!busy;
+  const wpPending = wpData && Array.isArray(wpData.pending) ? wpData.pending : [];
+  const webpairAct = async (body, tag) => {
+    if (gating || wpBusy) return false;
+    setWpBusy(tag);
+    setWpErr("");
+    try {
+      const r = await fetch(API_P + "/browserctl/api/webpair", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(body),
+        cache: "no-store"
+      });
+      const j = await r.json().catch(() => ({}));
+      if (!j || !j.ok) {
+        setWpErr(j && j.error || t("wpActionFail"));
+        return false;
+      }
+      if (body.action === "toggle") setWpData((d) => ({ ...d || {}, enabled: !!body.enabled }));
+      fetch(API_P + "/browserctl/api/webpair", { cache: "no-store" }).then((r2) => r2.json().catch(() => ({}))).then((j2) => {
+        if (j2 && j2.ok) {
+          setWpData(j2);
+          setWpErr("");
+        }
+      }).catch(() => {
+      });
+      return true;
+    } catch (e) {
+      setWpErr(t("wpActionFail"));
+      return false;
+    } finally {
+      setWpBusy("");
+    }
+  };
   const TABS = [
     { id: "connect", icon: "link", label: t("tabConnect") },
     { id: "devices", icon: "desk", label: t("tabDevices") },
@@ -6088,7 +6077,21 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
           onClick: () => setTab(tb.id),
           children: [
             /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { "aria-hidden": "true", children: Svg[tb.icon] }),
-            /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { children: tb.label })
+            /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { children: tb.label }),
+            tb.id === "connect" && wpPending.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { style: {
+              minWidth: 14,
+              height: 14,
+              padding: "0 4px",
+              borderRadius: 7,
+              background: "var(--dsw-alias-state-warning-primary,#e0a33e)",
+              color: "#1b1d22",
+              fontSize: 10,
+              fontWeight: 700,
+              lineHeight: "14px",
+              display: "inline-flex",
+              alignItems: "center",
+              justifyContent: "center"
+            }, children: wpPending.length })
           ]
         },
         tb.id
@@ -6096,7 +6099,11 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
       /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "dshBrowserCtlTabBody", children: [
         tab === "connect" && /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(import_jsx_runtime19.Fragment, { children: [
           /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { className: "dshBrowserCtlCard", children: /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "dshBrowserCtlCardBody dshBrowserCtlCardBodyTall", "data-open": "true", style: { paddingTop: 12 }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { style: { display: "flex", background: "var(--dsw-alias-bg-layer-1,rgba(255,255,255,0.05))", borderRadius: 9, padding: 3, gap: 3 }, children: [["temp", t("pairSegTemp")], ["long", t("pairSegLong")]].map(([id, label]) => /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { style: { display: "flex", background: "var(--dsw-alias-bg-layer-1,rgba(255,255,255,0.05))", borderRadius: 9, padding: 3, gap: 3 }, children: [
+              ["temp", t("pairSegTemp"), 0],
+              ["long", t("pairSegLong"), 0],
+              ["web", t("pairSegWeb"), wpPending.length]
+            ].map(([id, label, n]) => /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(
               "button",
               {
                 type: "button",
@@ -6111,9 +6118,29 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
                   fontWeight: pairSeg === id ? 600 : 500,
                   cursor: "pointer",
                   background: pairSeg === id ? "var(--dsw-alias-bg-layer-3,#333947)" : "transparent",
-                  color: pairSeg === id ? "var(--dsw-alias-label-primary,inherit)" : "var(--dsw-alias-label-tertiary,#8b8f98)"
+                  color: pairSeg === id ? "var(--dsw-alias-label-primary,inherit)" : "var(--dsw-alias-label-tertiary,#8b8f98)",
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: 5
                 },
-                children: label
+                children: [
+                  label,
+                  n > 0 && /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { style: {
+                    minWidth: 14,
+                    height: 14,
+                    padding: "0 4px",
+                    borderRadius: 7,
+                    background: "var(--dsw-alias-state-warning-primary,#e0a33e)",
+                    color: "#1b1d22",
+                    fontSize: 10,
+                    fontWeight: 700,
+                    lineHeight: "14px",
+                    display: "inline-flex",
+                    alignItems: "center",
+                    justifyContent: "center"
+                  }, children: n })
+                ]
               },
               id
             )) }),
@@ -6184,7 +6211,21 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
                 lineHeight: 1.5,
                 display: "block"
               }, children: error })
-            ) : /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { style: { color: "#666", fontSize: 12, padding: "0 14px", textAlign: "center" }, children: t("statusLoading") }) }) : /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(PairLongSegment, { t, reloadToken }),
+            ) : /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { style: { color: "#666", fontSize: 12, padding: "0 14px", textAlign: "center" }, children: t("statusLoading") }) }) : pairSeg === "long" ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(PairLongSegment, { t, reloadToken }) : (
+              /* 第三分段「网页配对」：审批入口（总开关 + 待同意申请 + 已授权账号）。
+                 数据/动作在 overlay（wpData/webpairAct），这里只呈现。 */
+              /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { style: { paddingTop: 12 }, children: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+                WebpairBody,
+                {
+                  t,
+                  data: wpData,
+                  busy: wpBusy,
+                  err: wpErr,
+                  disabled: gating,
+                  onAct: webpairAct
+                }
+              ) })
+            ),
             pairSeg === "temp" && data && !(cfgMode === "official" && !acctMe) && /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "dshBrowserCtlUrlRow", children: [
               /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { className: "dshBrowserCtlUrl", title: data.url, children: data.url }),
               /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { variant: "ghost", size: "sm", onClick: () => {
@@ -6198,16 +6239,31 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
               /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
               t("starting")
             ] }),
-            showStart && /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { variant: "primary", size: "sm", disabled: gating, onClick: startChain, children: busy === "start" ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(import_jsx_runtime19.Fragment, { children: [
+            showStart && !avLikely && /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { variant: "primary", size: "sm", disabled: gating, onClick: startChain, children: busy === "start" ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(import_jsx_runtime19.Fragment, { children: [
               /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
               " ",
               t("starting")
             ] }) : t("startCtl") }),
-            showRebuild && !ctlBuilding && /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { variant: "primary", size: "sm", disabled: gating, onClick: rebuildChain, children: busy === "rebuild" ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(import_jsx_runtime19.Fragment, { children: [
+            showRebuild && !ctlBuilding && !avLikely && /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { variant: "primary", size: "sm", disabled: gating, onClick: rebuildChain, children: busy === "rebuild" ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(import_jsx_runtime19.Fragment, { children: [
               /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
               " ",
               t("tunnelRebuilding")
             ] }) : t("tunnelRebuild") }),
+            avLikely && !ctlBuilding && /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { variant: "primary", size: "sm", disabled: gating, onClick: fixAvThenRebuild, children: busy === "avfix" ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(import_jsx_runtime19.Fragment, { children: [
+              /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+              " ",
+              t("avFixing")
+            ] }) : t("avFix") }),
+            avLikely && !canFixAv && canElevate && !ctlBuilding && /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { variant: "secondary", size: "sm", disabled: gating, onClick: () => elevateChain("start"), children: busy === "elevate" ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(import_jsx_runtime19.Fragment, { children: [
+              /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+              " ",
+              t("elevating")
+            ] }) : t("elevateStart") }),
+            elevNeed === "stop" && /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { variant: "secondary", size: "sm", disabled: gating, onClick: () => elevateChain("stop"), children: busy === "elevate" ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(import_jsx_runtime19.Fragment, { children: [
+              /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+              " ",
+              t("elevating")
+            ] }) : t("elevateStop") }),
             /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { variant: "secondary", size: "sm", disabled: gating, onClick: refreshAll, children: busy === "refresh" ? t("refresh") + "\u2026" : t("refresh") }),
             data && data.grant && !(cfgMode === "official" && !acctMe) && /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(import_jsx_runtime19.Fragment, { children: [
               /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { style: { fontSize: 12, color: "var(--dsw-alias-label-tertiary,#8b8f98)", whiteSpace: "nowrap", alignSelf: "center" }, children: t("pairUsesLabel") }),
@@ -6259,49 +6315,23 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
                   t("stopping")
                 ] }) : stopConfirm ? t("stopCtlConfirm") : t("stopCtl")
               }
-            )
-          ] }) }),
-          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(IosGuideCard, { t }),
-          canElevate && (elevNeed || avLikely) && /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { style: {
-            display: "flex",
-            flexDirection: "column",
-            alignItems: "center",
-            gap: 6,
-            margin: "8px 0 0",
-            flex: "0 0 auto"
-          }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { style: {
+            ),
+            (avLikely || elevNeed === "stop" || !avLikely && elevNeed === "start" && !canFixAv) && /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { style: {
+              flexBasis: "100%",
               fontSize: 11,
               lineHeight: 1.5,
               textAlign: "center",
               color: "var(--dsw-alias-state-error-primary,#e5655c)"
-            }, children: elevNeed === "stop" ? t("elevateStopHint") : avLikely ? t("avFixHint") : t("elevateHint") }),
-            /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { style: { display: "flex", gap: 8, flexWrap: "wrap", justifyContent: "center" }, children: [
-              canFixAv && /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { variant: "primary", size: "sm", disabled: gating, onClick: fixAvChain, children: busy === "avfix" ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(import_jsx_runtime19.Fragment, { children: [
-                /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
-                " ",
-                t("avFixing")
-              ] }) : t("avFix") }),
-              elevNeed && elevNeed !== "stop" && /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { variant: "secondary", size: "sm", disabled: gating, onClick: () => elevateChain("start"), children: busy === "elevate" ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(import_jsx_runtime19.Fragment, { children: [
-                /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
-                " ",
-                t("elevating")
-              ] }) : t("elevateStart") }),
-              elevNeed === "stop" && /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { variant: "secondary", size: "sm", disabled: gating, onClick: () => elevateChain("stop"), children: busy === "elevate" ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(import_jsx_runtime19.Fragment, { children: [
-                /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
-                " ",
-                t("elevating")
-              ] }) : t("elevateStop") })
-            ] })
-          ] })
+            }, children: avLikely ? t("avFixHint") : elevNeed === "stop" ? t("elevateStopHint") : t("elevateHint") })
+          ] }) }),
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(IosGuideCard, { t })
         ] }),
         tab === "devices" && // B2 单卡分区版:在线/历史/已封禁 IP(+添加)/已配对手机 全并入 DevicesSection
         /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(DevicesSection, { t, reloadToken, onRefresh: () => setReloadToken((x) => x + 1), disabled: gating }),
         tab === "security" && /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(import_jsx_runtime19.Fragment, { children: [
           /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(TotpCard, { t, reloadToken, onRefresh: () => setReloadToken((x) => x + 1), disabled: gating }),
           /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(SessionDaysCard, { t, disabled: gating }),
-          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(SigEnforceCard, { t, reloadToken }),
-          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(WebpairCard, { t, reloadToken, disabled: gating })
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(SigEnforceCard, { t, reloadToken })
         ] }),
         tab === "push" && /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(PushCard, { t, reloadToken }),
         tab === "log" && /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(import_jsx_runtime19.Fragment, { children: [
@@ -6875,7 +6905,9 @@ var zh_default = {
     wpBoundHint: "\u5DF2\u6388\u6743 {n} \u4E2A\u8D26\u53F7\u53EF\u514D\u9A8C\u8BC1\u8FDB\u5165\u672C\u673A",
     wpHint: "\u5F00\u542F\u540E\uFF0C\u5DF2\u767B\u5F55\u5B98\u65B9\u8D26\u53F7\u4E14\u901A\u8FC7\u4E24\u6B65\u9A8C\u8BC1\u7684\u7F51\u9875\uFF0C\u53EF\u4EE5\u5728\u4E2A\u4EBA\u4E2D\u5FC3\u70B9\u300C\u8FDE\u63A5\u300D\u76F4\u63A5\u8FDB\u5165\u672C\u673A\u3002\u9996\u6B21\u8FDE\u63A5\u4ECD\u9700\u4F60\u5728\u8FD9\u91CC\u70B9\u540C\u610F\uFF1B\u6BCF\u6B21\u8FDE\u63A5\u90FD\u4F1A\u63A8\u9001\u901A\u77E5\u3002",
     wpLoadFail: "\u8BFB\u53D6\u7F51\u9875\u914D\u5BF9\u72B6\u6001\u5931\u8D25",
-    wpActionFail: "\u64CD\u4F5C\u5931\u8D25\uFF0C\u8BF7\u91CD\u8BD5"
+    wpActionFail: "\u64CD\u4F5C\u5931\u8D25\uFF0C\u8BF7\u91CD\u8BD5",
+    wpNone: "\u6682\u65E0\u5F85\u540C\u610F\u7533\u8BF7",
+    pairSegWeb: "\u7F51\u9875\u914D\u5BF9"
   }
 };
 
@@ -7316,7 +7348,9 @@ var en_default = {
     wpBoundHint: "{n} account(s) can open this device without verification",
     wpHint: "When on, a signed-in web account that passed two-factor auth can tap Connect in the account center to open this device. The first connection still needs your approval here; every connection sends a notification.",
     wpLoadFail: "Failed to load web pairing status",
-    wpActionFail: "Action failed, please retry"
+    wpActionFail: "Action failed, please retry",
+    wpNone: "No pending requests",
+    pairSegWeb: "Web pair"
   }
 };
 

@@ -214,6 +214,16 @@ function startLogTail(n = 25) {
   } catch { return '' }
 }
 
+// 探活窗口放行(2026-12-03):这台机器 fwd 冷启动实测要 45-60s,闸机默认 45s 探活
+// 边线失败 → cmd_start 跳过 ensure_tunnel(只拉看门狗)→ frpc 没人重拉。插件侧统一
+// 注入 BC_FWD_PROBE_SEC=75,让 start 一次等够,别在「即将就绪」时判死。
+// ⚠️ 模块级函数:runBrowserctl 与 runBrowserctlAsync 两个 spawn 都要用——
+// 2026-12-03 事故:首版把 const childEnv 写在 runBrowserctl 里、Async 里也引用,
+// ReferenceError「childEnv is not defined」让所有 ensure 启动直接失败。
+function spawnEnv() {
+  return process.platform === 'win32' ? { ...process.env, BC_FWD_PROBE_SEC: '75' } : process.env
+}
+
 function runBrowserctl(args) {
   const script = SCRIPT_PATH
   if (!existsSync(script)) {
@@ -234,6 +244,7 @@ function runBrowserctl(args) {
     stdio: fd === null ? 'ignore' : ['ignore', fd, fd],
     detached: true,
     creationflags,
+    env: spawnEnv(),
   })
   if (fd !== null) { try { closeSync(fd) } catch {} }
   // 必须有 error 监听:ChildProcess 的 'error' 事件无人监听会抛成未捕获异常,
@@ -261,10 +272,11 @@ function runBrowserctlAsync(args, timeoutMs = 8000) {
     let done = false
     const child = spawn(py.cmd, [...py.pre, script, ...args], {
       cwd: path.dirname(script),
-      // 同 runBrowserctl:不注入 PYTHONUTF8(见其注释,2026-11-09 已撤)。
+      // 同 runBrowserctl:不注入 PYTHONUTF8(见其注释,2026-11-09 已撤);探活窗口同注入。
       stdio: 'ignore',
       detached: true,
       creationflags,
+      env: spawnEnv(),
     })
     const timer = setTimeout(() => {
       if (done) return
@@ -324,10 +336,62 @@ function waitTunnelReady(deadline) {
   })
 }
 
+// ── 公网租约探针(2026-12-03)────────────────────────────────────────────
+// 判「服务器注册表是否还指向本端口」:nginx /p/<port>/ 按端口查注册表后转发闸机。
+// 实测校准:活端口=401(闸机 2FA 认证墙);frpc 已死/已下线=502;注册表外的端口=403(空体)。
+// 返回 'alive' | 'broken' | 'unknown'(网络抽风时宁可复用也不乱换端口)。
+async function publicLeaseProbe(port) {
+  const p = Number(port) || 0
+  if (!(p > 0)) return 'broken'
+  let origin = 'https://remote.ymzcc.com'
+  try { origin = new URL(OFFICIAL_API_BASE).origin } catch { /* 用默认官方域名 */ }
+  try {
+    const r = await fetch(origin + '/p/' + p + '/', {
+      signal: AbortSignal.timeout(10000),
+      redirect: 'manual',
+      headers: { 'user-agent': 'browserctl-lease-probe' },
+    })
+    if (r.status === 200 || r.status === 401) return 'alive'
+    if (r.status === 403) {
+      // 闸机自己的拒绝页有 HTML 体;注册表/池外拒绝是空体(实测校准)
+      const body = await r.text().catch(() => '')
+      return body.length > 0 ? 'alive' : 'broken'
+    }
+    return 'broken'
+  } catch {
+    return 'unknown'
+  }
+}
+
+// ── 原端口复用(2026-12-03,治「每次重建换端口」)──────────────────────────
+// stop → start(不 claim)→ 等就绪 → 公网探针。租约还有效=端口完全不变
+// (公网链接/手机收藏稳定,也没有「新旧端口不一致」的中间态);探针判定租约
+// 已丢(502/403)→ 返回 null,由调用方走 claim 全新端口的既有流程。
+async function tryReuseLease() {
+  const result = runBrowserctl(['start'])
+  if (result.started === false) return null
+  const deadline = Date.now() + 100000
+  let fwd = false
+  let tunnel = tunnelReady()
+  while (Date.now() < deadline) {
+    fwd = await portOpen(gatePort())
+    if (fwd) {
+      tunnel = tunnelReady()
+      if (tunnel.ok) break
+    }
+    await new Promise(r => setTimeout(r, 600))
+  }
+  if (!fwd || !tunnel.ok) return null
+  const probe = await publicLeaseProbe(readState().remote_port)
+  if (probe === 'broken') return null
+  tunnelState.sessionTunnel = true
+  return { ok: true, started: true, forwarder: true, tunnel: tunnel.tunnel, reusedLease: true }
+}
+
 // 幂等建隧道(/browserctl/api/ensure 路由与「DSH 启动自动建隧道」共用)。
 // 本会话已建过隧道且闸机在跑(3080 通)→ 直接返回,绝不拆正在运行的隧道、绝不换端口。
-// 否则重建:官方模式先停旧 → 释放旧端口 → claim 全新随机端口 → 持久化 → 启动。
-// claim 失败会 throw,由调用方(路由发 503 / 自动建隧道打日志)处理。
+// 否则重建:官方模式**先试原端口复用**(租约还在就不换端口)→ 失败才停旧 → 释放旧端口
+// → claim 全新随机端口 → 持久化 → 启动。claim 失败会 throw,由调用方处理。
 async function buildTunnel() {
   // 核心目录没找到时立刻给明确原因(发布包漏带 browserctl.py / 从仓库根之外启动),
   // 不要走到后面 spawn 才失败。
@@ -343,7 +407,12 @@ async function buildTunnel() {
   }
   const sec = readSecrets()
   if (sec.server_mode === 'official' && sec.server_token) {
-    // 官方模式:停旧隧道 + 申请新端口 并行执行,总耗时 ≈ 最长一段(通常是 claim 的公网往返)。
+    // ① 原端口复用(2026-12-03):租约还有效时绝不换端口——公网链接/手机收藏全部稳定,
+    //    也消灭「重建期间端口不一致」的整段中间态(用户报:截图总拍在换端口中途)。
+    //    只有公网探针判定租约真丢了(502/403)才落到 ② 的 claim 全新端口流程。
+    const reused = await tryReuseLease()
+    if (reused) return reused
+    // ② 官方模式:停旧隧道 + 申请新端口 并行执行,总耗时 ≈ 最长一段(通常是 claim 的公网往返)。
     // 注意:绝不能在这里再并发发一个 /api/release-port —— claim-port 服务端内部已先释放
     // 旧端口再分配全新端口(原子完成,见 dsh-remote-server/src/app.js)。若 release 请求晚于
     // claim 到达服务端,会把刚 claim 到的新端口又从用户记录里删掉 → registry.json 缺该端口
@@ -387,8 +456,8 @@ async function buildTunnel() {
       return Array.isArray(s.elevated_leftovers) && s.elevated_leftovers.length > 0
     } catch { return false }
   })()
-  const fwdDeadlineMs = hasLeftovers ? 45000 : 40000
-  const tunnelDeadlineMs = hasLeftovers ? 60000 : 60000
+  const fwdDeadlineMs = hasLeftovers ? 90000 : 75000
+  const tunnelDeadlineMs = hasLeftovers ? 120000 : 100000
   // 解释器/脚本压根没起来(如找不到 Python)时立刻返回,不空等 15s;
   // 并且把 ok 置 false,让前端能弹出具体原因,而不是"点了没反应"。
   if (result.started === false) {
@@ -396,9 +465,10 @@ async function buildTunnel() {
   }
   // 轮询等待闸机就绪(正常 ~15s;有提权残留要等 UAC 时放宽到 ~45s),避免固定等待
   // 在冷启动/端口释放/锁等待/管理员清理时误报失败。
-  // 2026-12-02:普通冷启动也放宽到 40s——实测 DSH 刚启动、杀软扫描 + 首次 import 时
-  // 闸机绑端口要 31s,旧的 15s 会让 ensure 先回 503(用户看到"启动失败"),而闸机其实
-  // 正在正常起来。宁可多等几秒,也不要给出与实际不符的失败结论。
+  // 2026-12-03:普通冷启动放宽到 60s——实测杀软扫描 + 首次 import 时闸机绑端口要
+  // 45s,40s 会让 ensure 先回 503。⚠️ 官方模式下 ensure 失败重试的代价比普通失败
+  // 大得多:每一轮 ensure 都会 stop 掉上一轮刚拉起的 fwd/frpc 并重新 claim 端口,
+  // 重试 = 杀掉即将就绪的隧道从头再来。所以这里宁可等足,也不要提前判死。
   let fwd = false
   const deadline = Date.now() + fwdDeadlineMs
   while (Date.now() < deadline) {

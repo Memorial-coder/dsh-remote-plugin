@@ -186,9 +186,12 @@ function runAntivirusFix(timeoutMs = 180000) {
   }
   const avLog = path.join(path.dirname(SCRIPT_PATH), 'browserctl_antivirus.log')
   // 内层命令:elevated 的那个 powershell 负责跑脚本并把全部输出写进日志。
-  // ⚠️ 用 `Out-File -Encoding utf8` 而不是 `*>`:PowerShell 5.1 的 `>`/`*>` 默认写
-  // UTF-16LE,Node 按 utf8 读会得到全是 \0 的乱码(2026-12-02 自测踩到)。
-  const inner = '& ' + _psQuote(avScript) + ' -NoPause 2>&1 | Out-File -FilePath '
+  // 两个坑(2026-12-03 自测):
+  //   ① fix-antivirus.ps1 全程用 Write-Host(信息流 6),`2>&1` 在 PS 5.1 里**不包含**
+  //      信息流 → 日志是空的;必须用 `*>&1` 把全部流并进成功流再交给 Out-File。
+  //   ② PS 5.1 的 `>`/`*>` 直接重定向默认写 UTF-16LE,Node 按 utf8 读全是 \0;
+  //      所以必须是「先 *>&1 合流、再 Out-File -Encoding utf8」两步。
+  const inner = '& ' + _psQuote(avScript) + ' -NoPause *>&1 | Out-File -FilePath '
     + _psQuote(avLog) + ' -Encoding utf8'
   const b64 = Buffer.from(inner, 'utf16le').toString('base64')
   const cmd = "$ErrorActionPreference='Stop'; try { "

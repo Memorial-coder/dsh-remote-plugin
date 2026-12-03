@@ -4961,7 +4961,7 @@ function runAntivirusFix(timeoutMs = 18e4) {
     return Promise.resolve({ ok: false, error: "fix-antivirus.ps1 \u4E0D\u5B58\u5728: " + avScript });
   }
   const avLog = path2.join(path2.dirname(SCRIPT_PATH), "browserctl_antivirus.log");
-  const inner = "& " + _psQuote(avScript) + " -NoPause 2>&1 | Out-File -FilePath " + _psQuote(avLog) + " -Encoding utf8";
+  const inner = "& " + _psQuote(avScript) + " -NoPause *>&1 | Out-File -FilePath " + _psQuote(avLog) + " -Encoding utf8";
   const b64 = Buffer.from(inner, "utf16le").toString("base64");
   const cmd = "$ErrorActionPreference='Stop'; try { $p = Start-Process -FilePath " + _psQuote("powershell.exe") + " -ArgumentList @(" + ["-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", b64].map(_psQuote).join(",") + ") -WorkingDirectory " + _psQuote(path2.dirname(avScript)) + " -Verb RunAs -WindowStyle Hidden -PassThru; Write-Output ('FIX_PID=' + $p.Id); $p.WaitForExit(); Write-Output ('FIX_EXIT=' + $p.ExitCode) } catch { Write-Output ('ELEVATE_ERROR=' + $_.Exception.Message); exit 3 }";
   return new Promise((resolve) => {
@@ -5287,6 +5287,9 @@ function startLogTail(n = 25) {
     return "";
   }
 }
+function spawnEnv() {
+  return process.platform === "win32" ? { ...process.env, BC_FWD_PROBE_SEC: "75" } : process.env;
+}
 function runBrowserctl(args) {
   const script = SCRIPT_PATH;
   if (!existsSync3(script)) {
@@ -5301,7 +5304,8 @@ function runBrowserctl(args) {
     // 有 fd 就把子进程输出落盘(失败原因可回读);拿不到 fd 才退回忽略
     stdio: fd === null ? "ignore" : ["ignore", fd, fd],
     detached: true,
-    creationflags
+    creationflags,
+    env: spawnEnv()
   });
   if (fd !== null) {
     try {
@@ -5330,10 +5334,11 @@ function runBrowserctlAsync(args, timeoutMs = 8e3) {
     let done = false;
     const child = spawn3(py.cmd, [...py.pre, script, ...args], {
       cwd: path3.dirname(script),
-      // 同 runBrowserctl:不注入 PYTHONUTF8(见其注释,2026-11-09 已撤)。
+      // 同 runBrowserctl:不注入 PYTHONUTF8(见其注释,2026-11-09 已撤);探活窗口同注入。
       stdio: "ignore",
       detached: true,
-      creationflags
+      creationflags,
+      env: spawnEnv()
     });
     const timer = setTimeout(() => {
       if (done) return;
@@ -5403,6 +5408,50 @@ function waitTunnelReady(deadline) {
     tick();
   });
 }
+async function publicLeaseProbe(port) {
+  const p = Number(port) || 0;
+  if (!(p > 0)) return "broken";
+  let origin = "https://remote.ymzcc.com";
+  try {
+    origin = new URL(OFFICIAL_API_BASE).origin;
+  } catch {
+  }
+  try {
+    const r = await fetch(origin + "/p/" + p + "/", {
+      signal: AbortSignal.timeout(1e4),
+      redirect: "manual",
+      headers: { "user-agent": "browserctl-lease-probe" }
+    });
+    if (r.status === 200 || r.status === 401) return "alive";
+    if (r.status === 403) {
+      const body = await r.text().catch(() => "");
+      return body.length > 0 ? "alive" : "broken";
+    }
+    return "broken";
+  } catch {
+    return "unknown";
+  }
+}
+async function tryReuseLease() {
+  const result = runBrowserctl(["start"]);
+  if (result.started === false) return null;
+  const deadline = Date.now() + 1e5;
+  let fwd = false;
+  let tunnel = tunnelReady();
+  while (Date.now() < deadline) {
+    fwd = await portOpen(gatePort());
+    if (fwd) {
+      tunnel = tunnelReady();
+      if (tunnel.ok) break;
+    }
+    await new Promise((r) => setTimeout(r, 600));
+  }
+  if (!fwd || !tunnel.ok) return null;
+  const probe = await publicLeaseProbe(readState().remote_port);
+  if (probe === "broken") return null;
+  tunnelState.sessionTunnel = true;
+  return { ok: true, started: true, forwarder: true, tunnel: tunnel.tunnel, reusedLease: true };
+}
 async function buildTunnel() {
   if (!ROOT) return { ok: false, started: false, forwarder: false, error: coreNotFoundError() };
   const startedAt = Date.now();
@@ -5415,6 +5464,8 @@ async function buildTunnel() {
   }
   const sec = readSecrets();
   if (sec.server_mode === "official" && sec.server_token) {
+    const reused = await tryReuseLease();
+    if (reused) return reused;
     const claimTask = fetch(OFFICIAL_API_BASE + "/api/claim-port", {
       method: "POST",
       headers: { authorization: "Bearer " + sec.server_token },
@@ -5450,8 +5501,8 @@ async function buildTunnel() {
       return false;
     }
   })();
-  const fwdDeadlineMs = hasLeftovers ? 45e3 : 4e4;
-  const tunnelDeadlineMs = hasLeftovers ? 6e4 : 6e4;
+  const fwdDeadlineMs = hasLeftovers ? 9e4 : 75e3;
+  const tunnelDeadlineMs = hasLeftovers ? 12e4 : 1e5;
   if (result.started === false) {
     return { ok: false, ...result, forwarder: false };
   }
@@ -5837,12 +5888,39 @@ var fixAv = async (req, res, url) => {
   sendJson(res, r.ok ? 200 : r.canceled ? 409 : 500, r);
   return;
 };
+var repairTunnel = async (req, res, url) => {
+  const result = runBrowserctl(["start"]);
+  if (result.started === false) {
+    sendJson(res, 503, { ok: false, error: result.error || "\u65E0\u6CD5\u542F\u52A8 browserctl.py", tunnel: tunnelReady().tunnel });
+    return;
+  }
+  const deadline = Date.now() + 1e5;
+  let fwd = false;
+  let tunnel = tunnelReady();
+  while (Date.now() < deadline) {
+    fwd = await portOpen(gatePort());
+    if (fwd) {
+      tunnel = tunnelReady();
+      if (tunnel.ok) break;
+    }
+    await new Promise((r) => setTimeout(r, 600));
+  }
+  const ok = !!(fwd && tunnel.ok);
+  sendJson(res, ok ? 200 : 503, {
+    ok,
+    forwarder: fwd,
+    error: ok ? "" : tunnel.error || (fwd ? "frp \u96A7\u9053\u672A\u5C31\u7EEA" : "\u672C\u673A\u95F8\u673A\u672A\u5C31\u7EEA"),
+    tunnel: tunnel.tunnel
+  });
+  return;
+};
 var ROUTES = {
   "/browserctl/api/ensure": ensure,
   "/browserctl/api/status": status,
   "/browserctl/api/stop": stop,
   "/browserctl/api/elevate": elevate,
   "/browserctl/api/fix-av": fixAv,
+  "/browserctl/api/repair-tunnel": repairTunnel,
   "/browserctl/api/qr": qr,
   "/browserctl/api/link": link
 };
@@ -7384,32 +7462,40 @@ function apply(ctx, config2 = {}) {
   ctx.effect(() => {
     return () => {
       try {
-        const sec = readSecrets();
-        if (sec.server_mode === "official" && sec.server_token) {
-          fetch(OFFICIAL_API_BASE + "/api/release-port", {
-            method: "POST",
-            headers: { authorization: "Bearer " + sec.server_token },
-            signal: AbortSignal.timeout(2e3)
-          }).catch(() => {
-          });
-        }
-        try {
-          const py = resolvePython();
-          if (py.missing) throw new Error("no python");
-          const stopper = spawn7(py.cmd, [...py.pre, SCRIPT_PATH, "stop"], {
-            cwd: path8.dirname(SCRIPT_PATH),
-            stdio: "ignore",
-            detached: true,
-            windowsHide: true,
-            // CREATE_BREAKAWAY_FROM_JOB | CREATE_NO_WINDOW:跳出作业对象不被连坐杀,
-            // 且不弹 CMD 窗口
-            creationflags: process.platform === "win32" ? 16777216 | 134217728 : 0
-          });
-          stopper.on("error", () => {
-          });
-          stopper.unref();
-        } catch (e) {
-        }
+        const py = resolvePython();
+        if (py.missing) return;
+        const guard = [
+          "import os, subprocess, sys, time",
+          "pid = " + Number(process.pid),
+          "time.sleep(12)",
+          "alive = False",
+          "try:",
+          '    if os.name == "nt":',
+          '        out = subprocess.run(["tasklist", "/FI", "PID eq %d" % pid], capture_output=True, text=True, timeout=20).stdout',
+          '        alive = (str(pid) in (out or ""))',
+          "    else:",
+          "        os.kill(pid, 0)",
+          "        alive = True",
+          "except Exception:",
+          "    alive = True   # \u5224\u522B\u4E0D\u4E86 \u2192 \u5B81\u53EF\u6F0F\u505C,\u7EDD\u4E0D\u8BEF\u6740",
+          "if alive:",
+          "    sys.exit(0)",
+          "subprocess.Popen([sys.executable, " + JSON.stringify(String(SCRIPT_PATH)) + ', "stop"],',
+          "    cwd=" + JSON.stringify(String(path8.dirname(SCRIPT_PATH))) + ",",
+          '    creationflags=(0x00000008 | 0x00000200 | 0x01000000 | 0x08000000) if os.name == "nt" else 0)'
+        ].join("\n");
+        const stopper = spawn7(py.cmd, [...py.pre, "-c", guard], {
+          cwd: path8.dirname(SCRIPT_PATH),
+          stdio: "ignore",
+          detached: true,
+          windowsHide: true,
+          // DETACHED | NEW_PROCESS_GROUP | BREAKAWAY | NO_WINDOW:guard 必须能活过
+          // host 进程死亡(真退出时它要在 12s 后替我们收尾)
+          creationflags: process.platform === "win32" ? 8 | 512 | 16777216 | 134217728 : 0
+        });
+        stopper.on("error", () => {
+        });
+        stopper.unref();
       } catch (e) {
       }
     };

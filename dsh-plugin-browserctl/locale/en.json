@@ -434,6 +434,8 @@
     "wpBoundHint": "{n} account(s) can open this device without verification",
     "wpHint": "When on, a signed-in web account that passed two-factor auth can tap Connect in the account center to open this device. The first connection still needs your approval here; every connection sends a notification.",
     "wpLoadFail": "Failed to load web pairing status",
-    "wpActionFail": "Action failed, please retry"
+    "wpActionFail": "Action failed, please retry",
+    "wpNone": "No pending requests",
+    "pairSegWeb": "Web pair"
   }
 }
