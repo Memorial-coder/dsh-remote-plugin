@@ -1,4 +1,4 @@
-name: Release
+﻿name: Release
 
 # 公开镜像仓库:push main / 打 v* 标签 / 手动 dispatch → 自动判定发版、自动 bump、构建、
 # 冒烟、打包「自包含插件包」并发布 GitHub Release(带更新介绍)。
@@ -210,7 +210,20 @@ jobs:
         if: steps.decide.outputs.mode != 'skip'
         working-directory: dsh-plugin-browserctl
         run: npm run build
-
+      # bump 改了版本号 → build.mjs 会把它 define 进 lib;旧流程只提交
+      # package.json+lock,不提交重建后的 lib → 下一班 CI 的 check-lib-version
+      # 第一步就红(2026-12-03 实录:1.0.91 / 1.0.92 两次 bump 都因此 CI 失败)。
+      - name: Commit rebuilt lib after bump
+        if: steps.decide.outputs.mode != 'skip' && steps.bump.outputs.committed == 'true'
+        run: |
+          set -euo pipefail
+          if git diff --quiet -- dsh-plugin-browserctl/lib; then
+            echo "lib 与 bump 前一致,无需提交"
+            exit 0
+          fi
+          git add dsh-plugin-browserctl/lib
+          git commit -m "chore(release): rebuild lib $(node -p "require('./dsh-plugin-browserctl/package.json').version")"
+          echo "已提交重建后的 lib(随后与 bump 一起推回 main)"
       - name: Test (smoke + layout)
         if: steps.decide.outputs.mode != 'skip'
         working-directory: dsh-plugin-browserctl
