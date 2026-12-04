@@ -4276,32 +4276,50 @@ _PDFJS_DIR = PWA_DIR / "pdfjs"   # 内嵌 pdf.js(legacy build,插件离线自带
 _PDFJS_MIME = {
     "pdf.min.mjs": "text/javascript; charset=utf-8",
     "pdf.worker.min.mjs": "text/javascript; charset=utf-8",
+    "polyfill.js": "text/javascript; charset=utf-8",
 }
 _PDFVIEW_HTML = r"""<!doctype html>
 <html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>PDF 预览</title>
+<title>预览</title>
 <style>
 html,body{margin:0;height:100%;background:#1a1a1e;color:#e8e8ec;font-family:system-ui,-apple-system,'Segoe UI',Roboto,'PingFang SC','Microsoft YaHei',sans-serif}
 #vp{position:absolute;inset:0;overflow:auto;-webkit-overflow-scrolling:touch}
-#vp .pg{margin:10px auto;box-shadow:0 3px 14px rgba(0,0,0,.5);background:#fff;border-radius:3px;width:480px}
-#vp canvas{display:block;border-radius:3px}
-#load{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#9a9aa4;font-size:13px}
-#err{position:absolute;inset:0;display:none;align-items:center;justify-content:center;flex-direction:column;gap:12px;color:#9a9aa4;font-size:13px;text-align:center;padding:20px}
-#pill{position:fixed;left:50%;bottom:calc(14px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);display:flex;align-items:center;gap:2px;background:rgba(28,28,32,.92);border:1px solid rgba(255,255,255,.12);border-radius:12px;padding:3px;box-shadow:0 6px 22px rgba(0,0,0,.35);z-index:3}
-#pill button{border:0;background:none;color:#fff;font-size:13px;font-weight:600;height:30px;min-width:32px;border-radius:9px;cursor:pointer;font-family:inherit;display:flex;align-items:center;justify-content:center;gap:3px}
-#pill button:active{background:rgba(255,255,255,.14)}
-#zmenu{position:fixed;left:50%;bottom:calc(56px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:rgba(28,28,32,.97);border:1px solid rgba(255,255,255,.12);border-radius:12px;padding:4px;display:none;z-index:4;box-shadow:0 8px 26px rgba(0,0,0,.4)}
+/* —— 缩放胶囊（对齐 primitives/ZoomControls）—— */
+#pill{position:fixed;left:50%;bottom:calc(14px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);display:flex;align-items:center;gap:2px;padding:4px 6px;border:.5px solid rgba(255,255,255,.16);border-radius:16px;background:rgba(35,35,36,.97);color:#f1f2f4;font-size:12px;line-height:18px;box-shadow:0 8px 24px rgba(0,0,0,.37),0 2px 5px rgba(0,0,0,.21);z-index:6}
+#pill button{border:0;background:none;color:inherit;font-size:14px;font-weight:600;height:28px;min-width:28px;border-radius:9px;cursor:pointer;font-family:inherit;display:flex;align-items:center;justify-content:center;gap:2px}
+#pill button:disabled{opacity:.4}
+#pill button:active{background:rgba(255,255,255,.12)}
+#pill .percent{display:inline-flex;align-items:center;justify-content:center;gap:2px;min-width:58px;padding:0 6px;font-variant-numeric:tabular-nums}
+#pill .percent i{font-style:normal;font-size:9px;opacity:.7}
+#zmenu{position:fixed;left:50%;bottom:calc(52px + env(safe-area-inset-bottom,0px));transform:translateX(-50%);background:rgba(35,35,36,.97);border:.5px solid rgba(255,255,255,.16);border-radius:16px;padding:4px;display:none;z-index:7;box-shadow:0 8px 24px rgba(0,0,0,.37);min-width:112px}
 #zmenu.open{display:block}
-#zmenu button{display:block;width:130px;text-align:left;border:0;background:none;color:#fff;font-size:12.5px;padding:9px 12px;border-radius:8px;cursor:pointer;font-family:inherit}
-#zmenu button:active{background:rgba(255,255,255,.12)}
+#zmenu button{display:block;width:100%;text-align:left;border:0;background:none;color:#f1f2f4;font-size:12.5px;padding:8px 12px;border-radius:8px;cursor:pointer;font-family:inherit}
+#zmenu button.sel{color:#7cabf8;font-weight:600}
+#zmenu hr{border:0;border-top:.5px solid rgba(255,255,255,.12);margin:4px 0}
+/* —— 文本页（行号 + 续读）—— */
+.textbody{position:relative;min-height:100%;padding:10px 0 24px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,'PingFang SC','Microsoft YaHei',monospace;font-size:12px;line-height:1.6;color:#e8e8ec;white-space:pre;overflow-anchor:none}
+.textbody.wrap{white-space:pre-wrap;word-break:break-word}
+.textbody .ln{display:inline-block;width:52px;padding-right:12px;text-align:right;color:rgba(232,232,236,.38);user-select:none;vertical-align:top}
+.more{display:block;margin:8px auto 18px;height:32px;padding:0 18px;border:.5px solid rgba(255,255,255,.2);border-radius:12px;background:rgba(53,54,56,.9);color:#e8e8ec;font-size:12.5px;cursor:pointer;font-family:inherit}
+.status{display:flex;gap:8px;align-items:center;padding:12px;color:#9a9aa4;font-size:13px}
+.status button{height:32px;padding:0 14px;border:.5px solid rgba(255,255,255,.2);border-radius:12px;background:none;color:#e8e8ec;font-size:12.5px;cursor:pointer;font-family:inherit}
+/* —— 图片 —— */
+.imgwrap{position:absolute;inset:0;overflow:auto;touch-action:none}
+.imgwrap img{transform-origin:0 0;user-select:none;-webkit-user-drag:none}
+/* —— 布局模式（对齐 ZoomViewport.module.css）—— */
+.frame[data-zoom-mode="fit-width"] .surface{width:min(var(--zw),100%)}
+.frame[data-zoom-mode="fixed"] .surface{width:calc(var(--zw) * var(--zoom))}
+.surface{margin:0 auto}
+@media (hover:none),(pointer:coarse){#pill{opacity:1}}
 </style></head>
 <body>
 <div id="vp"></div>
-<div id="load">正在加载 PDF…</div>
-<div id="err"></div>
-<div id="pill"><button id="zo">&minus;</button><button id="zm"><span id="zv">100%</span> <i style="font-style:normal;font-size:9px;opacity:.7">&#9662;</i></button><button id="zi">+</button></div>
+<div id="pill"><button id="zo" aria-label="缩小">&minus;</button><button id="zm" aria-label="缩放"><span id="zv">100%</span> <i style="font-style:normal;font-size:9px;opacity:.7">&#9662;</i></button><button id="zi" aria-label="放大">+</button></div>
 <div id="zmenu"></div>
+<div id="load" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#9a9aa4;font-size:13px">正在加载…</div>
+<div id="err" style="position:absolute;inset:0;display:none;align-items:center;justify-content:center;flex-direction:column;gap:12px;color:#9a9aa4;font-size:13px;text-align:center;padding:20px"></div>
+<script type="module" src="pdfjs/polyfill.js"></script>
 <script type="module">
 const PATH = __PATH__;
 const DZ = {min:0.25, max:4, step:0.25, presets:[0.25,0.5,1,1.5,2]};
@@ -4310,150 +4328,136 @@ const load = document.getElementById('load');
 const err = document.getElementById('err');
 const zv = document.getElementById('zv');
 const zmenu = document.getElementById('zmenu');
-let pdf = null, scale = 1, fitScale = 1;
-const rendered = new Set(), busy = new Set(), baseDims = {};
-let renderSeq = 0;
-function showErr(m){
-  load.style.display = 'none';
-  err.style.display = 'flex';
-  err.innerHTML = '<div></div>';
-  err.firstChild.textContent = m;
-  const b = document.createElement('button');
-  b.textContent = '重试';
-  b.style.cssText = 'border:0;background:rgba(255,255,255,.14);color:#fff;border-radius:8px;height:34px;padding:0 16px;font-size:13px';
-  b.addEventListener('click', function(){ location.reload(); });
-  err.appendChild(b);
-}
-function dzStep(z, d){
-  const step = d === -1 ? Math.ceil(z / DZ.step - 1e-9) - 1 : Math.floor(z / DZ.step + 1e-9) + 1;
-  return Math.min(DZ.max, Math.max(DZ.min, step * DZ.step));
-}
-function applyScale(next){
-  scale = Math.min(DZ.max, Math.max(DZ.min, next));
-  if (!(scale > 0) || !pdf) return;
-  renderSeq++; rendered.clear(); busy.clear();
-  const span = Math.max(1, vp.scrollHeight - vp.clientHeight);
-  const keep = span > 0 ? vp.scrollTop / span : 0;
-  vp.querySelectorAll('.pg').forEach(function(d){
-    const b = baseDims[d.dataset.p];
-    if (!b) return;
-    d.innerHTML = '';
-    d.style.width = Math.round(b.w * scale) + 'px';
-    const ph = document.createElement('div');
-    ph.style.paddingTop = (b.hr * 100) + '%';
-    d.appendChild(ph);
-  });
-  zv.textContent = Math.round(scale * 100) + '%';
-  requestAnimationFrame(function(){
-    vp.scrollTop = keep * Math.max(0, vp.scrollHeight - vp.clientHeight);
-  });
-}
-async function renderPage(i){
-  if (rendered.has(i) || busy.has(i)) return;
-  busy.add(i);
-  const mySeq = renderSeq;
-  try {
-    const page = await pdf.getPage(i);
-    if (mySeq !== renderSeq) { busy.delete(i); return; }
-    const v1 = page.getViewport({scale: 1});
-    const out = page.getViewport({scale: scale * (window.devicePixelRatio || 1)});
-    const canvas = document.createElement('canvas');
-    canvas.width = Math.floor(out.width);
-    canvas.height = Math.floor(out.height);
-    canvas.style.width = Math.floor(v1.width * scale) + 'px';
-    canvas.style.height = Math.floor(v1.height * scale) + 'px';
-    await page.render({canvasContext: canvas.getContext('2d'), viewport: out}).promise;
-    if (mySeq !== renderSeq) { busy.delete(i); return; }
-    const d = vp.querySelector('.pg[data-p="' + i + '"]');
-    if (d) { d.innerHTML = ''; d.appendChild(canvas); }
-    rendered.add(i);
-  } catch (e) { /* 单页失败不拖垮整体 */ }
-  busy.delete(i);
-}
+const EXT = (PATH.split('.').pop() || '').toLowerCase();
+const IMG = ['png','jpg','jpeg','webp','gif','bmp','avif','svg'];
+const KIND = IMG.includes(EXT) ? 'image' : (EXT === 'pdf' ? 'pdf' : 'text');
+const bridge = window.DshPreviewBridge || null;
+let zoom = 1, fitZoom = 1, mode = 'fit-width';
+let pdf = null, pdfPages = 0, rendered = new Set(), busy = new Set(), baseW = {};
+let renderSeq = 0, textPages = {}, textEof = false, textBusy = false, textLines = 0;
+function fail(m){ load.style.display='none'; err.style.display='flex'; err.textContent=m;
+  const b=document.createElement('button'); b.textContent='重试'; b.style.cssText='height:32px;padding:0 14px;border:.5px solid rgba(255,255,255,.2);border-radius:12px;background:none;color:#e8e8ec;font-size:12.5px;cursor:pointer;font-family:inherit';
+  b.addEventListener('click',()=>location.reload()); err.appendChild(b); }
+function fileUrl(){ const b = new URL('.', location); return b.href.replace(/pdfview\.html.*/,'').replace(/\/$/,'');
+  /* 不可达分支 */ }
+function bytesUrl(){ return new URL('../../file', location).href + '?path=' + encodeURIComponent(PATH); }
+function textUrl(page){ return new URL('../../files/text', location).href + '?path=' + encodeURIComponent(PATH) + '&page=' + page; }
+/* —— 缩放胶囊 —— */
+function stepped(z,d){ const step = d===-1 ? Math.ceil(z/DZ.step-1e-9)-1 : Math.floor(z/DZ.step+1e-9)+1;
+  return Math.min(DZ.max, Math.max(DZ.min, step*DZ.step)); }
+function setZoom(next){ next = Math.min(DZ.max, Math.max(DZ.min, next)); zoom = next;
+  zv.textContent = Math.round(next*100)+'%';
+  const f = document.querySelector('.frame'); if (f) f.style.setProperty('--zoom', String(next)); }
+document.getElementById('zi').addEventListener('click',()=>setZoom(stepped(zoom,1)));
+document.getElementById('zo').addEventListener('click',()=>setZoom(stepped(zoom,-1)));
+document.getElementById('zm').addEventListener('click',()=>{ if(zmenu.classList.contains('open')){zmenu.classList.remove('open');return;}
+  let h='<button data-z="fit"'+(mode==='fit-width'?' class="sel"':'')+'>适应宽度</button><hr>';
+  DZ.presets.forEach(v=>{ h+='<button data-z="'+v+'"'+(mode==='fixed'&&Math.abs(zoom-v)<1e-9?' class="sel"':'')+'>'+Math.round(v*100)+'%</button>'; });
+  zmenu.innerHTML=h; zmenu.classList.add('open'); });
+zmenu.addEventListener('click',e=>{ const b=e.target.closest('button'); if(!b) return; zmenu.classList.remove('open');
+  const v=b.getAttribute('data-z'); if(v==='fit'){ mode='fit-width'; applyFit(); } else { mode='fixed'; setZoom(parseFloat(v)); } });
+/* —— 渲染器分派 —— */
 try {
+  if (KIND === 'image') renderImage();
+  else if (KIND === 'pdf') await renderPdf();
+  else await renderText();
+} catch (e) { fail('加载失败：' + (e && e.message || e)); }
+async function renderImage(){
+  load.style.display='none';
+  vp.innerHTML='<div class="frame imgwrap" data-zoom-mode="fit-width"><div class="surface" style="width:min(var(--zw),100%)"><img alt=""></div></div>';
+  const img = vp.querySelector('img');
+  img.onload = ()=>{ fitZoom = Math.min(1, Math.max(1,(vp.clientWidth-24)) / (img.naturalWidth||1));
+    zoom = fitZoom; zv.textContent = Math.round(zoom*100)+'%';
+    vp.querySelector('.frame').style.setProperty('--zw', (img.naturalWidth||0)+'px');
+    vp.querySelector('.frame').style.setProperty('--zoom', String(zoom));
+    img.style.width = Math.round((img.naturalWidth||0)*zoom)+'px'; img.style.height='auto'; };
+  img.onerror = ()=>fail('图片加载失败');
+  img.src = bytesUrl();
+}
+async function renderText(){
+  const body = document.createElement('div'); body.className='textbody wrap';
+  vp.appendChild(body); vp.style.overflow='auto';
+  async function pull(page){
+    if (textBusy) return; textBusy = true;
+    try {
+      const r = await fetch(textUrl(page), {cache:'no-store'});
+      const j = await r.json();
+      if (!j.ok) throw new Error(j.error || '读取失败');
+      if (j.binary) { fail('二进制文件不支持预览，请用下载'); return; }
+      for (const line of (j.lines||[])) { textLines++;
+        const row = document.createElement('div');
+        const n = document.createElement('span'); n.className='ln'; n.textContent = textLines;
+        row.appendChild(n); row.appendChild(document.createTextNode(line || ''));
+        body.appendChild(row); }
+      textEof = j.eof;
+      if (!textEof) { const m=document.createElement('button'); m.className='more'; m.textContent='加载更多';
+        m.addEventListener('click',()=>{ m.remove(); pull(page+1); }); body.appendChild(m); }
+    } catch (e) { fail('读取失败：' + (e && e.message || e)); }
+    finally { textBusy = false; }
+  }
+  load.style.display='none'; await pull(1);
+}
+async function renderPdf(){
   const base = new URL('.', location).href;
   const pdfjs = await import(base + 'pdfjs/pdf.min.mjs');
   pdfjs.GlobalWorkerOptions.workerSrc = base + 'pdfjs/pdf.worker.min.mjs';
-  const furl = new URL('../../file', location).href + '?path=' + encodeURIComponent(PATH);
-  const buf = await (await fetch(furl, {cache: 'no-store'})).arrayBuffer();
+  const buf = await (await fetch(bytesUrl(), {cache:'no-store'})).arrayBuffer();
   pdf = await pdfjs.getDocument({data: buf}).promise;
-  load.style.display = 'none';
-  const p0 = await pdf.getPage(1);
-  const v0 = p0.getViewport({scale: 1});
-  fitScale = Math.min(2, Math.max(0.2, (vp.clientWidth - 24) / v0.width));
-  scale = fitScale;
-  const total = pdf.numPages;
-  const list = [];
-  for (let i = 1; i <= Math.min(total, 300); i++) list.push(i);
-  list.forEach(function(i){
-    baseDims[i] = {w: v0.width, hr: v0.height / v0.width};
-    const d = document.createElement('div');
-    d.className = 'pg'; d.dataset.p = i;
-    d.style.width = Math.round(v0.width * scale) + 'px';
-    const ph = document.createElement('div');
-    ph.style.paddingTop = (v0.height / v0.width * 100) + '%';
-    d.appendChild(ph);
-    vp.appendChild(d);
-  });
-  if (total > 300) {
-    const n = document.createElement('div');
-    n.style.cssText = 'padding:14px;text-align:center;color:#9a9aa4;font-size:12px';
-    n.textContent = '仅渲染前 300 页（共 ' + total + ' 页）';
-    vp.appendChild(n);
+  pdfPages = pdf.numPages; load.style.display='none';
+  const p0 = await pdf.getPage(1); const v0 = p0.getViewport({scale:1});
+  fitZoom = Math.min(1, Math.max(1,(vp.clientWidth-24)) / v0.width);
+  zoom = fitZoom;
+  const frame = document.createElement('div'); frame.className='frame'; frame.setAttribute('data-zoom-mode','fit-width');
+  frame.style.setProperty('--zw', v0.width+'px'); frame.style.setProperty('--zoom', String(zoom));
+  const body = document.createElement('div'); body.style.cssText='display:flex;flex-direction:column;gap:12px;padding:12px;background:#202126';
+  frame.appendChild(body); vp.appendChild(frame);
+  for (let i=1;i<=Math.min(pdfPages,300);i++){
+    const pg = document.createElement('div'); pg.style.cssText='width:100%;position:relative';
+    const ph = document.createElement('div'); ph.style.cssText='width:100%;aspect-ratio:'+(v0.width/v0.height)+';background:rgba(255,255,255,.05)';
+    pg.appendChild(ph); body.appendChild(pg);
+    lazy(pg, i, ph);
   }
-  zv.textContent = Math.round(scale * 100) + '%';
-  const io = new IntersectionObserver(function(es){
-    es.forEach(function(en){
-      if (en.isIntersecting) renderPage(parseInt(en.target.dataset.p, 10));
-    });
-  }, {root: vp, rootMargin: '600px 0px'});
-  list.forEach(function(i){
-    const d = vp.querySelector('.pg[data-p="' + i + '"]');
-    if (d) io.observe(d);
-  });
-  document.getElementById('zi').addEventListener('click', function(){ applyScale(dzStep(scale, 1)); });
-  document.getElementById('zo').addEventListener('click', function(){ applyScale(dzStep(scale, -1)); });
-  const zm = document.getElementById('zm');
-  zm.addEventListener('click', function(){
-    if (zmenu.classList.contains('open')) { zmenu.classList.remove('open'); return; }
-    let h = '<button data-z="fit">适应宽度</button>';
-    DZ.presets.forEach(function(v){ h += '<button data-z="' + v + '">' + Math.round(v * 100) + '%</button>'; });
-    zmenu.innerHTML = h;
-    zmenu.classList.add('open');
-  });
-  zmenu.addEventListener('click', function(e){
-    const b = e.target.closest('button');
-    if (!b) return;
-    zmenu.classList.remove('open');
-    const v = b.getAttribute('data-z');
-    applyScale(v === 'fit' ? fitScale : parseFloat(v));
-  });
-  let pinch = null;
-  vp.addEventListener('touchstart', function(e){
-    if (e.touches.length === 2) {
-      const dx = e.touches[0].clientX - e.touches[1].clientX;
-      const dy = e.touches[0].clientY - e.touches[1].clientY;
-      pinch = {d0: Math.sqrt(dx * dx + dy * dy) || 1, s0: scale};
-      e.preventDefault();
-    }
-  }, {passive: false});
-  vp.addEventListener('touchmove', function(e){
-    if (pinch && e.touches.length === 2) {
-      const dx = e.touches[0].clientX - e.touches[1].clientX;
-      const dy = e.touches[0].clientY - e.touches[1].clientY;
-      const d = Math.sqrt(dx * dx + dy * dy) || 1;
-      const next = Math.min(DZ.max, Math.max(DZ.min, pinch.s0 * d / pinch.d0));
-      if (Math.abs(next - scale) / scale > 0.06) applyScale(next);
-      e.preventDefault();
-    }
-  }, {passive: false});
-  vp.addEventListener('touchend', function(){
-    if (pinch) { applyScale(scale); pinch = null; }
-  }, {passive: true});
-} catch (e) {
-  showErr('PDF 加载失败：' + (e && e.message || e));
+  function lazy(pg, i, ph){
+    const io = new IntersectionObserver(es=>{
+      es.forEach(en=>{ if(en.isIntersecting){ io.disconnect(); draw(pg,i,ph); } });
+    },{root:vp, rootMargin:'100% 0px'});
+    io.observe(pg);
+  }
+  async function draw(pg,i,ph){
+    if (rendered.has(i) || busy.has(i)) return; busy.add(i);
+    const mySeq = renderSeq;
+    try {
+      const page = await pdf.getPage(i);
+      const out = page.getViewport({scale: zoom * (window.devicePixelRatio||1)});
+      const buf = document.createElement('canvas');
+      buf.width = Math.floor(out.width); buf.height = Math.floor(out.height);
+      await page.render({canvasContext: buf.getContext('2d'), viewport: out}).promise;
+      if (mySeq !== renderSeq) { busy.delete(i); return; }
+      const c = document.createElement('canvas');
+      c.width = buf.width; c.height = buf.height;
+      c.style.cssText = 'display:block;width:100%;max-width:none;height:auto;margin:0 auto;box-shadow:0 3px 14px rgba(0,0,0,.5);border-radius:3px';
+      c.getContext('2d').drawImage(buf,0,0);
+      pg.innerHTML=''; pg.appendChild(c); rendered.add(i);
+    } catch (e2) { /* 单页失败不拖垮整体 */ }
+    busy.delete(i);
+  }
+  /* 缩放后重绘可见页 */
+  const obs = new MutationObserver(()=>{});
+  document.getElementById('zi').addEventListener('click',()=>{ renderSeq++; rendered.clear();
+    vp.querySelectorAll('.frame canvas').forEach(c=>{ const pg=c.parentElement; const i=parseInt(pg.getAttribute('data-p')||'0',10);
+      if(i>=1){ pg.innerHTML=''; /* 触发重绘 */ } });
+    /* 简化：缩放后整体重绘可见范围 */
+    redrawAll(); });
+  document.getElementById('zo').addEventListener('click',()=>{ renderSeq++; rendered.clear(); redrawAll(); });
+  function redrawAll(){
+    const pgs = vp.querySelectorAll('body > .frame > div > div');
+    pgs.forEach((pg,idx)=>{ const i=idx+1; if(i<=pdfPages){ pg.innerHTML=''; lazy(pg,i,pg.firstChild); } });
+  }
 }
+/* —— 缩放应用（CSS 变量驱动，fit/fixed 两种模式）—— */
+function applyFit(){ const f=vp.querySelector('.frame'); if(f){ f.setAttribute('data-zoom-mode','fit-width'); } }
 </script></body></html>"""
+
 
 
 def _download_denied(path):
