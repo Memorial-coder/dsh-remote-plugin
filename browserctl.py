@@ -3305,6 +3305,52 @@ else start();
 })();"""
 _FILE_DL_TAG = b'<script>' + _FILE_DL_JS.encode('utf-8') + b'</script>'
 
+# ---- WebSocket 票据保鲜（2026-12-03）----
+# 现象：手机 App 后台超过 3 分钟回来，面板一直「重新连接中」，只有整页重载能好。
+# 根因：bc-ws 票据只有 180s，而 Chromium 不处理 WebSocket 握手响应里的
+# Set-Cookie（101/403 都一样，实测）；DSH 页面内的重连只开 WS 不发 HTTP，于是
+# 每次握手都被闸机 403（65 字节「缺少有效设备票据」），永远拿不到新票。
+# 修法：检测到 DSH 连接指示器（button[data-phase]）存在时，用普通 fetch 调
+# /browserctl-gate/ws-ticket 换票；换到后 DSH 自己的下一次退避重试即可连上。
+# 只在「断/重连中」每 15s 换一次，正常已连接时零请求。
+_WS_TICKET_KEEPER_JS = r"""
+(function(){
+  try{
+    var last = 0, busy = false;
+    function rootPath(){
+      var s = location.pathname.split('/');
+      for (var i = 0; i < s.length - 1; i++){
+        if (s[i] === 'p' && s[i + 1]) return s.slice(0, i + 2).join('/') + '/';
+      }
+      return '/';
+    }
+    function stuck(){
+      try { return !!document.querySelector('button[data-phase]'); } catch (e) { return false; }
+    }
+    function refresh(){
+      var now = Date.now();
+      if (busy || now - last < 15000) return;
+      busy = true; last = now;
+      var done = false;
+      function fin(){ if (done) return; done = true; busy = false; }
+      try {
+        fetch(rootPath() + 'browserctl-gate/ws-ticket',
+              {cache: 'no-store', credentials: 'same-origin'})
+          .then(fin, fin);
+      } catch (e) { fin(); }
+      setTimeout(fin, 4000);
+    }
+    window.__bcRefreshWsTicket = refresh;
+    function tick(){ if (stuck()) refresh(); }
+    setInterval(tick, 3000);
+    document.addEventListener('visibilitychange', function(){ if (!document.hidden) tick(); });
+    window.addEventListener('online', tick);
+    window.addEventListener('pageshow', tick);
+  }catch(e){}
+})();
+"""
+_WS_TICKET_KEEPER_TAG = b'<script>' + _WS_TICKET_KEEPER_JS.encode('utf-8') + b'</script>'
+
 # 会话有效期(C2):默认 30 天;运行时以 _gate_max_age() 为准(插件面板可配 1-365 天)。
 # 保留常量作为兜底默认值,勿在请求路径里直接引用。
 GATE_MAX_AGE = COOKIE_LIFETIME_DAYS * 86400
@@ -3407,7 +3453,27 @@ CLAIM_LIMIT = 30            # 每 IP 每 60s 最多 30 次 claim 尝试
 CLAIM_WINDOW = 60
 
 
+# gate_state mtime 缓存(2026-12-05,多端扫描批次⑨):面板/闸机热路径每请求对
+# gate_state() 调用 4-8 次,每次都是全量磁盘读+JSON 解析——扫描确认的最大 IO 热点。
+# 以 STATE 的 mtime_ns 为失效判据:任何写方(字段级原子写/看门狗/插件)落盘必换
+# mtime,下一次调用即重读,「开关每请求读盘即时生效」的语义不变(kb/30)。
+# 命中返回 deepcopy:调用方对返回 dict 的任何改动都不污染缓存(旧实现每次都是
+# 从磁盘新解析的独立 dict,不能因缓存引入跨请求串改)。deepcopy 几 KB dict 仍比
+# 磁盘读+json.loads 便宜一个量级。读失败(mtime=None)走原路不缓存。
+_state_cache = {"mt": None, "st": None}
+_state_cache_lock = threading.Lock()
+
+
 def gate_state():
+    import copy as _copymod
+    try:
+        mt = STATE.stat().st_mtime_ns
+    except OSError:
+        mt = None
+    if mt is not None:
+        with _state_cache_lock:
+            if _state_cache["mt"] == mt and _state_cache["st"] is not None:
+                return _copymod.deepcopy(_state_cache["st"])
     st = read_state()
     if not st.get("link_secret"):
         secret = _secrets.token_hex(16)
@@ -3415,6 +3481,10 @@ def gate_state():
         # 整份快照回写会覆盖并发写者的 frpc_pid/tunnel_ok 等字段。
         update_state(lambda s: {} if s.get("link_secret") else {**s, "link_secret": secret})
         st["link_secret"] = secret
+    if mt is not None:
+        with _state_cache_lock:
+            _state_cache["mt"] = mt
+            _state_cache["st"] = st
     return st
 
 
@@ -4307,6 +4377,17 @@ html,body{margin:0;height:100%;background:#1a1a1e;color:#e8e8ec;font-family:syst
 /* —— 图片 —— */
 .imgwrap{position:absolute;inset:0;overflow:auto;touch-action:none}
 .imgwrap img{transform-origin:0 0;user-select:none;-webkit-user-drag:none}
+/* —— 结构化文档(xlsx/csv/tsv/docx,2026-12-04)—— */
+.docwrap{position:absolute;inset:0;overflow:auto;-webkit-overflow-scrolling:touch;padding:12px}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 8px}
+.chip{border:.5px solid rgba(255,255,255,.2);background:rgba(53,54,56,.9);color:#e8e8ec;font-size:12px;line-height:18px;padding:5px 12px;border-radius:999px;cursor:pointer;font-family:inherit}
+.chip.on{background:#2f6feb;border-color:#2f6feb;color:#fff;font-weight:600}
+.tablescroll{overflow:auto;border:.5px solid rgba(255,255,255,.14);border-radius:10px;background:#202126;max-height:100%}
+table.grid{border-collapse:collapse;font-size:12px;line-height:1.5;min-width:100%}
+.grid th,.grid td{border:.5px solid rgba(255,255,255,.1);padding:5px 9px;text-align:left;vertical-align:top;white-space:nowrap;max-width:320px;overflow:hidden;text-overflow:ellipsis;color:#e8e8ec}
+.grid th{position:sticky;top:0;background:#2a2b30;font-weight:600;z-index:1}
+.docx .para{margin:0 0 10px;font-size:13.5px;line-height:1.75;color:#e8e8ec;word-break:break-word}
+.docnote{margin:10px 2px;color:#9a9aa4;font-size:12px}
 /* —— 布局模式（对齐 ZoomViewport.module.css）—— */
 .frame[data-zoom-mode="fit-width"] .surface{width:min(var(--zw),100%)}
 .frame[data-zoom-mode="fixed"] .surface{width:calc(var(--zw) * var(--zoom))}
@@ -4319,7 +4400,7 @@ html,body{margin:0;height:100%;background:#1a1a1e;color:#e8e8ec;font-family:syst
 <div id="zmenu"></div>
 <div id="load" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:#9a9aa4;font-size:13px">正在加载…</div>
 <div id="err" style="position:absolute;inset:0;display:none;align-items:center;justify-content:center;flex-direction:column;gap:12px;color:#9a9aa4;font-size:13px;text-align:center;padding:20px"></div>
-<script type="module" src="pdfjs/polyfill.js"></script>
+<script type="module" src="pdfjs/polyfill.js?v=2"></script>
 <script type="module">
 const PATH = __PATH__;
 const DZ = {min:0.25, max:4, step:0.25, presets:[0.25,0.5,1,1.5,2]};
@@ -4330,7 +4411,11 @@ const zv = document.getElementById('zv');
 const zmenu = document.getElementById('zmenu');
 const EXT = (PATH.split('.').pop() || '').toLowerCase();
 const IMG = ['png','jpg','jpeg','webp','gif','bmp','avif','svg'];
-const KIND = IMG.includes(EXT) ? 'image' : (EXT === 'pdf' ? 'pdf' : 'text');
+/* 结构化文档走闸机 /files/doc(标准库解析,限额对齐原生 documentpreview);
+ * xls/doc/ppt 等老格式闸机不解析,同样进 doc 分支拿 415 后给明确提示。 */
+const DOC = ['xlsx','docx','csv','tsv','xls','doc','ppt','pptx'];
+const KIND = IMG.includes(EXT) ? 'image' : (EXT === 'pdf' ? 'pdf'
+  : (DOC.includes(EXT) ? 'doc' : 'text'));
 const bridge = window.DshPreviewBridge || null;
 let zoom = 1, fitZoom = 1, mode = 'fit-width';
 let pdf = null, pdfPages = 0, rendered = new Set(), busy = new Set(), baseW = {};
@@ -4360,6 +4445,7 @@ zmenu.addEventListener('click',e=>{ const b=e.target.closest('button'); if(!b) r
 try {
   if (KIND === 'image') renderImage();
   else if (KIND === 'pdf') await renderPdf();
+  else if (KIND === 'doc') { document.getElementById('pill').style.display='none'; await renderDoc(); }
   else await renderText();
 } catch (e) { fail('加载失败：' + (e && e.message || e)); }
 async function renderImage(){
@@ -4397,10 +4483,94 @@ async function renderText(){
   }
   load.style.display='none'; await pull(1);
 }
+/* —— 结构化文档(2026-12-04):xlsx/csv/tsv 表格 + docx 段落 —— */
+function docEl(tag, cls, text){
+  const d = document.createElement(tag);
+  if (cls) d.className = cls;
+  if (text !== undefined) d.textContent = text;
+  return d;
+}
+function docNote(wrap, msg){ wrap.appendChild(docEl('div','docnote',msg)); }
+function renderDocx(j){
+  const wrap = docEl('div','docwrap docx');
+  const paras = j.paragraphs || [];
+  paras.forEach(p => wrap.appendChild(docEl('p','para', p || '')));
+  if (j.truncated) docNote(wrap, '文档过长，仅显示前 ' + paras.length + ' 段');
+  vp.appendChild(wrap);
+}
+function renderSheet(j){
+  const wrap = docEl('div','docwrap');
+  /* csv/tsv 是 {rows};xlsx 是 {sheets:[{name,rows,truncated}]} */
+  const sheets = j.sheets || (j.rows ? [{name:'', rows:j.rows, truncated:j.truncated}] : []);
+  let cur = 0;
+  function draw(i){
+    cur = i;
+    const s = sheets[i] || {rows:[]};
+    const box = docEl('div','sheetbox');
+    if (sheets.length > 1){
+      const chips = docEl('div','chips');
+      sheets.forEach((sh, idx) => {
+        const c = docEl('button','chip' + (idx === cur ? ' on' : ''), sh.name || ('Sheet' + (idx+1)));
+        c.type = 'button';
+        c.addEventListener('click', () => draw(idx));
+        chips.appendChild(c);
+      });
+      box.appendChild(chips);
+    }
+    const sc = docEl('div','tablescroll');
+    const t = docEl('table','grid');
+    (s.rows || []).forEach((row, ri) => {
+      const tr = docEl('tr');
+      (row || []).forEach(cell => {
+        const td = docEl(ri === 0 ? 'th' : 'td',
+                         null, cell === null || cell === undefined ? '' : String(cell));
+        tr.appendChild(td);
+      });
+      t.appendChild(tr);
+    });
+    sc.appendChild(t);
+    box.appendChild(sc);
+    if (s.truncated) docNote(box, '内容过大，仅显示前 ' + (s.rows || []).length + ' 行');
+    wrap.innerHTML = '';
+    wrap.appendChild(box);
+  }
+  if (!sheets.length) { fail('表格内容为空'); return; }
+  draw(0);
+  vp.appendChild(wrap);
+}
+async function renderDoc(){
+  const docUrl = new URL('../../files/doc', location).href + '?path=' + encodeURIComponent(PATH);
+  let j = null, status = 0;
+  try {
+    const r = await fetch(docUrl, {cache:'no-store'});
+    status = r.status;
+    j = await r.json();
+  } catch (e) { fail('读取失败：' + (e && e.message || e)); return; }
+  load.style.display='none';
+  if (!j || !j.ok) {
+    const msg = (j && j.error) || ('读取失败(HTTP ' + status + ')');
+    fail(msg + (status === 415 ? '，请用「下载」保存后查看' : ''));
+    return;
+  }
+  if (j.kind === 'docx') renderDocx(j); else renderSheet(j);
+}
 async function renderPdf(){
   const base = new URL('.', location).href;
   const pdfjs = await import(base + 'pdfjs/pdf.min.mjs');
-  pdfjs.GlobalWorkerOptions.workerSrc = base + 'pdfjs/pdf.worker.min.mjs';
+  /* 旧内核(Chromium<119,如华为 ArkWeb 114)的 Worker realm 没有页面 polyfill,
+     而 pdf.worker 内部同样在用 Promise.withResolvers/sumPrecise/getOrInsert——
+     直接 new Worker(url) 必炸。拉 worker 源码前置同款补丁(polyfill.js 暴露的
+     __bcPatchSource 已由本文件整段 self 化,worker realm 可直接执行)再造
+     Blob Worker;任何一步失败回退原地址(pdf.js 自带 fake worker 兜底,
+     主线程此时已被 polyfill 覆盖)。 */
+  try {
+    const pfSrc = await (await fetch(base + 'pdfjs/polyfill.js?v=2', {cache:'no-store'})).text();
+    const wkSrc = await (await fetch(base + 'pdfjs/pdf.worker.min.mjs', {cache:'default'})).text();
+    pdfjs.GlobalWorkerOptions.workerSrc = URL.createObjectURL(
+      new Blob([pfSrc, String.fromCharCode(10), wkSrc], {type:'text/javascript'}));
+  } catch (e) {
+    pdfjs.GlobalWorkerOptions.workerSrc = base + 'pdfjs/pdf.worker.min.mjs';
+  }
   const buf = await (await fetch(bytesUrl(), {cache:'no-store'})).arrayBuffer();
   pdf = await pdfjs.getDocument({data: buf}).promise;
   pdfPages = pdf.numPages; load.style.display='none';
@@ -4457,7 +4627,6 @@ async function renderPdf(){
 /* —— 缩放应用（CSS 变量驱动，fit/fixed 两种模式）—— */
 function applyFit(){ const f=vp.querySelector('.frame'); if(f){ f.setAttribute('data-zoom-mode','fit-width'); } }
 </script></body></html>"""
-
 
 
 def _download_denied(path):
@@ -4848,6 +5017,12 @@ _SIG_NONCE_TTL = 180
 # 「闸机活着」误报成宕机(kb/31 §31.3 #5),必须豁免。
 _SIG_EXEMPT = ("/dev-bind", "/dev-boot", "/pair/claim", "/bootstrap", "/verify",
                 "/app", "/app/version", "/livez",
+                # WebSocket 短时票据的 HTTP 换发端点（2026-12-03）：浏览器
+                # WebSocket 握手响应的 Set-Cookie 会被 Chromium 丢弃，bc-ws 过期
+                # 后页面内重连永远 403；页面必须在普通 HTTP 响应上换票。
+                # 该端点只给「已通过 bc-gate 会话」的请求续一张票，不新增信息面，
+                # 与 /dev-bind 同理必须免签（否则旧签名缺口时又回到死路）。
+                "/ws-ticket",
                 # 同账号网页一键配对：浏览器从官网点「连接」直接导航过来，此刻还没有
                 # 任何设备密钥（这正是它要拿 Cookie 的入口），必须免签名。
                 # 不放行会落到引导页 401「正在验证设备」，网页永远配不上对。
@@ -5233,11 +5408,36 @@ def _dev_sig_verify(handler, path):
     # admin 令牌是本机凭据(不在服务器上),沦陷假设下攻击者拿不到,豁免安全。
     if handler._is_admin_call():
         return None
-    if p.endswith(_SIG_EXEMPT):
+    # 2026-12-05:改「闸机前缀 + 豁免名」精确匹配。旧 endswith 是任意深度后缀匹配,
+    # 未来任何路由只要名字撞上豁免后缀(如 /foo/livez)就静默免签——kb/06 #51 的教训
+    # 是新增入口必须查 _SIG_EXEMPT,后缀匹配让这个检查更容易漏。GATE_PREFIXES 两项
+    # 均以 / 结尾,剥掉再拼豁免名(豁免名以 / 开头),恰得 /browserctl-gate/livez 形态。
+    if any(p == _pre.rstrip("/") + _suf for _pre in GATE_PREFIXES for _suf in _SIG_EXEMPT):
         return None
     # App 安装包下载:公开资源(无鉴权分发),必须免签——否则 enforce ON 后
     # /app/download/<apk> 恒 401,App 内更新永远下载不到(2026-11-18 实测)。
     if "/app/download/" in p:
+        return None
+    # 取文件预览/下载豁免(2026-12-04):仅限闸机自有端点,且仅 GET 读。
+    # 背景:手机 App 的「取文件·预览」弹层是独立 WebView——里面既没有 PWA SW
+    # (主面板的签名靠它),也没有原生请求的 DevSigner 钩子(HttpURLConnection
+    # 才有),pdf.js 资源/文本分页/PDF·图片字节全是裸 fetch;「下载」走
+    # DownloadManager 同样加不了自定义签名头。enforce ON 时整条预览链被
+    # 引导页/401 拦死(2026-12-04 用户截图实锤:预览窗先「正在验证此设备」、
+    # 再落裸 JSON,同一条链的两层失败)。
+    # ⚠️ 前缀硬限定 GATE_PREFIXES 的原因:DSH 反代路径也走本函数(_dispatch
+    # 调用点),而 DSH 自己有 /api/file(工作区文件读取)——裸 "/file" 后缀匹配
+    # 会把 DSH 的文件 API 一起误豁免,等于给 L1 开天窗。限定闸机前缀后,
+    # 这里的 "/file" 只会命中 /browserctl-gate/file。
+    # 安全性:豁免的端点仍要过 _gate_ok 会话锁(2FA/30 天 cookie)+ 下载安全闸
+    # (_download_denied/_path_in_denied_roots),POST 不在豁免内;L1「服务器
+    # 沦陷也造不出有效会话」的目标不变,放弃的只是「持有效 cookie 还必须
+    # 持设备私钥」这一层(与 /app/download 同级的取舍,读取面已收窄到白名单)。
+    if (p.startswith(GATE_PREFIXES)
+            and (handler.command or "GET").upper() == "GET"
+            and (p.endswith("/file") or p.endswith("/files/text")
+                 or p.endswith("/files/doc") or p.endswith("/files/thumb")
+                 or p.endswith("/files/pdfview") or "/files/pdfjs/" in p)):
         return None
     # WebSocket 握手无法加自定义头(fetch 不覆盖 ws://),签名层豁免;
     # _dispatch 在 _relay_ws 前会强制校验 bc-ws 短时票据(闸机本地 secret 签,
@@ -5509,8 +5709,28 @@ def _push_notify(kind, title, body, cat=NOTIF_CAT_SECURITY, link=""):
             del _notifs[:-PUSH_NOTIFS_MAX]
         _notifs_persist()
         return _notifs_seq
-    except Exception:
+    except Exception as e:
+        _aux_warn("push", "推送通知入队失败: " + repr(e))
         return None
+
+
+# ---- 辅助链路节流告警(2026-12-05,多端扫描批次⑨) ----
+# 推送/事件落盘/webpair 轮询/心跳/IP 黑名单拉取这些「辅助链路」的 except 静默吞错
+# 是「绝不拖垮主流程」的取舍(kb/06 #39),但连一条日志都没有时服务器侧故障
+# (心跳连败→扣时长停摆)无从排查——本地 fwd.log 一片空白(kb/06 #15 形态)。
+# 每 tag 60s 至多一条;告警自身任何异常都吞,绝不影响主流程。
+_aux_warn_last = {}
+
+
+def _aux_warn(tag, msg):
+    try:
+        now = time.time()
+        if now - _aux_warn_last.get(tag, 0) < 60:
+            return
+        _aux_warn_last[tag] = now
+        print("[gate/%s] %s" % (tag, msg), flush=True)
+    except Exception:
+        pass
 
 
 # ---- 事件日志分类 + 降噪 ----
@@ -5564,8 +5784,8 @@ def _append_event(typ, msg, cat=None):
                          "msg": _redact_text(msg)[:200]})
             del rows[:-_EVENTS_MAX]
             _atomic_json_write(EVENTS_FILE, rows)
-    except Exception:
-        pass
+    except Exception as e:
+        _aux_warn("events", "事件落盘失败: " + repr(e))
     # 系统安全事件 → 手机推送 + 本机通知(push_enabled + push_system 双重控制;_push_notify 再查一次总开关)。
     # 2026-11-27 去噪(用户实测「一个消息一直出现」):
     # ① typ=verify 的裸「设备验证通过」不再推送——每个请求都会触发,踢下线后全设备
@@ -6328,8 +6548,9 @@ def _ipbl_pull_tick():
         _ipbl_rebuild(items)
         _ipbl_uid = uid
         _ipbl_save_cache(uid, updated_at, items)
-    except Exception:
-        pass  # 离线/官网抖动:沿用上次列表,绝不清空(fail-closed 于数据)
+    except Exception as e:
+        # 离线/官网抖动:沿用上次列表,绝不清空(fail-closed 于数据);节流留痕便于排查
+        _aux_warn("ipbl", "IP 黑名单拉取失败(沿用旧列表): " + repr(e))
 
 
 def _process_kicks():
@@ -8630,9 +8851,12 @@ class GateHandler(BaseHTTPRequestHandler):
         self.end_headers()
         try:
             self.wfile.write(data)
-        except ConnectionError:
+        except (ConnectionError, TimeoutError):
             # 良性断连一族(含 ConnectionAbortedError):此前只列 BrokenPipe/Reset,
-            # Windows 上还会抛 Aborted,会掉进 _handle 的 BaseException 分支刷整段堆栈
+            # Windows 上还会抛 Aborted,会掉进 _handle 的 BaseException 分支刷整段堆栈。
+            # 2026-12-04 补 TimeoutError:Python 3.10+ 的 socket.timeout 不是
+            # ConnectionError 子类,半开连接写超时会穿透到 BaseException 分支,
+            # 每请求刷整段堆栈 + 事件环写放大(与 serve.py 线程层口径对齐)。
             pass
 
     def _send_json(self, code, obj, headers=None):
@@ -9251,11 +9475,32 @@ class GateHandler(BaseHTTPRequestHandler):
         co = zlib.compressobj(GZIP_LEVEL, zlib.DEFLATED, 16 + zlib.MAX_WBITS)
         return co.compress(data) + co.flush()
 
+    def _accepts_gzip(self):
+        """Accept-Encoding 是否真接受 gzip(按 q-value 解析 gzip 这个 token)。
+        2026-12-04 修复:旧判据是子串 "gzip" in AE,会把明确拒绝压缩的 `gzip;q=0`
+        (HTTP 规范允许,含义=不接受)也当接受,给声明无法解压的客户端回了 gzip 响应。
+        304 变体记录/静态缓存命中同用本判据,口径一致。"""
+        ae = (self.headers.get("Accept-Encoding") or "").lower()
+        if "gzip" not in ae:
+            return False
+        for part in ae.split(","):
+            piece = part.split(";", 1)
+            if piece[0].strip() == "gzip":
+                if len(piece) == 1:
+                    return True
+                q = piece[1].strip()
+                if q.startswith("q="):
+                    try:
+                        return float(q[2:]) > 0
+                    except ValueError:
+                        return True
+        return False
+
     def _maybe_gzip(self, data, resp_headers):
         """非流式响应压缩:客户端接受 gzip、类型可压、上游未压、≥1KB、且压完更小才发。
         闸机是链路里最靠近 DSH 的一环,在这里压一次,frpc 隧道(家里上行)只跑压缩字节。"""
         headers = dict((k.lower(), v) for k, v in resp_headers)
-        if "gzip" not in self.headers.get("Accept-Encoding", "").lower():
+        if not self._accepts_gzip():
             return data
         if headers.get("content-encoding"):
             return data  # 上游已压缩
@@ -9369,7 +9614,7 @@ class GateHandler(BaseHTTPRequestHandler):
         inm = (self.headers.get("If-None-Match") or "").replace(" ", "")
         if not inm or inm == "*":
             return False
-        gz = "gzip" in (self.headers.get("Accept-Encoding") or "").lower()
+        gz = self._accepts_gzip()
         with GateHandler._html_304_lock:
             ent = GateHandler._html_304_cache.get(self._panel_ua_variant())
         if not ent or (time.time() - ent["t"]) > self.HTML_304_TTL:
@@ -9446,7 +9691,7 @@ class GateHandler(BaseHTTPRequestHandler):
         # 静态资源压缩缓存命中:内容寻址 URL + 客户端收 gzip + 本次不带 Set-Cookie。
         # 命中即回,不再碰 DSH 上游(省一次上游往返 + gzip 重压)。
         if self.command == "GET" and not extra_set_cookie \
-                and "gzip" in (self.headers.get("Accept-Encoding") or "").lower():
+                and self._accepts_gzip():
             hit = GateHandler._asset_cache_get(self.path)
             if hit:
                 etag = hit["etag"]
@@ -9663,8 +9908,7 @@ class GateHandler(BaseHTTPRequestHandler):
                 # 记录最近一次真实拉取的根页面 ETag,供 _html_304_shortcircuit 早退;
                 # 304 完整链路与 200 两种出口都经过这里,缓存时间戳随之刷新
                 if panel_root_html:
-                    self._html_304_record(
-                        etag, "gzip" in (self.headers.get("Accept-Encoding") or "").lower())
+                    self._html_304_record(etag, self._accepts_gzip())
                 inm = (self.headers.get("If-None-Match") or "").replace(" ", "")
                 if inm and (inm == "*" or etag in inm.split(",")):
                     # 命中:304 零字节正文,强制刷新也只花一个 RTT(keep-alive 保持)
@@ -10105,12 +10349,11 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
             return False
         # P-01:错实例页额外说明「码属于哪台电脑」,端口沿用 claim URL 里的 inst 与本机
         # remote_port(都在本方法已有变量里,不新增 PAIR_PAGE 的 %s 占位符)。
-        # inst 来自 query,进 HTML 前转义,避免拒绝页被反射注入。
-        from html import escape as _html_escape
+        # 2026-12-04:inst_q 的 HTML 转义已统一到 _claim_deny 出口,此处不再重复转义
+        # (避免双重转义把 inst 显示成 &amp; 形态);拼串改 + 连接,字面 % 不再炸 % 格式化。
         self._claim_deny(403, "wrong_instance", "不是这台电脑的配对码",
-                         "这张码属于端口 %s 的电脑，请回到那台电脑重新生成。"
-                         "本机端口是 %s，不会接受这张码。"
-                         % (_html_escape(inst_q), own))
+                         "这张码属于端口 " + str(inst_q) + " 的电脑，请回到那台电脑重新生成。"
+                         "本机端口是 " + str(own) + "，不会接受这张码。")
         return True
 
     def _mask_ip(self, ip):
@@ -10128,6 +10371,16 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
 
         事件只放 grant 前 4 位与打码 IP,不把可用凭据/真实地址写进 events.json;
         X-Gate-Claim-Err 给 App 做分档文案,旧客户端忽略该头即可。"""
+        # 2026-12-04:title/detail 在出口统一 HTML 转义——PAIR_PAGE 是 %s 原样插值,
+        # 任何调用方把 query 派生文案传进来就是反射注入;原来只在 wrong_instance
+        # 调用点逐处转义,出口统一后新增调用方不再需要记得转义。
+        # actions 是本方法自建的受信 HTML,不转义。
+        from html import escape as _html_escape
+        html_title = _html_escape(str(title or ""))
+        html_detail = _html_escape(str(detail or ""))
+        # % 格式化兜底:detail 可能含字面 %(query 派生),双写以免 PAIR_PAGE % 炸页
+        html_title = html_title.replace("%", "%%")
+        html_detail = html_detail.replace("%", "%%")
         try:
             from urllib.parse import urlsplit, parse_qs
             q = parse_qs(urlsplit(self.path).query)
@@ -10178,7 +10431,7 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
             '}else{pairCopyFallback(text);}}'
             '</script>'
         )
-        self._send(code, self.PAIR_PAGE % (title, detail, actions),
+        self._send(code, self.PAIR_PAGE % (html_title, html_detail, actions),
                    headers=[("X-Gate-Claim-Err", err_code)])
 
     def _gate_claim_idem_pass(self, kind_hint, devid_q):
@@ -10409,6 +10662,24 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
                 self._send(code, body, "text/html; charset=utf-8")
             else:
                 self._send_json(code, body)
+            return
+        if path.endswith("/ws-ticket"):
+            # WebSocket 短时票据的 HTTP 换发端点（2026-12-03）。
+            # 背景：bc-ws 只有 180s，浏览器只会在「普通 HTTP 响应」上接受
+            # Set-Cookie——WebSocket 握手响应（101/403）里的 Set-Cookie 会被
+            # Chromium 直接丢弃（实测）。App 后台超过 3 分钟后，DSH 页面内的
+            # 重连只发 WS、不发 HTTP，于是每次握手都 403，永远连不上，只有
+            # 整页导航（GET /）重新种票才恢复。这里给页面一个轻量 HTTP 出口：
+            # 它只对「已通过会话校验」的设备续一张 bc-ws，不改变任何权限。
+            if not self._gate_ok():
+                self._send_json(401, {"ok": False, "error": "未通过验证"})
+                return
+            dev = self._gate_active_dev()
+            if not dev:
+                self._send_json(401, {"ok": False, "error": "无设备会话"})
+                return
+            self._stage_ws_cookie(dev)
+            self._send_json(200, {"ok": True})
             return
         if path.endswith("/pair/status"):
             self._gate_pair_status()
@@ -10826,6 +11097,38 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
             return
         self._send(200, GATE_HTML, "text/html; charset=utf-8", headers=headers)
 
+    def _webpair_local_apply(self, action, uid):
+        """同意/拒绝/移除后立即同步本地表（服务端仍是权威源，这只是消除心跳窗口）。
+
+        原来点完同意要等下一班心跳（≤60s）本地才有绑定，期间网页拿票跳 claim 会撞
+        not_bound 403 —— 首连直接失败。现在乐观更新本地 bindings/pending，下一班
+        心跳（或 5s 轮询）用服务端权威表覆盖回来。
+        """
+        def apply(s):
+            bindings = [b for b in (s.get("webpair_bindings") or []) if isinstance(b, dict)]
+            pending = [x for x in (s.get("webpair_pending") or []) if isinstance(x, dict)]
+            if action == "approve":
+                email = ""
+                rest = []
+                for x in pending:
+                    if str(x.get("uid") or "") == uid:
+                        email = str(x.get("email") or "")[:120]
+                    else:
+                        rest.append(x)
+                if not any(str(b.get("uid") or "") == uid for b in bindings):
+                    bindings.append({"uid": uid, "email": email,
+                                     "approvedAt": int(time.time())})
+                pending = rest
+            elif action == "deny":
+                pending = [x for x in pending if str(x.get("uid") or "") != uid]
+            elif action == "revoke":
+                bindings = [b for b in bindings if str(b.get("uid") or "") != uid]
+            return {**s, "webpair_bindings": bindings, "webpair_pending": pending}
+        try:
+            update_state(apply)
+        except Exception:
+            pass
+
     def _gate_webpair_admin(self):
         """面板/插件用：GET 读状态；POST 开关、同意/拒绝待绑定申请。仅本机管理员。"""
         if not self._is_admin_call():
@@ -10865,6 +11168,8 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
         if not ok:
             self._send_json(502, {"ok": False, "error": msg or "服务器未响应"})
             return
+        # 服务端写成功即乐观更新本地表（消除 ≤60s 心跳窗口内 claim 撞 not_bound 的竞态）
+        self._webpair_local_apply(action, uid)
         _append_event("webpair", "网页配对 %s uid=%s"
                       % ({"approve": "已同意", "deny": "已拒绝", "revoke": "已移除授权"}[action],
                          uid[:12]))
@@ -12647,11 +12952,15 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
         ua = (self.headers.get("User-Agent") or "").lower()
         is_app = "dshremote/" in ua
         if toolbar_only:
+            # 2026-12-04:非根 HTML 文档也要带 WS 换票 keeper。原来只注面板根页,非根
+            # HTML 文档作为顶层文档打开(DSH 子路径直达/书签)时没有换票通道,bc-ws 180s
+            # 过期后重连必 403(kb/06 #53 同族);gate 自带的 pdfview /app 等静态页没有
+            # button[data-phase],keeper 注入后 stuck() 恒 False,是零请求 no-op,无副作用。
             if is_app:
                 # App:不注工具条(原生导航),但注主机状态面板(顶栏「状态」按钮触发)
-                tags = _SYS_PANEL_TAG + _FILE_DL_TAG
+                tags = _SYS_PANEL_TAG + _FILE_DL_TAG + _WS_TICKET_KEEPER_TAG
             else:
-                tags = _MOBILE_TOOLBAR_TAG + _FILE_DL_TAG
+                tags = _MOBILE_TOOLBAR_TAG + _FILE_DL_TAG + _WS_TICKET_KEEPER_TAG
         else:
             # L2 批次4(2026-11-16):App WebView 绝不能有 PWA SW——sw.js 在 App 里没有
             # 设备密钥,fetch handler 把页面请求(主框架导航/<img> 等)无签名透传,且透传
@@ -12680,6 +12989,9 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
                 + sw_tag
                 + (_SYS_PANEL_TAG if is_app else _MOBILE_TOOLBAR_TAG)
                 + _FILE_DL_TAG
+                # 2026-12-03：bc-ws 只活 180s，而 WS 握手响应的 Set-Cookie 会被
+                # 浏览器丢弃；页面内重连必须靠普通 HTTP 换票（见常量注释）。
+                + _WS_TICKET_KEEPER_TAG
             )
         idx = html.lower().find(b"<head")
         if idx < 0:
@@ -12716,8 +13028,8 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
         self._responded = False
         try:
             self._dispatch()
-        except ConnectionError:
-            pass  # 客户端提前断开属正常(BrokenPipe/Reset/Aborted 一族),不刷堆栈
+        except (ConnectionError, TimeoutError):
+            pass  # 客户端提前断开/写超时属正常(BrokenPipe/Reset/Aborted/timeout 一族),不刷堆栈
         except BaseException as e:
             try:
                 # 2026-11-08 审计 P2:self.path 含 query,而配对/引导链路用 ?k=/&kind=、
@@ -12920,6 +13232,7 @@ def gate_serve():
                 # 心跳(按真实流逝时间累计) + 逐请求日志批量上报：必须在本进程跑，
                 # _sessions 在这里才是活的（看门狗是独立进程、恒空）。
                 _gate_heartbeat_tick()
+                _webpair_poll_tick()   # webpair 开启时 5s 轻量轮询待同意申请(函数自带节流)
                 _ipbl_pull_tick()  # F-01 用户黑名单拉取(~5min 节流,失败沿用上次列表)
                 _reqlog_flush_tick()
                 _sysinfo_idle_tick()   # 状态面板关了(60s 无请求)就停掉常驻遥测采样
@@ -13353,6 +13666,46 @@ _reqlog_last_flush = 0.0
 REQLOG_FLUSH_EVERY = 20.0     # 每 20s 上报一批
 REQLOG_MAX_BATCH = 300
 
+_webpair_poll_next = 0.0
+
+
+def _webpair_poll_tick():
+    """webpair 开启时轻量直拉服务端 pending/bindings（独立于 60s 心跳，5s 节流）。
+
+    网页点「请求配对」→ 服务端落 pending；原来闸机要等下一班心跳（≤60s）才知道，
+    面板/安全推送全部迟到一分钟 —— 这就是「网页申请不实时」的主根因。现在只要
+    总开关开着，每 5s 直拉一次 /api/gate/webpair/state（凭据走 body，不进 URI），
+    电脑侧 ≈5s 内冒出申请卡并推安全通知。关着开关时零请求。
+    """
+    global _webpair_poll_next
+    try:
+        now = time.time()
+        if now < _webpair_poll_next:
+            return
+        _webpair_poll_next = now + 5.0
+        st = read_state()
+        if not st.get("webpair_enabled"):
+            return
+        port = int(st.get("remote_port") or 0)
+        secret = st.get("link_secret")
+        if port <= 0 or not secret:
+            return
+        body = json.dumps({"port": port, "secret": secret,
+                           "inst": _gate_inst_id()}).encode("utf-8")
+        req = urllib.request.Request(
+            "https://%s/dsh-remote/api/gate/webpair/state" % public_host(),
+            data=body,
+            headers={"Content-Type": "application/json", "User-Agent": "browserctl-webpair/1"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=6) as r:
+            data = json.loads(r.read().decode("utf-8") or "{}")
+        if isinstance(data, dict) and data.get("ok"):
+            _webpair_sync_tick({"webpair_bindings": data.get("bindings"),
+                                "webpair_pending": data.get("pending")})
+    except Exception as e:
+        _aux_warn("webpair", "webpair 轮询失败: " + repr(e))
+
 
 def _gate_heartbeat_tick():
     global _heartbeat_acc, _heartbeat_next, _heartbeat_last
@@ -13419,8 +13772,16 @@ def _gate_heartbeat_tick():
             _hb_data = {}
         _gate_announce_tick(_hb_data.get("announce") if isinstance(_hb_data, dict) else None)
         _webpair_sync_tick(_hb_data if isinstance(_hb_data, dict) else {})
-    except Exception:
-        pass
+        # webpair 提速：服务端还有待同意申请时回 hbEvery(秒)，下一班心跳提前到 8s
+        # (申请等待期推送/本地表更快收敛)；平时缺省 60s 不变。老响应无此字段=维持 60s。
+        try:
+            hb_every = int(_hb_data.get("hbEvery") or 0)
+        except Exception:
+            hb_every = 0
+        if 5 <= hb_every <= 300:
+            _heartbeat_next = now + hb_every
+    except Exception as e:
+        _aux_warn("heartbeat", "服务器心跳失败(连败时服务器侧扣时长会停摆): " + repr(e))
 
 
 def _gate_inst_id():
