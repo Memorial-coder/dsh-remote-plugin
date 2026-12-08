@@ -2173,7 +2173,8 @@ function sparkline(vals,color,variant){
 function trendSeries(j){
   if(uRange==='day'&&Array.isArray(j.hourly)&&j.hourly.length){
     return j.hourly.map(function(h0,i){
-      return {label:String(i).padStart(2,'0')+':00',input:h0.input||0,output:h0.output||0,cost:parseFloat((h0.cost&&h0.cost.total)||0)||0,calls:h0.calls||0};
+      var hour=(typeof h0.hour==='number')?h0.hour:i;
+      return {label:String(hour).padStart(2,'0')+':00',input:h0.input||0,output:h0.output||0,cost:parseFloat((h0.cost&&h0.cost.total)||0)||0,calls:h0.calls||0};
     });
   }
   return (j.daily||[]).map(function(d){
@@ -7119,7 +7120,12 @@ def _usage_scan_session(sid, item, wsId):
 
 
 def _usage_scan_pass():
-    _usage["scan"]["started"] = True
+    with _usage_lock:
+        _usage["scan"]["started"] = True
+        _usage["scan"]["done"] = False
+        _usage["scan"]["failed"] = 0
+        _usage["scan"]["lastError"] = ""
+        _usage["scan"]["lastErrorAt"] = 0
     try:
         value = _usage_rpc("session/list", {}, "_request", timeout=60)
     except BaseException as e:
@@ -7182,9 +7188,10 @@ def _usage_scan_pass():
         if _idx % 12 == 11:
             _usage_persist()
     with _usage_lock:
-        if not pending:
-            _usage["scan"]["done"] = True
-            _usage_ready.notify_all()
+        # 非空 pending 全部处理完也算完成；失败/中断留下未扫项时保持 partial。
+        _usage["scan"]["done"] = (_usage["scan"]["scanned"] >= _usage["scan"]["total"]
+                                  and not _usage["scan"]["lastError"])
+        _usage_ready.notify_all()
     _usage_persist()
 
 
@@ -7526,6 +7533,9 @@ def _usage_metric():
 def _usage_finalize_metric(m):
     out = {k: m[k] for k in ("turns", "calls", "sessions", "input", "output",
                              "cacheRead", "cacheWrite", "reasoning")}
+    # 小时桶压缩掉空时段后仍要保留真实横轴；其它指标没有 hour，不受影响。
+    if "hour" in m:
+        out["hour"] = m["hour"]
     out["cost"] = {k: v for k, v in m["cost"].items() if not k.startswith("_")}
     out["tokens"] = {k: m[k] for k in ("input", "output", "cacheRead", "cacheWrite", "reasoning")}
     return out
@@ -7577,6 +7587,12 @@ def _usage_build_query(start, end):
     today = _usage_today()
     hour_now = _usage_hour_of(int(time.time() * 1000)) if same_day and start == today else 23
     totals = _usage_metric()
+    # 主会话指标与子代理分开：turns/calls 继续保留全量兼容旧面板，
+    # userTurns/rootSessions 只统计无 parentSessionId 的主会话。
+    user_turns = 0
+    subagent_turns = 0
+    root_sids = set()
+    subagent_sids = set()
     daily = {}
     models = {}
     workspaces = {}
@@ -7601,6 +7617,10 @@ def _usage_build_query(start, end):
                         hd["tokens"][b] += row["u"].get(a) or 0
                 if d < start or d > end:
                     continue
+                if _usage["sessions"].get(sid, {}).get("p"):
+                    subagent_sids.add(sid)
+                else:
+                    root_sids.add(sid)
                 ident = row.get("m") or {}
                 ikey = ident.get("k") or ""
                 pr = price_cache.get(ikey)
@@ -7633,6 +7653,12 @@ def _usage_build_query(start, end):
                     heatmap[d]["turns"] += 1
                 if d < start or d > end:
                     continue
+                if _usage["sessions"].get(sid, {}).get("p"):
+                    subagent_turns += 1
+                    subagent_sids.add(sid)
+                else:
+                    user_turns += 1
+                    root_sids.add(sid)
                 ident = turn.get("m") or {}
                 ikey = ident.get("k") or ""
                 hour = _usage_hour_of(t)
@@ -7654,11 +7680,14 @@ def _usage_build_query(start, end):
         entry["metric"]["sessions"] = len(entry["metric"]["_sids"])
         entry["metric"].pop("_sids", None)
         entry["metric"].pop("_turnKeys", None)
-    hourly = [m for m in hourly if m is not None]
-    for m in hourly:
+    for h, m in enumerate(hourly):
+        if m is None:
+            continue
+        m["hour"] = h
         m["sessions"] = len(m["_sids"])
         m.pop("_sids", None)
         m.pop("_turnKeys", None)
+    hourly = [m for m in hourly if m is not None]
     daily_list = [{"date": d, **_usage_finalize_metric(m)} for d, m in sorted(daily.items())]
     per_model = [{"identityKey": ikey, "provider": e["m"].get("p"), "requestedModel": e["m"].get("rm"),
                   "actualModel": e["m"].get("am"), "model": e["m"].get("l"), "legacy": False,
@@ -7668,6 +7697,11 @@ def _usage_build_query(start, end):
     per_model.sort(key=lambda x: (float(_Dec(x["cost"]["total"] or "0")), x["calls"]), reverse=True)
     per_ws = [{"workspaceId": wid, **_usage_finalize_metric(m)} for wid, m in workspaces.items()]
     heat_list = [heatmap[d] for d in sorted(heatmap.keys())]
+    totals_out = _usage_finalize_metric(totals)
+    totals_out["userTurns"] = user_turns
+    totals_out["subagentTurns"] = subagent_turns
+    totals_out["rootSessions"] = len(root_sids)
+    totals_out["subagentSessions"] = len(subagent_sids)
     with _usage_lock:
         ws_meta = {wid: dict(v) for wid, v in _usage["workspaces"].items()}
     for row in per_ws:
@@ -7681,7 +7715,7 @@ def _usage_build_query(start, end):
         "partial": not scan.get("done"),
         "scope": {"start": start, "end": end, "utc": False},
         "scan": {k: scan.get(k) for k in ("started", "done", "scanned", "total", "failed")},
-        "totals": _usage_finalize_metric(totals),
+        "totals": totals_out,
         "daily": daily_list,
         "perModel": per_model,
         "perWorkspace": per_ws,
@@ -11756,6 +11790,19 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
         return g
 
     def _usage_range(self, g):
+        # 新 App 传 range 时以电脑本地日期为准，避免手机/电脑跨时区选错“今日”。
+        named = g("range")
+        if named in ("day", "week", "m30", "month"):
+            end_d = _dt.date.today()
+            if named == "day":
+                start_d = end_d
+            elif named == "week":
+                start_d = end_d - _dt.timedelta(days=6)
+            elif named == "m30":
+                start_d = end_d - _dt.timedelta(days=29)
+            else:
+                start_d = end_d.replace(day=1)
+            return start_d.isoformat(), end_d.isoformat()
         start, end = g("start"), g("end")
         if not _usage_valid_date(start):
             start = _usage_today()
