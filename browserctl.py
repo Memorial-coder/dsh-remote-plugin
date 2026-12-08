@@ -6275,10 +6275,16 @@ def _device_os_name(ua):
     # DSH Remote 手机 App（WebView 里带了专属标识）
     if "DshRemote/" in u:
         import re
+        # App 1.1.21+ 的 UA 尾部自带 DshModel/DshOs 令牌（机型+系统版本），优先取——
+        # 桌面 UA 是自造的，此前没有任何设备信息，所有 App 会话挤成「DSH Remote · Android」
+        # 一个桶（管理后台 Top 设备看不到机型）。旧版 App/手机版默认 UA 回退 Android/Build 解析。
+        mo = re.search(r'DshModel/([^\s/]+)', u)
+        vo = re.search(r'DshOs/([\d.]+)', u)
         m = re.search(r'Android\s+([\d.]+)', u)
         mm = re.search(r';\s*([^/\s;]+)\s*Build/', u)
-        model = (" " + mm.group(1)) if mm else ""
-        ver = (" " + m.group(1)) if m else ""
+        model = (" " + mo.group(1)) if mo else ((" " + mm.group(1)) if mm else "")
+        ver = vo.group(1) if vo else (m.group(1) if m else "")
+        # 与 web 分支同口径:「Android13 RMX3700」不加空格
         return "DSH Remote · Android%s%s" % (ver, model)
     # 脚本/爬虫
     if "Python-urllib" in u:
