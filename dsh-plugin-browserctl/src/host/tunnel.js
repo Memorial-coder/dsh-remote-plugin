@@ -368,6 +368,12 @@ async function publicLeaseProbe(port) {
 // (公网链接/手机收藏稳定,也没有「新旧端口不一致」的中间态);探针判定租约
 // 已丢(502/403)→ 返回 null,由调用方走 claim 全新端口的既有流程。
 async function tryReuseLease() {
+  // 首次官方登录只有 server_token,还没有服务器分配的 frp_remote_port。
+  // 此时 start 必然报「尚未分配专属端口」,旧逻辑却会白等 100s 才落到 claim-port,
+  // 让用户误以为「第一次申请端口特别慢」。没有旧租约就没有复用对象,立即交给
+  // buildTunnel 走首次 claim;有端口的老用户仍走原来的复用+公网探针流程。
+  const sec = readSecrets()
+  if (!(Number(sec.frp_remote_port) > 0)) return null
   const result = runBrowserctl(['start'])
   if (result.started === false) return null
   const deadline = Date.now() + 100000
@@ -516,4 +522,4 @@ async function buildTunnel() {
   return { ok: true, ...result, forwarder: true, tunnel: tunnel.tunnel }
 }
 
-export { decodeLogLine, decodeLogBuffer, tunnelReady, tunnelGuard, startLogFd, startLogTail, gatePort, portOpen, waitTunnelReady, buildTunnel, runBrowserctl, runBrowserctlAsync }
+export { decodeLogLine, decodeLogBuffer, tunnelReady, tunnelGuard, startLogFd, startLogTail, gatePort, portOpen, waitTunnelReady, tryReuseLease, buildTunnel, runBrowserctl, runBrowserctlAsync }

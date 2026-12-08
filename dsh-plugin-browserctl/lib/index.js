@@ -4624,7 +4624,7 @@ function adminHeaders() {
   }
   return {};
 }
-var VERSION = true ? "1.0.95" : "dev";
+var VERSION = true ? "1.0.96" : "dev";
 var OFFICIAL_API_BASE = "https://remote.ymzcc.com/dsh-remote";
 var OAUTH_CLIENT_ID = "dsh-plugin-desktop";
 var PLUGIN_VERSION_API = OFFICIAL_API_BASE + "/api/plugin/version";
@@ -5433,6 +5433,8 @@ async function publicLeaseProbe(port) {
   }
 }
 async function tryReuseLease() {
+  const sec = readSecrets();
+  if (!(Number(sec.frp_remote_port) > 0)) return null;
   const result = runBrowserctl(["start"]);
   if (result.started === false) return null;
   const deadline = Date.now() + 1e5;
@@ -7514,5 +7516,6 @@ export {
   resolveCoreRoot,
   resolvePython,
   tailLogText,
+  tryReuseLease,
   tunnelReady
 };

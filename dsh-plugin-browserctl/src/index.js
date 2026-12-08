@@ -244,9 +244,9 @@ export function apply(ctx, config = {}) {
   ctx.logger.info('dshremote: host half ready')
 }
 
-// ---- 对外导出面与拆分前逐字节一致(lib/index.js 12 个具名导出;inject 在上方 export const) ----
+// ---- 对外导出面;tryReuseLease 额外透出仅用于首次申请端口的回归测试 ----
 export { name, resolveCoreRoot, coreNotFoundError } from './host/const.js'
-export { decodeLogLine, decodeLogBuffer, tunnelReady } from './host/tunnel.js'
+export { decodeLogLine, decodeLogBuffer, tunnelReady, tryReuseLease } from './host/tunnel.js'
 export { PY_NOT_FOUND } from './host/elevate.js'
 export { tailLogText, diagRedact } from './host/gate-readers.js'
 export { resolvePython }
