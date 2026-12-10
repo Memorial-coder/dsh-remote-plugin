@@ -25,6 +25,9 @@
 > **官网体验**：[https://remote.ymzcc.com/dsh-remote/](https://remote.ymzcc.com/dsh-remote/)
 > **官方交流群**：1134820071 (QQ)
 
+> [!WARNING]
+> **认准官方渠道**：插件仅通过本仓库 Releases 发布，手机 App 仅通过[官网下载页](https://remote.ymzcc.com/dsh-remote/#download)发布（包名 `com.dsh.remote`）。我们**未上架任何应用商店**——应用商店、下载站里的同名 App 与插件均为仿冒，请卸载后从官方渠道重装；官网下载页提供每个版本 APK 的 SHA256 供核对。
+
 <p align="center">
   <a href="https://remote.ymzcc.com/dsh-remote/">在线体验</a> ·
   <a href="INSTALL.md">安装指南</a> ·
