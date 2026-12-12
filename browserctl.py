@@ -9564,6 +9564,12 @@ class GateHandler(BaseHTTPRequestHandler):
     CACHE_IMMUTABLE_MAX_AGE = 31536000   # 1 年:/assets/<name>-<hash>.js|css(文件名即内容指纹)
     CACHE_PLUGIN_MAX_AGE = 7 * 86400     # 7 天:/plugins/??a,b,c&rev=<hash>(rev 变则 URL 变)
     MAX_CACHEABLE_BYTES = 8 * 1024 * 1024  # 可缓存静态资源读全量的上限(超了仍走流式)
+    # JSON API(如 /api/session/page ≈3.3MB、/api/session/list ≈0.7MB)在弱网下未压缩
+    # 裸奔是会话历史加载 25s 的主因(kb/07 §7.9):DSH 对这些接口走 chunked,被上面的
+    # 流式判定接走,永远到不了 _maybe_gzip。收敛到读全量走 gzip;上限取资产上限的 2 倍
+    # (分页单页 ≤500 条实测最大 3.3MB,16MB 余量充足;已知长度超限仍流式,读全量封顶
+    # 64MB 的既有防线不变)。
+    MAX_JSON_BUFFER_BYTES = 16 * 1024 * 1024  # JSON API 收敛读全量的上限(超了仍走流式)
     CACHE_HASHED_NAME = re.compile(
         r"-[A-Za-z0-9_-]{6,}\.(?:js|mjs|css|map|json|woff2?|ttf|otf|svg|png|webp|jpe?g|gif|avif)$")
 
@@ -9875,6 +9881,18 @@ class GateHandler(BaseHTTPRequestHandler):
                        and not panel_root_html)
         if streaming and is_html_doc \
                 and (not upstream_len or upstream_len <= self.MAX_CACHEABLE_BYTES):
+            streaming = False
+        # JSON API 收敛(2026-12-12,kb/07 §7.9):DSH 对 /api/* JSON 接口也用 chunked
+        # 返回,按上面的判定会一路流式透传——session/page 3.3MB 未压缩裸奔,弱网
+        # (~150KB/s)单次会话历史加载 ≈25s。读全量交给 _maybe_gzip(application/json
+        # 已在压缩白名单,实测 3.28MB→0.87MB),弱网降到 ≈6s。上限 16MB:观测最大
+        # 3.3MB,超限(已知长度)仍流式,旧行为不变;读全量本身仍受 64MB 封顶保护。
+        # 不碰 event-stream(SSE 保活依赖流式)与非 200 错误响应;JSON API 不在
+        # _cache_policy 辖区,无 ETag/缓存副作用。
+        is_json_api = (resp.status == 200
+                       and "application/json" in dict((k.lower(), v) for k, v in resp_headers).get("content-type", ""))
+        if streaming and is_json_api \
+                and (not upstream_len or upstream_len <= self.MAX_JSON_BUFFER_BYTES):
             streaming = False
         # SSE 并发上限:必须在发头之前判定,超限直接 503
         rh = dict((k.lower(), v) for k, v in resp_headers)
