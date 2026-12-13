@@ -183,6 +183,21 @@ const CSRF_PROTECTED = new Set([
   // 2026-12-02：webpair 的开关/同意/拒绝/移除授权都是写操作，必须过 CSRF 判定，
   // 否则任意网页可用 fetch(no-cors) 静默关掉用户的「允许网页配对」开关。
   '/browserctl/api/webpair',
+  // 2026-12-04:批次②路由表化后新增的 5 条写路由补进清单(revoke-all 清空全部会话+设备密钥、
+  // gate-restart 重启闸机、fix-av 弹 UAC、repair-tunnel 重建隧道、session-days 改会话有效期),
+  // 之前不在清单:本机恶意网页跨站请求恰好满足 apiAuthorized 的本机直连通道,可无 CSRF 直接触发。
+  // test/csrf-coverage.cjs 双向断言锁死:非只读路由必须在本清单,且清单不含已删路由。
+  '/browserctl/api/revoke-all',
+  '/browserctl/api/gate-restart',
+  '/browserctl/api/fix-av',
+  '/browserctl/api/repair-tunnel',
+  '/browserctl/api/session-days',
+  // 2026-12-11(M2/P1,测试报告):带副作用的 GET 不算只读——export-diag 可把诊断 txt
+  // 写进 ?dir= 指定的任意已存在目录,qr 会铸造 24h 引导 token;此前登记在只读白名单,
+  // 本机恶意网页的跨站 GET(no-cors)可无 CSRF 触发。与 ticket/reveal 同口径纳入防护:
+  // 同源 fetch 与带转发头的远程面板不受影响(csrfBlocked 对两者本就放行)。
+  '/browserctl/api/ticket/export-diag',
+  '/browserctl/api/qr',
 ])
 
 // 闸机反代里的「写端点」后缀(POST/DELETE 全拦 + GET 型写操作;events/push-poll/
@@ -191,4 +206,9 @@ const GATE_PFX = '/browserctl-gate'
 const GATE_WRITE_PATHS = ['/kick', '/kick-all', '/blacklist', '/blacklist/remove', '/push-config',
   '/notify', '/pair', '/link', '/verify', '/totp-toggle', '/totp-reset', '/bootstrap']
 
-export { name, resolveCoreRoot, coreNotFoundError, ROOT, PKG_ROOT, CORE_DIR, STATE_PATH, BLACKLIST_PATH, SESSIONS_PATH, EVENTS_PATH, DEVICES_PATH, SCRIPT_PATH, SECRETS_PATH, FRPC_LOG, ADMIN_TOKEN_PATH, adminHeaders, VERSION, OFFICIAL_API_BASE, OAUTH_CLIENT_ID, PAIR_ISSUE_URL, CONFIRM_BASE, PLUGIN_VERSION_API, GITHUB_RELEASE_API, GITHUB_RELEASES_PAGE, PLUGIN_ZIP_RE, GITHUB_ADD_CMD, EXTRACT_PY, START_LOG, START_LOG_MAX, FWD_LOG, WATCH_LOG, CSRF_PROTECTED, GATE_PFX, GATE_WRITE_PATHS }
+// M4(2026-12-10 测试报告):特权路由的远程拒绝标准响应。语义与 webpair DENY_REMOTE
+// 一致:远程已配对面板(持有效 bc-gate Cookie)不能代触发影响宿主机/安全姿态的操作
+// (重启闸机/清除全部授权/切 2FA 与签名开关/改会话有效期/弹 UAC)。
+const LOCAL_ONLY_DENY = { ok: false, error: '仅限在这台电脑上操作(远程面板不能执行此操作)' }
+
+export { name, resolveCoreRoot, coreNotFoundError, ROOT, PKG_ROOT, CORE_DIR, STATE_PATH, BLACKLIST_PATH, SESSIONS_PATH, EVENTS_PATH, DEVICES_PATH, SCRIPT_PATH, SECRETS_PATH, FRPC_LOG, ADMIN_TOKEN_PATH, adminHeaders, VERSION, OFFICIAL_API_BASE, OAUTH_CLIENT_ID, PAIR_ISSUE_URL, CONFIRM_BASE, PLUGIN_VERSION_API, GITHUB_RELEASE_API, GITHUB_RELEASES_PAGE, PLUGIN_ZIP_RE, GITHUB_ADD_CMD, EXTRACT_PY, START_LOG, START_LOG_MAX, FWD_LOG, WATCH_LOG, CSRF_PROTECTED, GATE_PFX, GATE_WRITE_PATHS, LOCAL_ONLY_DENY }

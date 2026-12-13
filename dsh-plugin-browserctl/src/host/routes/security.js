@@ -3,10 +3,10 @@
  * 逐字节纯搬运):blacklist-add/remove / session-days / sig / sig-toggle / sig-health /
  * gate-restart / revoke-all(多为本机闸机端点的管理令牌代持转发)。
  */
-import { adminHeaders } from '../const.js'
+import { adminHeaders, LOCAL_ONLY_DENY } from '../const.js'
 import { readBlacklist, writeBlacklist } from '../state-io.js'
 import { gatePort } from '../tunnel.js'
-import { sendJson } from '../auth.js'
+import { isLocalCall, sendJson } from '../auth.js'
 
 const blacklistRemove = async (req, res, url) => {
           const ip = (url.searchParams.get('ip') || '').trim()
@@ -22,8 +22,21 @@ const blacklistAdd = async (req, res, url) => {
           const ip = (url.searchParams.get('ip') || '').trim()
           const dev = (url.searchParams.get('dev') || '').trim()
           if (!ip && !dev) { sendJson(res, 400, { ok: false, error: '缺少 ip 或 dev 参数' }); return }
+          // P3(2026-12-10 测试报告):IP 形校验与 client addBan 同口径(纯 IPv4、每段≤255),
+          // 任意串不再入库污染黑名单;dev-only 条目(ip 空)不受影响。
+          if (ip) {
+            const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip)
+            if (!m || m.slice(1).some(x => Number(x) > 255)) {
+              sendJson(res, 400, { ok: false, error: 'IP 格式不正确(仅支持 IPv4)' })
+              return
+            }
+          }
           const rows = readBlacklist()
-          const existing = rows.find(r => r.ip === ip)
+          // 2026-12-04:dev-only(ip 空)时按 dev 匹配已有条目——旧行为 find(r=>r.ip===ip)
+          // 会命中任意一条历史 dev-only 行,导致改名/改因落错对象。
+          const existing = ip
+            ? rows.find(r => r.ip === ip)
+            : rows.find(r => !(r.ip || '').trim() && (r.dev || '').trim() === dev)
           if (existing) {
             const n = (url.searchParams.get('name') || '').trim()
             const rs = (url.searchParams.get('reason') || '').trim()
@@ -48,6 +61,9 @@ const blacklistAdd = async (req, res, url) => {
         // POST 改(闸机侧仅本机管理员,?days=N,1-365)。
 const sessionDays = async (req, res, url) => {
           const isPost = req.method === 'POST'
+          // M4(2026-12-10 测试报告):改会话有效期属安全姿态变更,仅限本机;
+          // GET 读值放行(远程面板要展示当前天数)。
+          if (isPost && !isLocalCall(req)) { sendJson(res, 403, LOCAL_ONLY_DENY); return }
           try {
             const target = 'http://127.0.0.1:' + gatePort()
               + '/browserctl-gate/session-days'
@@ -84,6 +100,9 @@ const sig = async (req, res, url) => {
 }
 
 const sigToggle = async (req, res, url) => {
+          // M4(2026-12-10 测试报告):切 L1 强制开关属安全姿态变更,仅限本机
+          // (远程面板的签名卡读值/状态灯照常可用)。
+          if (!isLocalCall(req)) { sendJson(res, 403, LOCAL_ONLY_DENY); return }
           // L1 强制开关切换:闸机侧仅本机管理员可 POST,这里代持令牌转发。
           // 面板先核对「宽容期事件归零」再点;闸机对错签名恒拒,误开也不放大权限。
           // DSH webServer 排空请求体:enforce 走查询串(?enforce=1/0),与 totp-toggle 同口径;
@@ -122,6 +141,9 @@ const sigHealth = async (req, res, url) => {
 }
 
 const gateRestart = async (req, res, url) => {
+          // M4(2026-12-10 测试报告):重启闸机=对宿主机进程的运维操作,仅限本机,
+          // 防持有效会话的远程设备反复触发(可用性破坏面)。
+          if (!isLocalCall(req)) { sendJson(res, 403, LOCAL_ONLY_DENY); return }
           // 一键重启闸机:响应后闸机自退,看门狗 ~5s 内用新代码拉起。
           try {
             const r = await fetch('http://127.0.0.1:' + gatePort() + '/browserctl-gate/gate-restart', {
@@ -136,6 +158,9 @@ const gateRestart = async (req, res, url) => {
 }
 
 const revokeAll = async (req, res, url) => {
+          // M4(2026-12-10 测试报告):清除全部授权是毁灭性管理操作,仅限本机
+          // (远程已配对面板不能代触发,与 webpair「不能代点同意」同一原则)。
+          if (!isLocalCall(req)) { sendJson(res, 403, LOCAL_ONLY_DENY); return }
           // 一键清除所有授权:撤销全部会话 + 全部设备签名密钥 + 作废未用配对码。
           // 危险操作,闸机侧只认本机管理员令牌;面板侧要求二次确认 + 输入框验证。
           try {

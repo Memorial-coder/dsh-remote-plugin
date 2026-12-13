@@ -18,7 +18,7 @@ import {
   START_LOG_MAX,
   coreNotFoundError,
 } from './const.js'
-import { pidAlive, readSecrets, readState, writeSecrets, writeState } from './state-io.js'
+import { pidAlive, readSecrets, readState, writeSecrets, writeStateFields } from './state-io.js'
 import { PY_NOT_FOUND, resolvePython } from './elevate.js'
 import { sendJson } from './auth.js'
 import { tunnelState } from './tunnel-state.js'
@@ -66,7 +66,11 @@ function decodeLogBuffer(buf) {
   return out
 }
 
-/** 读文本文件尾部(最多 maxBytes)。读不到返回 ''。 */
+/** 读文本文件尾部(最多 maxBytes)。读不到返回 ''。
+ *  P10 处置(2026-12-11):曾试加 1.5s mtime 缓存,但「同长度覆写落在同一 mtime 刻度」
+ *  时会吐旧端口内容,而本函数的读数直接喂给 tunnelReady 的就绪判定
+ *  (lastSuccessPort===want)——缓存省一次 64KB 读,却给就绪主路径引入误判风险,
+ *  回归测试也抓到 flake。收益小风险大,放弃缓存,保持直读。 */
 function readTextTail(file, maxBytes = 65536) {
   try {
     const info = statSync(file)
@@ -122,7 +126,8 @@ function tunnelReady() {
   if ((!hasFlag || st.tunnel_ok !== true) && pid > 0 && pidAlive(pid)) {
     if (want > 0 && lastSuccessPort(readTextTail(FRPC_LOG)) === want) {
       try {
-        writeState({ ...st, tunnel_ok: true, tunnel_error: '', tunnel_ts: Date.now() / 1000 })
+        // M6:字段级写,不回写整快照(避免盖掉闸机刚落的其它字段)
+        writeStateFields({ tunnel_ok: true, tunnel_error: '', tunnel_ts: Date.now() / 1000 })
       } catch {}
       return { ok: true, tunnel: { ...tunnel, ok: true } }
     }
@@ -445,10 +450,11 @@ async function buildTunnel() {
     if (j.linkSecret) sec2.server_link_secret = j.linkSecret
     writeSecrets(sec2)
     try {
-      const st = readState()
-      st.remote_port = Number(j.remotePort)
-      if (j.linkSecret) st.link_secret = j.linkSecret
-      writeState(st)
+      // M6:字段级写(claim 只涉及 remote_port/link_secret 两个键)
+      writeStateFields({
+        remote_port: Number(j.remotePort),
+        ...(j.linkSecret ? { link_secret: j.linkSecret } : {}),
+      })
     } catch (e) { /* state 写失败不影响启动 */ }
   }
   const result = runBrowserctl(['start'])

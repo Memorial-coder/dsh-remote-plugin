@@ -7,7 +7,7 @@ import { spawn } from 'node:child_process'
 import crypto from 'node:crypto'
 import path from 'node:path'
 import { OAUTH_CLIENT_ID, OFFICIAL_API_BASE, SCRIPT_PATH } from '../const.js'
-import { readSecrets, readState, writeSecrets, writeState } from '../state-io.js'
+import { readSecrets, readState, writeSecrets, writeStateFields } from '../state-io.js'
 import { readRawBody, sendJson } from '../auth.js'
 import { applyOfficialSession } from '../gate-readers.js'
 
@@ -74,6 +74,10 @@ const oauthOpen = async (req, res, url) => {
               child.on('error', () => {}) // 失败静默,由 client 链接兜底
               child.unref()
               launched = true
+              // M1(2026-12-10 测试报告):spawn 同步成功几乎必然,不 break 会把两个候选
+              // (rundll32 与 explorer)都执行 = 授权页开两个标签。注释语义「任一成功即可」
+              // 与实现不符,这里对齐:第一个成功即收工。
+              break
             } catch { /* 尝试下一个方法 */ }
           }
           if (!launched) { sendJson(res, 500, { ok: false, error: '无法打开浏览器,请用下方链接手动打开' }); return }
@@ -138,11 +142,12 @@ const serverLogout = async (req, res, url) => {
           writeSecrets(sec)
           // link_secret 换回本机随机值:闸机此后签发的 Cookie 不再匹配注册表,
           // 等于把自己从公网入口断开(账号还在服务器,重新登录即恢复)。
+          // (M6:字段级写,只碰 link_secret/gate_kick_seq,不回写整快照)
           try {
-            const st = readState()
-            st.link_secret = crypto.randomBytes(16).toString('hex')
-            st.gate_kick_seq = (st.gate_kick_seq || 0) + 1
-            writeState(st)
+            writeStateFields({
+              link_secret: crypto.randomBytes(16).toString('hex'),
+              gate_kick_seq: (readState().gate_kick_seq || 0) + 1,
+            })
           } catch (e) {}
           sendJson(res, 200, { ok: true })
           return
@@ -185,6 +190,22 @@ const serverLogin = async (req, res, url) => {
             sec.server_panel_url = j.panelUrl || ''
             if (Number(j.remotePort) > 0) sec.frp_remote_port = Number(j.remotePort)
             else delete sec.frp_remote_port
+            // S1(2026-12-10 测试报告):密码登录此前不回写 state.link_secret ——
+            // 「退出登录→密码重登」后 serverLogout 已把 state.link_secret 换成随机值,
+            // 闸机用随机密钥签 bc-gate Cookie,与边缘注册表(按服务端 linkSecret 验签)
+            // 永久失配 → 远端配对全 401;且租约复用让「重建隧道」不经过 claim,
+            // 没有任何自愈路径。必须与设备授权流(applyOfficialSession)同口径落 state。
+            if (j.linkSecret || Number(j.remotePort) > 0) {
+              try {
+                writeStateFields({
+                  ...(j.linkSecret ? { link_secret: j.linkSecret } : {}),
+                  ...(Number(j.remotePort) > 0 ? { remote_port: Number(j.remotePort) } : {}),
+                })
+              } catch (e) { /* state 写失败不阻断登录 */ }
+            }
+            // P7:对齐 config 切回官方模式——清掉自建覆盖字段,避免残留 ssh_host/frp_server_port
+            delete sec.ssh_host
+            delete sec.frp_server_port
             writeSecrets(sec)
             sendJson(res, 200, { ok: true, email: sec.server_email, uid: sec.server_uid })
           } catch (e) {

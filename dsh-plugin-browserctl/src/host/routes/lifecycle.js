@@ -3,12 +3,12 @@
  * 逐字节纯搬运):ensure / status / stop / elevate / qr / link。
  * handler 签名 (req, res, url):url 由主 handler 解析后传入(原 if 链共享同一 url)。
  */
-import { OFFICIAL_API_BASE, adminHeaders } from '../const.js'
+import { OFFICIAL_API_BASE, adminHeaders, LOCAL_ONLY_DENY } from '../const.js'
 import { tunnelState } from '../tunnel-state.js'
 import { readSecrets, readState } from '../state-io.js'
 import { buildTunnel, gatePort, portOpen, runBrowserctl, tunnelGuard, tunnelReady } from '../tunnel.js'
 import { runElevated, runAntivirusFix } from '../elevate.js'
-import { qrSvg, sendJson } from '../auth.js'
+import { isLocalCall, qrSvg, sendJson } from '../auth.js'
 import { effectivePanelUrl, secretLink, toUidUrl } from '../gate-readers.js'
 
 const ensure = async (req, res, url) => {
@@ -76,6 +76,9 @@ const stop = async (req, res, url) => {
 }
 
 const elevate = async (req, res, url) => {
+          // M4(2026-12-10 测试报告):UAC 对话框只能在物理本机确认,远程触发等于
+          // 对宿主弹 UAC(可被反复触发成轰炸)——仅限本机调用。
+          if (!isLocalCall(req)) { sendJson(res, 403, LOCAL_ONLY_DENY); return }
           // 提权启动/停止:只有「点按钮」才会走到这里(前端在启动失败后给出按钮),
           // 不会自动弹 UAC。start 时按普通启动同一套门禁(官方模式要先登录),
           // 否则用户绕过登录直接提权起隧道,公网入口拿不到端口。
@@ -151,6 +154,8 @@ const link = async (req, res, url) => {
 }
 
 const fixAv = async (req, res, url) => {
+          // M4(2026-12-10 测试报告):与 elevate 同理,弹 UAC 的操作仅限本机。
+          if (!isLocalCall(req)) { sendJson(res, 403, LOCAL_ONLY_DENY); return }
           // 「修复杀软拦截」:以管理员身份跑 kit 里的 fix-antivirus.ps1(解除 MOTW、
           // 给本目录加 Defender/管家排除项、验证 frpc.exe 能跑)。UAC 由 Windows 弹,
           // 用户点「是」后脚本在隐藏窗口执行,输出落 browserctl_antivirus.log 尾部回给面板。

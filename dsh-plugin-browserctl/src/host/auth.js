@@ -37,13 +37,31 @@ function compareVersions(a, b) {
   return 0
 }
 
-/** 读取请求原始 body (Buffer),用于 multipart 转发 */
-function readRawBody(req) {
+/** 读取请求原始 body (Buffer),用于 multipart 转发。
+ *  2026-12-04 加 maxBytes 上限(默认 2MB):此前无上限,持有效 Cookie 的客户端可推大 body
+ *  让 DSH 进程内存瞬时膨胀(闸机侧同类护栏 MAX_RESPONSE_BYTES 的插件侧对应)。
+ *  超限 reject(PAYLOAD_TOO_LARGE),调用方的既有 try/catch 会按空 body 走后续校验——
+ *  config/login/webpair 的合法载荷最大是登录表单,2MB 足够。 */
+function readRawBody(req, maxBytes) {
+  const cap = maxBytes || (2 * 1024 * 1024)
   return new Promise((resolve, reject) => {
     const chunks = []
-    req.on('data', chunk => chunks.push(chunk))
-    req.on('end', () => resolve(Buffer.concat(chunks)))
-    req.on('error', reject)
+    let total = 0
+    let done = false
+    req.on('data', chunk => {
+      if (done) return
+      total += chunk.length
+      if (total > cap) {
+        done = true
+        try { req.removeAllListeners('data'); req.removeAllListeners('end'); req.removeAllListeners('error') } catch (e) {}
+        try { req.destroy() } catch (e2) {}
+        reject(new Error('PAYLOAD_TOO_LARGE:' + cap))
+        return
+      }
+      chunks.push(chunk)
+    })
+    req.on('end', () => { if (!done) { done = true; resolve(Buffer.concat(chunks)) } })
+    req.on('error', e => { if (!done) { done = true; reject(e) } })
   })
 }
 
@@ -131,6 +149,13 @@ function apiAuthorized(req) {
   return false
 }
 
+// 「真正本机」判据(M4,2026-12-10 测试报告):经 nginx/闸机转发进来的请求必带
+// X-Real-IP 或 X-Forwarded-For;本机直连两者皆无。此前内联在 index.js 闸机反代/
+// totp-kick/webpair 三处,特权路由统一收口到这里,语义与既有实现逐字相同。
+function isLocalCall(req) {
+  return !req.headers['x-real-ip'] && !req.headers['x-forwarded-for']
+}
+
 // ---- CSRF 防御(状态变更路由) -----------------------------------------------
 // 背景:apiAuthorized 的「本机直连」通道对「对端 loopback 且无转发头」的请求放行,
 // 公网页面向 http://127.0.0.1:<DSH端口>/browserctl/api/* 发的跨站请求同样满足它。
@@ -157,4 +182,4 @@ function csrfBlocked(req) {
   return true
 }
 
-export { qrSvg, sendJson, readRawBody, isLoopbackHost, parseCookies, b64u, verifyGateCookie, apiAuthorized, csrfBlocked }
+export { qrSvg, sendJson, readRawBody, isLoopbackHost, parseCookies, b64u, verifyGateCookie, apiAuthorized, csrfBlocked, isLocalCall }

@@ -4689,7 +4689,22 @@ var CSRF_PROTECTED = /* @__PURE__ */ new Set([
   "/browserctl/api/config",
   // 2026-12-02：webpair 的开关/同意/拒绝/移除授权都是写操作，必须过 CSRF 判定，
   // 否则任意网页可用 fetch(no-cors) 静默关掉用户的「允许网页配对」开关。
-  "/browserctl/api/webpair"
+  "/browserctl/api/webpair",
+  // 2026-12-04:批次②路由表化后新增的 5 条写路由补进清单(revoke-all 清空全部会话+设备密钥、
+  // gate-restart 重启闸机、fix-av 弹 UAC、repair-tunnel 重建隧道、session-days 改会话有效期),
+  // 之前不在清单:本机恶意网页跨站请求恰好满足 apiAuthorized 的本机直连通道,可无 CSRF 直接触发。
+  // test/csrf-coverage.cjs 双向断言锁死:非只读路由必须在本清单,且清单不含已删路由。
+  "/browserctl/api/revoke-all",
+  "/browserctl/api/gate-restart",
+  "/browserctl/api/fix-av",
+  "/browserctl/api/repair-tunnel",
+  "/browserctl/api/session-days",
+  // 2026-12-11(M2/P1,测试报告):带副作用的 GET 不算只读——export-diag 可把诊断 txt
+  // 写进 ?dir= 指定的任意已存在目录,qr 会铸造 24h 引导 token;此前登记在只读白名单,
+  // 本机恶意网页的跨站 GET(no-cors)可无 CSRF 触发。与 ticket/reveal 同口径纳入防护:
+  // 同源 fetch 与带转发头的远程面板不受影响(csrfBlocked 对两者本就放行)。
+  "/browserctl/api/ticket/export-diag",
+  "/browserctl/api/qr"
 ]);
 var GATE_PFX = "/browserctl-gate";
 var GATE_WRITE_PATHS = [
@@ -4706,6 +4721,7 @@ var GATE_WRITE_PATHS = [
   "/totp-reset",
   "/bootstrap"
 ];
+var LOCAL_ONLY_DENY = { ok: false, error: "\u4EC5\u9650\u5728\u8FD9\u53F0\u7535\u8111\u4E0A\u64CD\u4F5C(\u8FDC\u7A0B\u9762\u677F\u4E0D\u80FD\u6267\u884C\u6B64\u64CD\u4F5C)" };
 
 // src/host/tunnel-state.js
 var tunnelState = {
@@ -4727,6 +4743,7 @@ import { chmodSync, readFileSync as readFileSync2, renameSync, rmSync, writeFile
 function atomicWrite(file, data) {
   const tmp = file + ".tmp";
   writeFileSync(tmp, data, "utf8");
+  hardenFileAcl(tmp);
   try {
     renameSync(tmp, file);
   } catch (e) {
@@ -4736,7 +4753,6 @@ function atomicWrite(file, data) {
     }
     throw e;
   }
-  hardenFileAcl(file);
 }
 var _aclWarned = /* @__PURE__ */ new Set();
 function hardenFileAcl(file) {
@@ -4798,14 +4814,21 @@ function writeBlacklist(rows) {
   const deduped = [];
   for (const r of rows || []) {
     const ip = String(r && r.ip || "").trim();
-    if (!ip || seen.has(ip)) continue;
-    seen.add(ip);
+    const dev = String(r && r.dev || "").trim();
+    const key = ip || (dev ? "dev:" + dev : "");
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
     deduped.push({ ...r, ip });
   }
   atomicWrite(BLACKLIST_PATH, JSON.stringify(deduped, null, 2));
   return deduped;
 }
-function writeState(st) {
+function writeStateFields(patch) {
+  const st = readState();
+  for (const [k, v] of Object.entries(patch || {})) {
+    if (v === void 0) delete st[k];
+    else st[k] = v;
+  }
   atomicWrite(STATE_PATH, JSON.stringify(st, null, 2));
 }
 function readSecrets() {
@@ -5044,12 +5067,44 @@ function sendJson(res, code, obj) {
   res.writeHead(code, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
   res.end(body);
 }
-function readRawBody(req) {
+function readRawBody(req, maxBytes) {
+  const cap = maxBytes || 2 * 1024 * 1024;
   return new Promise((resolve, reject) => {
     const chunks = [];
-    req.on("data", (chunk) => chunks.push(chunk));
-    req.on("end", () => resolve(Buffer.concat(chunks)));
-    req.on("error", reject);
+    let total = 0;
+    let done = false;
+    req.on("data", (chunk) => {
+      if (done) return;
+      total += chunk.length;
+      if (total > cap) {
+        done = true;
+        try {
+          req.removeAllListeners("data");
+          req.removeAllListeners("end");
+          req.removeAllListeners("error");
+        } catch (e) {
+        }
+        try {
+          req.destroy();
+        } catch (e2) {
+        }
+        reject(new Error("PAYLOAD_TOO_LARGE:" + cap));
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => {
+      if (!done) {
+        done = true;
+        resolve(Buffer.concat(chunks));
+      }
+    });
+    req.on("error", (e) => {
+      if (!done) {
+        done = true;
+        reject(e);
+      }
+    });
   });
 }
 var LOOPBACK_HOSTS = /* @__PURE__ */ new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
@@ -5121,6 +5176,9 @@ function apiAuthorized(req) {
     return true;
   }
   return false;
+}
+function isLocalCall(req) {
+  return !req.headers["x-real-ip"] && !req.headers["x-forwarded-for"];
 }
 var CSRF_LOOPBACK_HOST = /^(?:127\.0\.0\.1|localhost|\[::1\]|::1)(?::\d+)?$/i;
 function csrfBlocked(req) {
@@ -5217,7 +5275,7 @@ function tunnelReady() {
   if ((!hasFlag || st.tunnel_ok !== true) && pid > 0 && pidAlive(pid)) {
     if (want > 0 && lastSuccessPort(readTextTail(FRPC_LOG)) === want) {
       try {
-        writeState({ ...st, tunnel_ok: true, tunnel_error: "", tunnel_ts: Date.now() / 1e3 });
+        writeStateFields({ tunnel_ok: true, tunnel_error: "", tunnel_ts: Date.now() / 1e3 });
       } catch {
       }
       return { ok: true, tunnel: { ...tunnel, ok: true } };
@@ -5487,10 +5545,10 @@ async function buildTunnel() {
     if (j.linkSecret) sec2.server_link_secret = j.linkSecret;
     writeSecrets(sec2);
     try {
-      const st = readState();
-      st.remote_port = Number(j.remotePort);
-      if (j.linkSecret) st.link_secret = j.linkSecret;
-      writeState(st);
+      writeStateFields({
+        remote_port: Number(j.remotePort),
+        ...j.linkSecret ? { link_secret: j.linkSecret } : {}
+      });
     } catch (e) {
     }
   }
@@ -5556,12 +5614,14 @@ function applyOfficialSession(j) {
   sec.server_panel_url = j.panelUrl || "";
   if (Number(j.remotePort) > 0) sec.frp_remote_port = Number(j.remotePort);
   if (j.frpToken) sec.frp_token = j.frpToken;
+  delete sec.ssh_host;
+  delete sec.frp_server_port;
   writeSecrets(sec);
   try {
-    const st = readState();
-    if (j.linkSecret) st.link_secret = j.linkSecret;
-    if (Number(j.remotePort) > 0) st.remote_port = Number(j.remotePort);
-    writeState(st);
+    const patch = {};
+    if (j.linkSecret) patch.link_secret = j.linkSecret;
+    if (Number(j.remotePort) > 0) patch.remote_port = Number(j.remotePort);
+    if (Object.keys(patch).length) writeStateFields(patch);
   } catch (e) {
   }
 }
@@ -5684,20 +5744,22 @@ function exportDir() {
   return base;
 }
 function totpWrite(enabled, reset) {
-  const st = readState();
-  if (enabled && (reset || !st.totp_secret)) {
-    st.totp_secret = base32Encode(crypto2.randomBytes(20));
+  const cur = readState();
+  const patch = {
+    totp_enabled: !!enabled,
+    gate_kick_seq: (cur.gate_kick_seq || 0) + 1
+  };
+  if (enabled && (reset || !cur.totp_secret)) {
+    patch.totp_secret = base32Encode(crypto2.randomBytes(20));
   }
-  if (!enabled && reset) delete st.totp_secret;
-  st.totp_enabled = !!enabled;
-  st.gate_kick_seq = (st.gate_kick_seq || 0) + 1;
-  if (enabled) delete st.gate_kicked_devs;
+  if (!enabled && reset) patch.totp_secret = void 0;
+  if (enabled) patch.gate_kicked_devs = void 0;
   try {
-    writeState(st);
+    writeStateFields(patch);
   } catch (e) {
     return { ok: false, error: String(e) };
   }
-  return { ok: true, enabled: !!enabled, secret: st.totp_secret || null };
+  return { ok: true, enabled: !!enabled, secret: readState().totp_secret || null };
 }
 var B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 function base32Encode(buf) {
@@ -5818,6 +5880,10 @@ var stop = async (req, res, url) => {
   return;
 };
 var elevate = async (req, res, url) => {
+  if (!isLocalCall(req)) {
+    sendJson(res, 403, LOCAL_ONLY_DENY);
+    return;
+  }
   const action = (url.searchParams.get("action") || "start").toLowerCase();
   if (action !== "start" && action !== "stop") {
     sendJson(res, 400, { ok: false, error: "action \u53EA\u80FD\u662F start \u6216 stop" });
@@ -5886,6 +5952,10 @@ var link = async (req, res, url) => {
   return;
 };
 var fixAv = async (req, res, url) => {
+  if (!isLocalCall(req)) {
+    sendJson(res, 403, LOCAL_ONLY_DENY);
+    return;
+  }
   const r = await runAntivirusFix();
   sendJson(res, r.ok ? 200 : r.canceled ? 409 : 500, r);
   return;
@@ -6025,6 +6095,10 @@ var totp = async (req, res, url) => {
   return;
 };
 var totpToggle = async (req, res, url) => {
+  if (!isLocalCall(req)) {
+    sendJson(res, 403, LOCAL_ONLY_DENY);
+    return;
+  }
   const enabled = (url.searchParams.get("enabled") || "").trim();
   const reset = (url.searchParams.get("reset") || "").trim();
   const result = totpWrite(enabled === "1", reset === "1");
@@ -6040,8 +6114,8 @@ var totpToggle = async (req, res, url) => {
 };
 var totpKick = async (req, res, url) => {
   const dev = (url.searchParams.get("dev") || "").trim();
-  const isLocalCall2 = !req.headers["x-real-ip"] && !req.headers["x-forwarded-for"];
-  if (isLocalCall2) {
+  const isLocalCall3 = !req.headers["x-real-ip"] && !req.headers["x-forwarded-for"];
+  if (isLocalCall3) {
     try {
       const target = dev ? "http://127.0.0.1:" + gatePort() + "/browserctl-gate/kick?dev=" + encodeURIComponent(dev) : "http://127.0.0.1:" + gatePort() + "/browserctl-gate/kick-all";
       const r = await fetch(target, {
@@ -6062,13 +6136,9 @@ var totpKick = async (req, res, url) => {
     }
   }
   const st = readState();
-  if (dev) {
-    st.gate_kick_devs = [...st.gate_kick_devs || [], dev];
-  } else {
-    st.gate_kick_seq = (st.gate_kick_seq || 0) + 1;
-  }
+  const kickPatch = dev ? { gate_kick_devs: [...st.gate_kick_devs || [], dev] } : { gate_kick_seq: (st.gate_kick_seq || 0) + 1 };
   try {
-    writeState(st);
+    writeStateFields(kickPatch);
   } catch (e) {
     sendJson(res, 500, { ok: false, error: String(e) });
     return;
@@ -6110,8 +6180,15 @@ var blacklistAdd = async (req, res, url) => {
     sendJson(res, 400, { ok: false, error: "\u7F3A\u5C11 ip \u6216 dev \u53C2\u6570" });
     return;
   }
+  if (ip) {
+    const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(ip);
+    if (!m || m.slice(1).some((x) => Number(x) > 255)) {
+      sendJson(res, 400, { ok: false, error: "IP \u683C\u5F0F\u4E0D\u6B63\u786E(\u4EC5\u652F\u6301 IPv4)" });
+      return;
+    }
+  }
   const rows = readBlacklist();
-  const existing = rows.find((r) => r.ip === ip);
+  const existing = ip ? rows.find((r) => r.ip === ip) : rows.find((r) => !(r.ip || "").trim() && (r.dev || "").trim() === dev);
   if (existing) {
     const n = (url.searchParams.get("name") || "").trim();
     const rs = (url.searchParams.get("reason") || "").trim();
@@ -6137,6 +6214,10 @@ var blacklistAdd = async (req, res, url) => {
 };
 var sessionDays = async (req, res, url) => {
   const isPost = req.method === "POST";
+  if (isPost && !isLocalCall(req)) {
+    sendJson(res, 403, LOCAL_ONLY_DENY);
+    return;
+  }
   try {
     const target = "http://127.0.0.1:" + gatePort() + "/browserctl-gate/session-days" + (isPost ? "?days=" + encodeURIComponent(url.searchParams.get("days") || "") : "");
     const r = await fetch(target, {
@@ -6166,6 +6247,10 @@ var sig = async (req, res, url) => {
   return;
 };
 var sigToggle = async (req, res, url) => {
+  if (!isLocalCall(req)) {
+    sendJson(res, 403, LOCAL_ONLY_DENY);
+    return;
+  }
   const enforce = (url.searchParams.get("enforce") || "").trim() === "1" ? "1" : "0";
   const force = (url.searchParams.get("force") || "").trim() === "1" ? "&force=1" : "";
   try {
@@ -6196,6 +6281,10 @@ var sigHealth = async (req, res, url) => {
   return;
 };
 var gateRestart = async (req, res, url) => {
+  if (!isLocalCall(req)) {
+    sendJson(res, 403, LOCAL_ONLY_DENY);
+    return;
+  }
   try {
     const r = await fetch("http://127.0.0.1:" + gatePort() + "/browserctl-gate/gate-restart", {
       method: "POST",
@@ -6210,6 +6299,10 @@ var gateRestart = async (req, res, url) => {
   return;
 };
 var revokeAll = async (req, res, url) => {
+  if (!isLocalCall(req)) {
+    sendJson(res, 403, LOCAL_ONLY_DENY);
+    return;
+  }
   try {
     const r = await fetch("http://127.0.0.1:" + gatePort() + "/browserctl-gate/revoke-all", {
       method: "POST",
@@ -6304,6 +6397,7 @@ var oauthOpen = async (req, res, url) => {
       });
       child.unref();
       launched = true;
+      break;
     } catch {
     }
   }
@@ -6374,10 +6468,10 @@ var serverLogout = async (req, res, url) => {
   delete sec.frp_token_official;
   writeSecrets(sec);
   try {
-    const st = readState();
-    st.link_secret = crypto3.randomBytes(16).toString("hex");
-    st.gate_kick_seq = (st.gate_kick_seq || 0) + 1;
-    writeState(st);
+    writeStateFields({
+      link_secret: crypto3.randomBytes(16).toString("hex"),
+      gate_kick_seq: (readState().gate_kick_seq || 0) + 1
+    });
   } catch (e) {
   }
   sendJson(res, 200, { ok: true });
@@ -6426,6 +6520,17 @@ var serverLogin = async (req, res, url) => {
     sec.server_panel_url = j.panelUrl || "";
     if (Number(j.remotePort) > 0) sec.frp_remote_port = Number(j.remotePort);
     else delete sec.frp_remote_port;
+    if (j.linkSecret || Number(j.remotePort) > 0) {
+      try {
+        writeStateFields({
+          ...j.linkSecret ? { link_secret: j.linkSecret } : {},
+          ...Number(j.remotePort) > 0 ? { remote_port: Number(j.remotePort) } : {}
+        });
+      } catch (e) {
+      }
+    }
+    delete sec.ssh_host;
+    delete sec.frp_server_port;
     writeSecrets(sec);
     sendJson(res, 200, { ok: true, email: sec.server_email, uid: sec.server_uid });
   } catch (e) {
@@ -7238,10 +7343,10 @@ var ROUTES5 = {
 
 // src/host/routes/webpair.js
 var adminUrl = () => "http://127.0.0.1:" + gatePort() + "/browserctl-gate/webpair/admin";
-var isLocalCall = (req) => !req.headers["x-real-ip"] && !req.headers["x-forwarded-for"];
+var isLocalCall2 = (req) => !req.headers["x-real-ip"] && !req.headers["x-forwarded-for"];
 var DENY_REMOTE = { ok: false, error: "\u4EC5\u9650\u5728\u8FD9\u53F0\u7535\u8111\u4E0A\u64CD\u4F5C\uFF08\u8FDC\u7A0B\u9762\u677F\u4E0D\u80FD\u4EE3\u70B9\u540C\u610F\uFF09" };
 var webpairGet = async (req, res) => {
-  if (!isLocalCall(req)) {
+  if (!isLocalCall2(req)) {
     sendJson(res, 403, DENY_REMOTE);
     return;
   }
@@ -7266,7 +7371,7 @@ var webpairGet = async (req, res) => {
   }
 };
 var webpairPost = async (req, res) => {
-  if (!isLocalCall(req)) {
+  if (!isLocalCall2(req)) {
     sendJson(res, 403, DENY_REMOTE);
     return;
   }
@@ -7362,12 +7467,25 @@ function apply(ctx, config2 = {}) {
         return;
       }
       const chunks = [];
+      let bodyTotal = 0;
+      let bodyTooLarge = false;
       try {
-        for await (const c of req) chunks.push(c);
+        for await (const c of req) {
+          bodyTotal += c.length;
+          if (bodyTotal > 2 * 1024 * 1024) {
+            bodyTooLarge = true;
+            break;
+          }
+          chunks.push(c);
+        }
       } catch {
       }
+      if (bodyTooLarge) {
+        sendJson(res, 413, { ok: false, error: "\u8BF7\u6C42\u4F53\u8D85\u8FC7 2MB \u4E0A\u9650" });
+        return;
+      }
       const body = Buffer.concat(chunks);
-      const isLocalCall2 = !req.headers["x-real-ip"] && !req.headers["x-forwarded-for"];
+      const isLocalCall3 = !req.headers["x-real-ip"] && !req.headers["x-forwarded-for"];
       let upstream;
       try {
         upstream = await fetch("http://127.0.0.1:" + gatePort() + url.pathname + url.search, {
@@ -7375,7 +7493,7 @@ function apply(ctx, config2 = {}) {
           headers: {
             "content-type": req.headers["content-type"] || "application/json",
             cookie: req.headers["cookie"] || "",
-            ...isLocalCall2 ? adminHeaders() : {}
+            ...isLocalCall3 ? adminHeaders() : {}
           },
           body: body.length ? body : void 0,
           signal: AbortSignal.timeout(1e4)
@@ -7389,8 +7507,8 @@ function apply(ctx, config2 = {}) {
       const ct = upstream.headers.get("content-type");
       if (ct) headers["content-type"] = ct;
       const setCookies = upstream.headers.getSetCookie ? upstream.headers.getSetCookie() : [];
+      if (setCookies.length) headers["set-cookie"] = setCookies;
       res.writeHead(upstream.status, headers);
-      for (const sc of setCookies) res.setHeader("Set-Cookie", sc);
       res.end(text);
     }
   }), "dshremote: gate proxy");

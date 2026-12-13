@@ -17,7 +17,7 @@ import {
   START_LOG,
   WATCH_LOG,
 } from './const.js'
-import { readSecrets, readState, writeSecrets, writeState } from './state-io.js'
+import { readSecrets, readState, writeSecrets, writeStateFields } from './state-io.js'
 import { decodeLogBuffer } from './tunnel.js'
 
 // 官方登录/设备授权成功 → 落 per-user 密钥与分配端口(secrets/state)。
@@ -34,12 +34,17 @@ function applyOfficialSession(j) {
   if (Number(j.remotePort) > 0) sec.frp_remote_port = Number(j.remotePort)
   // 官方 frps token 由服务器下发(不进插件源码);服务器没配则保留现值
   if (j.frpToken) sec.frp_token = j.frpToken
+  // P7(2026-12-10 测试报告):对齐 config 切回官方模式——清掉自建覆盖字段,
+  // 避免残留 ssh_host/frp_server_port 影响后续面板链接与自建隧道判定。
+  delete sec.ssh_host
+  delete sec.frp_server_port
   writeSecrets(sec)
   try {
-    const st = readState()
-    if (j.linkSecret) st.link_secret = j.linkSecret
-    if (Number(j.remotePort) > 0) st.remote_port = Number(j.remotePort)
-    writeState(st)
+    // M6:字段级写(登录/授权只涉及 link_secret/remote_port)
+    const patch = {}
+    if (j.linkSecret) patch.link_secret = j.linkSecret
+    if (Number(j.remotePort) > 0) patch.remote_port = Number(j.remotePort)
+    if (Object.keys(patch).length) writeStateFields(patch)
   } catch (e) {
     // state 写失败(ACL/占用)不算失败,下次重启闸机后 secrets 仍会生效
   }
@@ -186,20 +191,24 @@ function exportDir() {
 }
 
 function totpWrite(enabled, reset) {
-  const st = readState()
-  if (enabled && (reset || !st.totp_secret)) {
-    st.totp_secret = base32Encode(crypto.randomBytes(20))
+  // M6:字段级写——2FA 开关只涉及 totp_enabled/totp_secret/gate_kick_seq/gate_kicked_devs,
+  // 不回写整快照(避免盖掉闸机刚落的其它字段)。patch 值 undefined = 删除该键。
+  const cur = readState()
+  const patch = {
+    totp_enabled: !!enabled,
+    gate_kick_seq: (cur.gate_kick_seq || 0) + 1,
   }
-  if (!enabled && reset) delete st.totp_secret
-  st.totp_enabled = !!enabled
-  st.gate_kick_seq = (st.gate_kick_seq || 0) + 1
-  if (enabled) delete st.gate_kicked_devs // 2FA 启用后由动态码把关,清空"2FA 关闭时"的已踢名单
+  if (enabled && (reset || !cur.totp_secret)) {
+    patch.totp_secret = base32Encode(crypto.randomBytes(20))
+  }
+  if (!enabled && reset) patch.totp_secret = undefined
+  if (enabled) patch.gate_kicked_devs = undefined // 2FA 启用后由动态码把关,清空"2FA 关闭时"的已踢名单
   try {
-    writeState(st)
+    writeStateFields(patch)
   } catch (e) {
     return { ok: false, error: String(e) }
   }
-  return { ok: true, enabled: !!enabled, secret: st.totp_secret || null }
+  return { ok: true, enabled: !!enabled, secret: (readState().totp_secret) || null }
 }
 
 const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'

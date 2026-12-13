@@ -2,10 +2,10 @@
  * host/routes/pairing.js — 配对/2FA 路由(批次②b 自 src/index.js apply() 的 if 链
  * 逐字节纯搬运):pair / pair-status / pair-long / totp / totp-toggle / totp-kick。
  */
-import { adminHeaders } from '../const.js'
-import { readState, writeState } from '../state-io.js'
+import { adminHeaders, LOCAL_ONLY_DENY } from '../const.js'
+import { readState, writeStateFields } from '../state-io.js'
 import { gatePort, tunnelGuard } from '../tunnel.js'
-import { qrSvg, sendJson } from '../auth.js'
+import { isLocalCall, qrSvg, sendJson } from '../auth.js'
 import {
   effectivePanelUrl,
   readDevices,
@@ -119,6 +119,9 @@ const totp = async (req, res, url) => {
 }
 
 const totpToggle = async (req, res, url) => {
+          // M4(2026-12-10 测试报告):开/关/重置 2FA 属安全姿态变更,仅限本机
+          // (远程面板的 2FA 状态展示与设备列表照常可用)。
+          if (!isLocalCall(req)) { sendJson(res, 403, LOCAL_ONLY_DENY); return }
           // DSH webServer 排空请求体:参数走查询串
           const enabled = (url.searchParams.get('enabled') || '').trim()
           const reset = (url.searchParams.get('reset') || '').trim()
@@ -164,14 +167,13 @@ const totpKick = async (req, res, url) => {
             } catch {}
           }
           // 闸机未运行/不可达(非本机调用):退回老路径——写进 state 由闸机巡检消费
+          // (M6:字段级写,只碰 kick 队列相关键,不回写整快照)
           const st = readState()
-          if (dev) {
-            st.gate_kick_devs = [...(st.gate_kick_devs || []), dev]
-          } else {
-            st.gate_kick_seq = (st.gate_kick_seq || 0) + 1
-          }
+          const kickPatch = dev
+            ? { gate_kick_devs: [...(st.gate_kick_devs || []), dev] }
+            : { gate_kick_seq: (st.gate_kick_seq || 0) + 1 }
           try {
-            writeState(st)
+            writeStateFields(kickPatch)
           } catch (e) {
             sendJson(res, 500, { ok: false, error: String(e) })
             return

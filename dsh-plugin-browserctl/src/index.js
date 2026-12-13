@@ -87,9 +87,20 @@ export function apply(ctx, config = {}) {
         return
       }
       const chunks = []
+      let bodyTotal = 0
+      let bodyTooLarge = false
       try {
-        for await (const c of req) chunks.push(c)
+        // 2026-12-04:反代 body 加 2MB 上限(与 readRawBody 同口径),防内存膨胀
+        for await (const c of req) {
+          bodyTotal += c.length
+          if (bodyTotal > 2 * 1024 * 1024) { bodyTooLarge = true; break }
+          chunks.push(c)
+        }
       } catch {}
+      if (bodyTooLarge) {
+        sendJson(res, 413, { ok: false, error: '请求体超过 2MB 上限' })
+        return
+      }
       const body = Buffer.concat(chunks)
       // 只给「真正本机」的请求带管理令牌:经 nginx / 闸机转发进来的请求必然带
       // X-Real-IP 或 X-Forwarded-For。否则远程设备即使持有有效 bc-gate Cookie,
@@ -116,8 +127,11 @@ export function apply(ctx, config = {}) {
       const ct = upstream.headers.get('content-type')
       if (ct) headers['content-type'] = ct
       const setCookies = upstream.headers.getSetCookie ? upstream.headers.getSetCookie() : []
+      // 2026-12-04 修复:多枚 Set-Cookie 必须以数组一次设齐。setHeader 对同名头是覆盖
+      // 不是追加,循环赋值只留最后一枚——闸机 /verify、/pair/claim、cookie 滑动续期
+      // 会一次回多枚票,丢票即「接口 200 但后续 403」(kb/06 #54 同族)。
+      if (setCookies.length) headers['set-cookie'] = setCookies
       res.writeHead(upstream.status, headers)
-      for (const sc of setCookies) res.setHeader('Set-Cookie', sc)
       res.end(text)
     },
   }), 'dshremote: gate proxy')
