@@ -657,6 +657,12 @@ def dsh_candidates():
     return uniq
 
 
+_DSH_401_MARKERS = (
+    b"dsh web authentication",   # 旧版 DSH:纯文本 401
+    b"Connect to this Host",     # 2026-12 DSH 更新后:401 改为 HTML 登录页(标题),无旧特征串
+)
+
+
 def probe_dsh(port, timeout=2.0):
     """确认该端口是 DSH Web(未带 Cookie 访问 / 应返回 401 + 特征文案)。"""
     try:
@@ -664,7 +670,8 @@ def probe_dsh(port, timeout=2.0):
         urllib.request.urlopen(req, timeout=timeout)
         return False  # 200 反而不像未鉴权 DSH
     except urllib.error.HTTPError as e:
-        return e.code == 401 and b"dsh web authentication" in e.read(400)
+        body = e.read(1024)
+        return e.code == 401 and any(m in body for m in _DSH_401_MARKERS)
     except Exception:
         return False
 
