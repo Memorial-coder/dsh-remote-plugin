@@ -821,20 +821,39 @@ export const css = `
   font-variant-numeric: tabular-nums;
 }
 /* footer 槽位锚点:renderSlot 默认给 display:contents(内联样式),
-   多个 launchers 会变成横向 flex 兄弟互相叠压。强制纵向紧凑堆叠。 */
+   多个 launchers 会变成横向 flex 兄弟互相叠压。强制纵向紧凑堆叠。
+   align-self:flex-start:锚点自身不吞 footer 的空余高度 —— 否则桌面端
+   footer 有空余高度时条目会被拉成一大块(带滚动条的高盒子)。 */
 div[data-slot='sidebar.footer.action'] {
   display: flex !important;
   flex-direction: column;
   align-items: stretch;
+  align-self: flex-start !important;
   gap: 2px;
 }
-/* 关键:禁止子元素纵向拉伸,否则 desktop 端 footer 有空余高度时
-   "用量统计"等条目会被拉成一大块(带滚动条的高盒子) */
+/* 伸缩锁双写,新旧版 DSH 都兼容:
+   旧版槽位包装层是真盒子,'> *' 直接命中;新版(2026-12 起)包装层是
+   display:contents(盒属性惰性),必须打到 [data-slot-item] 的子元素
+   (按钮/trigger 本体)才生效。两条并存互不冲突。 */
 div[data-slot='sidebar.footer.action'] > * {
   flex: none !important;
   margin: 2px -2px !important;
   width: calc(100% + 4px);
   align-self: stretch;
+}
+div[data-slot='sidebar.footer.action'] [data-slot-item] > * {
+  flex: none !important;
+  margin: 2px -2px !important;
+  width: calc(100% + 4px);
+  align-self: stretch;
+}
+/* 内容左对齐:原语 Button(mXdinW_md)与单类选择器同优先级且注入更晚,
+   会把 justify-content/padding 盖成 center/0 14px。提升到 元素+类
+   两级选择器稳定压过它,与 bridge-next 参考实现(flex-start+0 10px 0 8px)
+   一致;折叠态([data-wide='false'] 两级类)优先级更高,圆钮居中不受影响。 */
+button.dshBrowserCtlLauncher {
+  justify-content: flex-start;
+  padding: 0 10px 0 8px;
 }
 /* 头部小浮层:关于 / 配置(复用主浮层遮罩与面板,仅收窄宽度) */
 .dshBrowserCtlPanelNested { width: min(460px, 94vw); }
