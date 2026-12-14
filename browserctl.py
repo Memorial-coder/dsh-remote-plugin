@@ -5144,6 +5144,30 @@ def _device_known(key):
     with _devices_lock:
         return key in _devices
 
+
+def device_ip_known_recent(ip, days=14):
+    """IP 是否出现在近 N 天的设备档案里(2026-12-14,#72 误报修复)。
+
+    用途:风控告警页的「自己人豁免」——设备档案按 dev 键累积、last_seen 随该
+    设备每次带 cookie 的请求刷新,所以主人手机/电脑的当前出口 IP 恒在档案里;
+    而拿到泄露链接的陌生人首次访问时 IP 必然不在。裸无 cookie 请求若来自
+    档案内 IP,几乎总是主人自己的新浏览器/预取/cookie 过期重连,走风控页+
+    推送+风险邮件只会吓到本人(2026-12-14 用户实测:自己手机点开也弹)。
+    代价:主人局域网内的访客也会被豁免——可接受,那是另一种威胁模型。"""
+    if not ip:
+        return False
+    now = time.time()
+    try:
+        with _devices_lock:
+            for d in _devices.values():
+                if str(d.get("ip") or "") != ip:
+                    continue
+                if now - float(d.get("last_seen") or 0) <= days * 86400:
+                    return True
+    except Exception:
+        return False
+    return False
+
 def _device_ensure(key, info, online=True, last_seen=None):
     """登记/更新设备档案。info: session dict(ip/ua/name/kind/devid/dev).
 
@@ -9432,12 +9456,24 @@ class GateHandler(BaseHTTPRequestHandler):
             from urllib.parse import urlsplit as _us
             ip = self._client_ip()
             path = _us(self.path).path
-            _risk_stage_access(ip, self.headers.get("User-Agent") or "", path)
+            ua = self.headers.get("User-Agent") or ""
+            purpose = "%s %s" % (self.headers.get("Sec-Purpose") or "",
+                                 self.headers.get("Purpose") or "")
+            # 「自己人豁免」(2026-12-14,#72 误报修复):近 14 天设备档案见过的 IP
+            # =主人自己/用过的设备网络(手机浏览器裸开、Chrome 预取、cookie 过期
+            # 重连都会无 cookie);预取(Sec-Purpose: prefetch)与内部租约探针同理。
+            # 一律按旧纯黑页处理:不登记、不发风控事件(不推手机)、不转发风险邮件。
+            if ("prefetch" in purpose.lower()
+                    or "browserctl-lease-probe" in ua
+                    or device_ip_known_recent(ip)):
+                self._send(200, DENIED_HTML)
+                return
+            _risk_stage_access(ip, ua, path)
             self._send(200, RISK_WARN_HTML,
                        headers=[("X-Robots-Tag", "noindex, nofollow")])
             try:
                 _append_event("risk", "未授权访问(无凭证) path=%s ip=%s dev=%s"
-                              % (path[:80], ip, _friendly_device_name(self.headers.get("User-Agent") or "")),
+                              % (path[:80], ip, _friendly_device_name(ua)),
                               cat="ban")
             except Exception:
                 pass
