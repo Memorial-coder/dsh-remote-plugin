@@ -33,6 +33,7 @@ import http.client
 import ipaddress
 import json
 import os
+import random
 import re
 import secrets as _secrets
 import socket
@@ -199,7 +200,8 @@ def _elevated_taskkill(pids):
                        creationflags=CREATE_NO_WINDOW)
     except Exception:
         return False
-    return not any(_pid_alive(p) for p in pids)
+    # kb/06 #58:全部「确认已死」才算清理成功;None(无法验证)按没清掉处理,绝不当成功
+    return all(_pid_alive(p) is False for p in pids)
 
 
 def _clean_elevated_leftovers():
@@ -207,8 +209,9 @@ def _clean_elevated_leftovers():
     这里自动请求管理员权限(UAC)一次清掉,避免残留闸机/看门狗/frpc 占端口、
     两份闸机互相覆盖 state → 插件间歇报「frpc 进程未运行」(2026-11-07 实测)。"""
     st = read_state()
+    # kb/06 #58:只有「确认已死」的残留才从名单剔除;None(无法验证)保留,下次再清
     pids = [int(p) for p in (st.get("elevated_leftovers") or [])
-            if p and _pid_alive(int(p))]
+            if p and _pid_alive(int(p)) is not False]
     if not pids:
         # 字段级写:只清 elevated_leftovers(kb/06 第 24 条)
         update_state(lambda s: {k: v for k, v in s.items() if k != "elevated_leftovers"})
@@ -537,12 +540,121 @@ def harden_credential_files():
               GRANTS_FILE,
               # 日志/frpc 配置/pushwin 水位(2026-11-08 补齐,均 HERE 相对路径)
               FWD_LOG, FRPC_LOG, WATCH_LOG, START_LOG, HERE / "browserctl_frpc.toml",
-              PUSHWIN_STATE):
+              PUSHWIN_STATE,
+              # kb/06 #58(2026-12-07):owner 仲裁记录带回环租约 token(泄漏可被用来
+              # 伪装 owner 存活探测),一并收紧;名字运行时定义于 watchdog 域,
+              # 函数体内引用不受拼接顺序影响
+              OWNER_FILE):
         try:
             if p.exists():
                 harden_file_perms(p)
         except Exception:
             pass
+
+
+# ---- 启动诊断快照(批次② 2026-12-08,借鉴 dsh-bridge-next startupFailure) ----
+# 闸机启动受阻时把「人话原因」写成结构化 browserctl_startup_diag.json:
+# 错误码 → (code, canRetry, message, hint)。口径:
+#   - 每个来源(frpc/fwd/owner/fwd_bind)至多一条,同源覆盖;
+#   - 成功重试即清(spawn 成功/启动走完调用 _startup_diag_clear);
+#   - 异常原文/路径/凭据永不进快照(面板与手机只见映射后的人话字段);
+#   - 写盘失败静默放弃——不依赖日志目录可写,绝不影响启动路径本身。
+# 透出:/healthz 附 startupDiag 字段;面板/手机读取展示=待办(kb/06 #65)。
+STARTUP_DIAG_FILE = HERE / "browserctl_startup_diag.json"
+
+
+def _startup_diag_load():
+    try:
+        d = json.loads(STARTUP_DIAG_FILE.read_text(encoding="utf-8"))
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _startup_diag_classify(err, exe=""):
+    """启动期异常 → (code, canRetry, message, hint)。文案口径复用
+    _spawn_error_help(杀软拦截/权限不足);给面板与手机的人话,不带原始异常。"""
+    name = os.path.basename(str(exe or "")).lower()
+    winerr = getattr(err, "winerror", None)
+    eno = getattr(err, "errno", None)
+    denied = (winerr == 5) or isinstance(err, PermissionError)
+    if denied and "frpc" in name:
+        return ("antivirus_blocked", True,
+                "frpc 无法启动:被杀毒软件拦截",
+                "双击本目录 fix-antivirus.bat 解除拦截(或把闸机目录加入杀软排除项),"
+                "然后重新点「开始控制」")
+    if denied or eno == 13:
+        return ("access_denied", True,
+                "启动失败:权限不足",
+                "把闸机目录加入杀软排除项,或用管理员身份运行后重试")
+    if eno == 28:
+        return ("disk_full", True, "启动失败:磁盘空间不足",
+                "清理磁盘空间后重试")
+    if eno == 30:
+        return ("readonly_fs", True, "启动失败:目录只读",
+                "恢复目录写入权限后重试")
+    return ("start_failed", True, "闸机启动失败",
+            "重新点「开始控制」;仍失败请查看 browserctl_fwd.log 最后几行")
+
+
+def _startup_diag_record(source, err=None, code=None, message=None, hint=None):
+    """登记一条启动诊断(source 维度至多一条,同源覆盖)。任何失败静默。"""
+    try:
+        can_retry = True
+        if code is None:
+            code, can_retry, message, hint = _startup_diag_classify(
+                err if err is not None else Exception(), source)
+        d = _startup_diag_load()
+        srcs = d.get("sources")
+        if not isinstance(srcs, dict):
+            srcs = {}
+        srcs[str(source)[:24]] = {
+            "code": str(code)[:32], "canRetry": bool(can_retry),
+            "message": str(message)[:120], "hint": str(hint)[:300],
+            "ts": int(time.time()),
+        }
+        d["sources"] = srcs
+        d["updatedAt"] = int(time.time())
+        _atomic_json_write(STARTUP_DIAG_FILE, d)
+    except Exception:
+        pass
+
+
+def _startup_diag_clear(source=None):
+    """清除启动诊断(全部或单源)。成功恢复路径调用;文件不存在是常态,静默返回。"""
+    try:
+        if not STARTUP_DIAG_FILE.exists():
+            return
+        if source is None:
+            STARTUP_DIAG_FILE.unlink()
+            return
+        d = _startup_diag_load()
+        srcs = d.get("sources")
+        if isinstance(srcs, dict) and srcs:
+            srcs.pop(str(source)[:24], None)
+            if srcs:
+                d["sources"] = srcs
+                d["updatedAt"] = int(time.time())
+                _atomic_json_write(STARTUP_DIAG_FILE, d)
+            else:
+                STARTUP_DIAG_FILE.unlink()
+    except Exception:
+        pass
+
+
+def _startup_diag_payload():
+    """给状态端点透出的快照(只有映射后人话字段,无原始异常)。无受阻返回 None。"""
+    d = _startup_diag_load()
+    srcs = d.get("sources")
+    if not isinstance(srcs, dict) or not srcs:
+        return None
+    out = {}
+    for k, v in srcs.items():
+        if isinstance(v, dict) and v.get("code"):
+            out[k] = {"code": v.get("code"), "canRetry": bool(v.get("canRetry", True)),
+                      "message": str(v.get("message") or "")[:120],
+                      "hint": str(v.get("hint") or "")[:300], "ts": v.get("ts")}
+    return out or None
 
 
 # 状态文件写锁(跨进程互斥;插件侧 Node 用原子 rename 配合)
@@ -3517,7 +3629,9 @@ def _tunnel_ready_or_reason():
             detail = str(st.get("tunnel_error") or "frpc 尚未把端口注册到 frps").strip()
             return False, "隧道未连通:" + detail[:900]
         pid = st.get("frpc_pid")
-        if pid and not _pid_alive(pid):
+        # kb/06 #58:只有「确认已死」才拦出码;None(沙箱 tasklist 被拒)不拦——
+        # 误拦会让沙箱环境永远出不了码,而隧道实际是通的(下面还有端口实证兜底)。
+        if pid and _pid_alive(pid) is False:
             return False, "隧道进程已退出(frpc pid=%s),请点一次「开始控制」重建" % pid
         # 端口必须对得上:claim-port 换端口后,旧 frpc 注册的还是旧端口,state.tunnel_ok
         # 却可能还是 True —— 这种"假就绪"出码后必然 502(2026-11-06 实测)。
@@ -3526,9 +3640,27 @@ def _tunnel_ready_or_reason():
             return False, ("隧道端口不一致(本机 frpc 注册的是 %d,服务器分配的应是 %d),\n"
                            "请在面板点「重建隧道」重新拉起 frpc(自动修复失败时可用)"
                            % (running, port))
+        # kb/06 #68:生效指纹复核——_mark_tunnel 就绪时回写的「实际生效端口」若与
+        # state 声明值对不上,说明这份 tunnel_ok 是旧快照/被旧快照盖过,按未就绪拦。
+        # effective_tunnel 缺失(旧版/未回写)不拦:走上面的日志实证兜底,向后兼容。
+        eff = st.get("effective_tunnel")
+        if isinstance(eff, dict):
+            try:
+                erp = int(eff.get("remote_port") or 0)
+                elp = int(eff.get("local_port") or 0)
+            except (TypeError, ValueError):
+                erp = elp = 0
+            if erp and erp != int(port):
+                return False, ("隧道生效指纹与声明端口不一致(实际生效 %d,声明 %d)——\n"
+                               "状态快照已过期,请点一次「开始控制」重建隧道"
+                               % (erp, int(port)))
+            if elp and elp != int(FWD_PORT):
+                return False, ("隧道实际转发到 %d,而当前闸机在 %d——\n"
+                               "闸机端口已变化,请点「重建隧道」让 frpc 指向新端口"
+                               % (elp, int(FWD_PORT)))
         return True, ""
     pid = st.get("frpc_pid")
-    if pid and not _pid_alive(pid):
+    if pid and _pid_alive(pid) is False:
         return False, "隧道进程已退出(frpc pid=%s),请点一次「开始控制」重建" % pid
     return True, ""
 
@@ -3552,10 +3684,17 @@ def _tunnel_pending_now(st=None):
     for key in ("watchdog_pid", "frpc_pid"):
         try:
             pid = st.get(key)
-            if pid and _pid_alive(pid):
+            # kb/06 #58:pid 确认活着 → pending;无法验证(None)时再看回环租约——
+            # 看门狗租约活着就是自愈链在跑,绝不把「判不了」误报成「没救了」。
+            if pid and _pid_alive(pid) is True:
                 return True
         except Exception:
             continue
+    try:
+        if _watchdog_lease_alive(st) is True:
+            return True
+    except Exception:
+        pass
     return False
 
 
@@ -4035,8 +4174,53 @@ def _pair_receipt_put(grant, devid, kind):
             _pair_receipts.popitem(last=False)
 
 
+# ---- 配对状态显式口径(kb/06 #60,2026-12-07,借鉴 dsh-bridge-next 显式状态机)----
+# grant 的「活着/用尽/过期」此前靠 remaining/exp 隐式推导,消费方各推各的;
+# 现在给出唯一状态枚举,pair_status 下发 status 字段,消费方不要再自己推导。
+# 「不隐式重放」纪律:过期/用尽的 grant 绝不在服务端自动重发或续期;
+# 恢复路径只有一条——用户显式重新生成二维码(pair_create 只由面板/CLI 触发)。
+PAIR_STATUS_WAITING = "waiting"      # 存在、未过期、还有剩余次数(可被扫码消费)
+PAIR_STATUS_CONSUMED = "consumed"    # 剩余次数用尽(记录已删;回执窗口内可幂等重放)
+PAIR_STATUS_EXPIRED = "expired"      # 已过期(记录删除)
+PAIR_STATUS_MISSING = "missing"      # 不存在/已删除/非法输入
+
+# claim 拒绝错误码唯一登记表(X-Gate-Claim-Err 头的合法取值;App 按码分档文案)。
+# 新增拒绝路径必须先在此登记;未登记码由 _claim_deny 归一化为 link_invalid,
+# 防止「错误码满天飞、App 分档文案全落空」的口径漂移(kb/06 #50 的延续)。
+CLAIM_ERR_CODES = frozenset({
+    "too_many_attempts",   # claim IP 限速
+    "expired_or_used",     # grant 过期/次数用尽
+    "wrong_instance",      # 配对码属于另一台电脑(inst 不匹配)
+    "not_initialized",     # 链路密钥未生成(未跑过 start/nginx)
+    "link_invalid",        # 链接非法/签名不符/兜底
+    "rate_limited",        # 全局限速(预留)
+    "not_bound",           # 账号未绑定(webpair 首连竞态提示)
+    "app_unverified",      # E2(2026-12-10):App 签名指纹校验开启且未通过(app_verify_enabled)
+    "bc_gate_mint_failed", # 2026-12-12:claim 受理但种 bc-gate 会话失败(缺 link_secret/内部异常)
+})
+
+
+def grant_status(grant, now=None):
+    """把 grant 映射成显式状态(只读,不消费、不落盘)。绝不抛。"""
+    try:
+        now = time.time() if now is None else float(now)
+        rec = _grants.get(grant)
+        if rec is None:
+            return PAIR_STATUS_MISSING
+        if float(rec.get("exp", 0) or 0) <= now:
+            return PAIR_STATUS_EXPIRED
+        if int(rec.get("remaining", 1) or 0) <= 0:
+            return PAIR_STATUS_CONSUMED
+        return PAIR_STATUS_WAITING
+    except Exception:
+        return PAIR_STATUS_MISSING
+
+
 def pair_status(grant):
-    """查询 grant 当前状态(供本地面板轮询:检测到有人扫码后自动换码)。"""
+    """查询 grant 当前状态(供本地面板轮询:检测到有人扫码后自动换码)。
+
+    kb/06 #60:额外下发显式 status(PAIR_STATUS_*),消费方按状态机取值分支,
+    不要再用 exists/remaining 自行推导(两处推导迟早不同步)。"""
     now = time.time()
     dropped = False
     with _gate_lock:
@@ -4049,9 +4233,11 @@ def pair_status(grant):
                "uses": int(rec.get("uses", 1)) if rec else 0,
                "remaining": int(rec.get("remaining", 1)) if rec else 0,
                "exp": rec.get("exp", 0) if rec else 0,
-               "kind": rec.get("kind", "pair") if rec else ""}
+               "kind": rec.get("kind", "pair") if rec else "",
+               "status": PAIR_STATUS_WAITING if rec else PAIR_STATUS_MISSING}
     # 轮询很频繁,只有真的清掉了过期项才落盘(锁外调用,防死锁)
     if dropped:
+        row["status"] = PAIR_STATUS_EXPIRED
         _dump_grants()
     return row
 
@@ -4431,10 +4617,12 @@ let renderSeq = 0, textPages = {}, textEof = false, textBusy = false, textLines 
 function fail(m){ load.style.display='none'; err.style.display='flex'; err.textContent=m;
   const b=document.createElement('button'); b.textContent='重试'; b.style.cssText='height:32px;padding:0 14px;border:.5px solid rgba(255,255,255,.2);border-radius:12px;background:none;color:#e8e8ec;font-size:12.5px;cursor:pointer;font-family:inherit';
   b.addEventListener('click',()=>location.reload()); err.appendChild(b); }
-function fileUrl(){ const b = new URL('.', location); return b.href.replace(/pdfview\.html.*/,'').replace(/\/$/,'');
-  /* 不可达分支 */ }
-function bytesUrl(){ return new URL('../../file', location).href + '?path=' + encodeURIComponent(PATH); }
-function textUrl(page){ return new URL('../../files/text', location).href + '?path=' + encodeURIComponent(PATH) + '&page=' + page; }
+/* 相对路径回退一级(页面位于 /browserctl-gate/files/pdfview,目录=…/files/,../
+   落在 …/browserctl-gate/)。曾写成 ../../ 多回退一级 → 浏览器发出 /file、/files/*
+   → 闸机路由不匹配(file 端点精确匹配 /browserctl-gate/file) → 反代 DSH 吃 401
+   → pdf.js 抛 Invalid PDF structure,弹层中间只剩一行报错(2026-12-07 实锤修复)。 */
+function bytesUrl(){ return new URL('../file', location).href + '?path=' + encodeURIComponent(PATH); }
+function textUrl(page){ return new URL('../files/text', location).href + '?path=' + encodeURIComponent(PATH) + '&page=' + page; }
 /* —— 缩放胶囊 —— */
 function stepped(z,d){ const step = d===-1 ? Math.ceil(z/DZ.step-1e-9)-1 : Math.floor(z/DZ.step+1e-9)+1;
   return Math.min(DZ.max, Math.max(DZ.min, step*DZ.step)); }
@@ -4547,7 +4735,7 @@ function renderSheet(j){
   vp.appendChild(wrap);
 }
 async function renderDoc(){
-  const docUrl = new URL('../../files/doc', location).href + '?path=' + encodeURIComponent(PATH);
+  const docUrl = new URL('../files/doc', location).href + '?path=' + encodeURIComponent(PATH);
   let j = null, status = 0;
   try {
     const r = await fetch(docUrl, {cache:'no-store'});
@@ -4579,7 +4767,9 @@ async function renderPdf(){
   } catch (e) {
     pdfjs.GlobalWorkerOptions.workerSrc = base + 'pdfjs/pdf.worker.min.mjs';
   }
-  const buf = await (await fetch(bytesUrl(), {cache:'no-store'})).arrayBuffer();
+  const bufResp = await fetch(bytesUrl(), {cache:'no-store'});
+  if (!bufResp.ok) throw new Error('读取失败(HTTP ' + bufResp.status + ')');
+  const buf = await bufResp.arrayBuffer();
   pdf = await pdfjs.getDocument({data: buf}).promise;
   pdfPages = pdf.numPages; load.style.display='none';
   const p0 = await pdf.getPage(1); const v0 = p0.getViewport({scale:1});
@@ -4860,6 +5050,8 @@ SYSTEM_EVENT_TITLES = {
     "ban": "黑名单拦截",
     "totp": "2FA 设置变更",
     "pair": "手机配对成功",
+    "risk": "检测到未授权访问",  # 2026-12-14:无凭证开别人的链接(风控页+风险邮件)
+    "tunnel": "隧道状态",   # 批次②:隧道断/恢复(state 型,sk=tunnel,同键只留最新)
 }
 # 2026-11-16 事件分类(cat):日志页签按类分屏,通知按 cat 分组。
 # 全部事件都应带 cat;旧事件/异常路径缺 cat 时落 other(「其他」页签)。
@@ -4869,10 +5061,12 @@ EVENT_CATS = {
     "kick": "kick",        # 踢下线(定向/全部/自愈清理)
     "ban": "ban",          # 黑名单(拦截/添加/移除)
     "ipbl_block": "ban",   # 用户侧 IP 黑名单拦截(F-01 风控中心,闸机兜底层)
+    "risk": "ban",         # 未授权访问拦截(无凭证开别人链接,风控页+风险邮件,2026-12-14)
     "totp": "totp",        # 2FA 设置变更
     "devbind": "totp",     # 设备密钥绑定(与 2FA 同属「信任变更」)
     "settings": "settings",  # 设置变更(会话有效期/L1 强制开关)
     "devsig": "devsig",    # 无签名请求(宽容期提示,高频,60s 降噪)
+    "tunnel": "sys",       # 隧道断/恢复(批次②,state 型事件)
     "file_dl": "sys",      # 文件下载(运维操作)
     "error": "sys",        # 上游/请求异常
 }
@@ -5035,7 +5229,12 @@ _SIG_EXEMPT = ("/dev-bind", "/dev-boot", "/pair/claim", "/bootstrap", "/verify",
                 # 任何设备密钥（这正是它要拿 Cookie 的入口），必须免签名。
                 # 不放行会落到引导页 401「正在验证设备」，网页永远配不上对。
                 # 安全性不靠签名：票据本身是 link_secret 的 HMAC + 60s 一次性 + nonce + 实例绑定。
-                "/webpair/claim")
+                "/webpair/claim",
+                # 风控指纹上报(2026-12-14):无凭证访问者正是没有设备密钥的人群,
+                # 风控页 JS 的 POST 必须免签可达,否则 enforce ON 时上报全灭。
+                # 只收访问者自报环境信息并回 {ok},不吐任何数据;滥用由闸机 IP 限频
+                # (10 分钟 2 次)+ 服务端按 uid 按天限额约束。
+                "/risk-report")
 
 # 内容寻址静态资源(URL 即内容指纹)判定:与 GateHandler._cache_policy 的
 # 可缓存分类同判据(哈希文件名 / plugins?rev= 指纹),供 L1 验签豁免使用。
@@ -5685,14 +5884,18 @@ def _notifs_persist():
         pass
 
 
-def _push_notify(kind, title, body, cat=NOTIF_CAT_SECURITY, link=""):
+def _push_notify(kind, title, body, cat=NOTIF_CAT_SECURITY, link="",
+                 state_key=None):
     """入队一条推送通知,返回新 id;推送总开关(push_enabled)关闭时丢弃并返回 None。
     kind: system / task_done / need_input / test / error 等。
     cat: official=官方消息(公告/客服) / security=本机安全动态(设备连入/配对/踢出/黑名单)。
     App/PC 通知中心按 cat 分渠道展示;缺省 security(闸机通知绝大多数是本机安全事件)。
     link: 可选深链载荷(2026-11-20 C7),只透传不解释——App 点通知时带到面板页做
     会话级直达。仅接受短小的可见 ASCII 安全字符集(见 _LINK_SAFE_RE),存进通知行
-    的 "link" 字段;push-poll 原样下发,不匹配的值静默丢弃(闸机不为它负责语义)。"""
+    的 "link" 字段;push-poll 原样下发,不匹配的值静默丢弃(闸机不为它负责语义)。
+    state_key(批次②,kb/06 #63):状态型事件键(借鉴 dsh-bridge-next EventHub 的
+    coalescing)。非空时同键旧通知在队列里被本条覆盖——轮询者从此只见最新状态,
+    「断开→恢复」之类演进不再逐条堆积;与 #47/#59 的「同内容去重」不同轴,共存。"""
     global _notifs_seq
     try:
         st = gate_state()
@@ -5705,12 +5908,18 @@ def _push_notify(kind, title, body, cat=NOTIF_CAT_SECURITY, link=""):
         link = (link or "").strip()[:200]
         if link and not _LINK_SAFE_RE.fullmatch(link):
             link = ""
+        sk = str(state_key)[:24] if state_key else None
         with _notifs_lock:
+            if sk:
+                # 状态型:同键旧行直接出队(Any 轮询者此后只能拉到最新状态)
+                _notifs[:] = [r for r in _notifs if r.get("sk") != sk]
             _notifs_seq += 1
             row = {"id": _notifs_seq, "t": int(time.time()),
                    "kind": str(kind or "system")[:20],
                    "cat": cat if cat in (NOTIF_CAT_OFFICIAL, NOTIF_CAT_SECURITY) else NOTIF_CAT_SECURITY,
                    "title": title, "body": body}
+            if sk:
+                row["sk"] = sk
             if link:
                 row["link"] = link
             _notifs.append(row)
@@ -5720,6 +5929,34 @@ def _push_notify(kind, title, body, cat=NOTIF_CAT_SECURITY, link=""):
     except Exception as e:
         _aux_warn("push", "推送通知入队失败: " + repr(e))
         return None
+
+
+def _coalesce_batch(items):
+    """批次内 last-write-wins 合并(批次②,kb/06 #64;借鉴 dsh-bridge-next
+    ingest.coalesce_timeline_item_upserts):同一出站批次里键相同的条目只留
+    最新一条、保序删除被覆盖者。
+    键 = (kind, title):title 已编码事件主体(设备名/动作),同键多条 = 同一
+    逻辑事件的重复演进,只交付最新状态;不同事件(不同 title)互不影响。
+    与 #47/#59 的内容去重不同轴:那两个在入队/落盘时拦「同内容」重复,本函数
+    在出队时归并「同键演进」,共存。缺 kind/title 的行无法可靠定键,原样保留。
+    只合并返回值,不改 _notifs 队列本体(水位照常推进,消息中心历史完整)。"""
+    if not isinstance(items, list) or len(items) < 2:
+        return items
+    latest = {}
+    dropped = set()
+    for i, r in enumerate(items):
+        if not isinstance(r, dict):
+            continue
+        k = (str(r.get("kind") or ""), str(r.get("title") or ""))
+        if k == ("", ""):
+            continue
+        prev = latest.get(k)
+        if prev is not None:
+            dropped.add(prev)
+        latest[k] = i
+    if not dropped:
+        return items
+    return [r for i, r in enumerate(items) if i not in dropped]
 
 
 # ---- 辅助链路节流告警(2026-12-05,多端扫描批次⑨) ----
@@ -5736,7 +5973,10 @@ def _aux_warn(tag, msg):
         if now - _aux_warn_last.get(tag, 0) < 60:
             return
         _aux_warn_last[tag] = now
-        print("[gate/%s] %s" % (tag, msg), flush=True)
+        # kb/06 #59(2026-12-07):辅助链路告警统一走 _redact_exc——repr(e) 可能带
+        # 请求 URL(含 ?at= 管理令牌)/凭据字段,这条日志会进 fwd.log,必须有必经脱敏出口。
+        print("[gate/%s] %s" % (tag, _redact_exc(msg) if isinstance(msg, BaseException) else _redact_text(msg)),
+              flush=True)
     except Exception:
         pass
 
@@ -5750,12 +5990,152 @@ EVENT_THROTTLE = {"devsig": 60.0, "ipbl_block": 60.0}  # ipbl_block 限频:防�
 EVENT_THROTTLE_SUMMARY = 10  # 窗口内汇总条数阈值(达到才补一条「另有 N 条」)
 
 
-def _append_event(typ, msg, cat=None):
-    """事件日志(环形,最多 _EVENTS_MAX 条):验证/踢出/开关等,插件读走展示。
+# ---- 事件环升级(kb/06 #59,2026-12-07,借鉴 dsh-bridge-next RuntimeLogStore)----
+# 旧环只有条数上限(_EVENTS_MAX),四个缺口:
+#   ① 无单调 seq——消费者无法判「哪条更新/丢了多少」;
+#   ② 环内无内容去重——同事件(同 typ+同文案)在窗口内反复落盘,kb/16 记录过
+#      「闸机侧同事件多行无去重」是推送去重(#47)没覆盖到的遗留;
+#   ③ 只有条数保留——无字节/年龄上限,长文案事件可以把文件顶到很大;
+#   ④ 文件损坏时整环静默清零——历史事件全丢且无痕迹。
+_EVENT_AGE_MAX = 14 * 86400.0     # 年龄保留上限(秒)
+_EVENT_BYTES_MAX = 512 * 1024     # 字节保留上限(序列化后)
+_EVENT_DEDUP_SEC = 600.0          # 环内内容去重窗口(与推送去重 #47 同口径 10 分钟)
+_EVENT_DEDUP_MAX = 2048           # 去重表上限(防膨胀;超限整体重置,只多记一条的代价)
+_event_dedup = {}                 # fp -> 最近落盘 ts(进程内;重启后首条会再落一次,可接受)
+_event_seq = [0]                  # 单调 seq,首次使用时从盘上续
+_event_seq_loaded = [False]
+
+
+def _event_fingerprint(typ, msg):
+    """环内去重键 = typ + 脱敏后文案(和推送去重同一指纹口径)。"""
+    try:
+        return hashlib.sha1(("%s\x00%s" % (typ, msg)).encode("utf-8")).hexdigest()
+    except Exception:
+        return ""
+
+
+def _events_load_ring():
+    """读环 + 损坏自愈:JSON 解析失败时把坏文件改名留档(.bad,只留一代)再从空环开始,
+    绝不让事件路径抛错;顺带把 seq 续上。非 list/元素非 dict 的脏行直接丢弃。"""
+    rows = []
+    try:
+        raw = EVENTS_FILE.read_text(encoding="utf-8")
+        rows = json.loads(raw) or []
+        if not isinstance(rows, list):
+            raise ValueError("events file is not a list")
+        rows = [r for r in rows if isinstance(r, dict)]
+    except Exception:
+        try:
+            if EVENTS_FILE.exists() and EVENTS_FILE.stat().st_size > 0:
+                bad = EVENTS_FILE.with_suffix(".json.bad")
+                try:
+                    bad.unlink(missing_ok=True)
+                except Exception:
+                    pass
+                EVENTS_FILE.replace(bad)
+                _aux_warn("events", "事件环损坏,已留档 %s 并重建空环" % bad.name)
+        except Exception:
+            pass
+        rows = []
+    try:
+        _event_seq[0] = max([int(r.get("seq", 0)) for r in rows] or [0])
+    except Exception:
+        _event_seq[0] = 0
+    _event_seq_loaded[0] = True
+    return rows
+
+
+def _events_prune(rows):
+    """三重保留:条数(_EVENTS_MAX)+字节(_EVENT_BYTES_MAX)+年龄(_EVENT_AGE_MAX),
+    从最旧的一端裁剪。rows 按 seq 升序(追加序=时间序)。"""
+    cutoff = time.time() - _EVENT_AGE_MAX
+    while rows:
+        drop = (len(rows) > _EVENTS_MAX
+                or len(json.dumps(rows, ensure_ascii=False)) > _EVENT_BYTES_MAX
+                or float(rows[0].get("t", 0) or 0) < cutoff)
+        if not drop or len(rows) <= 1:
+            break
+        rows.pop(0)
+    return rows
+
+
+# ---- 风控上报待合并表(2026-12-14) ----
+# 无凭证浏览器访问被拒时(_deny_unauthorized)按 IP 登记一次访问;浏览器端 JS 随后
+# POST /browserctl-gate/risk-report 交来自报指纹,取回合并后转发服务器发风险邮件。
+# 只存必要字段(IP/UA/路径/时间),10 分钟过期,上限 64 条,绝不存任何面板/会话数据。
+_RISK_PENDING = {}
+_RISK_PENDING_LOCK = threading.Lock()
+_RISK_PENDING_TTL = 600.0
+_RISK_PENDING_MAX = 64
+# 闸机侧转发限频:同 IP 10 分钟最多 2 次转发(扫描器反复触发时保护服务器与邮件通道)。
+_RISK_FWD_RATE = {}
+_RISK_FWD_RATE_LOCK = threading.Lock()
+
+
+def _risk_prune_locked(now):
+    """锁内调用:过期清理 + 超限裁剪(最旧先出)。"""
+    for k in [k for k, v in _RISK_PENDING.items()
+              if now - float(v.get("ts", 0)) > _RISK_PENDING_TTL]:
+        _RISK_PENDING.pop(k, None)
+    while len(_RISK_PENDING) > _RISK_PENDING_MAX:
+        try:
+            oldest = min(_RISK_PENDING.items(), key=lambda kv: float(kv[1].get("ts", 0)))[0]
+        except ValueError:
+            break
+        _RISK_PENDING.pop(oldest, None)
+
+
+def _risk_stage_access(ip, ua, path):
+    """无凭证拒绝时登记一次访问(供 risk-report POST 合并指纹)。失败静默。"""
+    try:
+        now = time.time()
+        with _RISK_PENDING_LOCK:
+            _risk_prune_locked(now)
+            _RISK_PENDING[ip] = {"ua": (ua or "")[:200], "path": (path or "")[:200], "ts": now}
+    except Exception:
+        pass
+
+
+def _risk_take_pending(ip):
+    """取回并清除该 IP 的待合并记录(合并后不复用);无记录返回空 dict。"""
+    try:
+        with _RISK_PENDING_LOCK:
+            ent = _RISK_PENDING.pop(ip, None)
+        return ent if isinstance(ent, dict) else {}
+    except Exception:
+        return {}
+
+
+def _risk_forward_ok(ip):
+    """闸机侧转发限频:同 IP 10 分钟最多 2 次。True=允许转发。异常放行(fail-open)。"""
+    try:
+        now = time.time()
+        with _RISK_FWD_RATE_LOCK:
+            win = _RISK_FWD_RATE.get(ip)
+            if win and now - float(win[0]) < 600.0:
+                if int(win[1]) >= 2:
+                    return False
+                win[1] = int(win[1]) + 1
+                return True
+            if len(_RISK_FWD_RATE) > 512:
+                _RISK_FWD_RATE.clear()
+            _RISK_FWD_RATE[ip] = [now, 1]
+            return True
+    except Exception:
+        return True
+
+
+def _append_event(typ, msg, cat=None, state_key=None):
+    """事件日志(环形):验证/踢出/开关等,插件读走展示。
     2026-11-16:行内新增 cat 分类(EVENT_CATS 映射,缺省 other),日志页签按类分屏;
     devsig 类高频事件按 EVENT_THROTTLE[typ] 秒限速,窗口内多余条数记入汇总行。
+    2026-12-07(kb/06 #59):单调 seq + 环内 (typ,文案) 10 分钟去重(与推送去重同口径,
+    根治 kb/16「闸机侧同事件多行无去重」遗留)+ 字节/年龄三重保留 + 损坏留档自愈。
     开启 push_system 时,同步把可读系统事件推送到已配对的手机 App + 本机 win_push
     (两者都轮询 push-poll,一条通知双端弹出);安全事件 cat=security。
+    state_key(批次②,kb/06 #63):状态型事件键(隧道断/恢复、2FA、签名开关等)。
+    非 None 时事件行带 "sk" 标记,推送走「同键只留最新」覆盖合并(与 #59 的
+    「同内容去重」不同轴:内容去重拦重复,状态键覆盖演进,两者共存)。
     读文件→追加→写文件用 _events_lock 串行化:并发调用(请求线程+housekeeping)
     会互相吞事件;写盘用原子替换,读方(_read_events/插件)见不到半截文件。"""
     now = time.time()
@@ -5775,25 +6155,42 @@ def _append_event(typ, msg, cat=None):
                                   cat=cat or EVENT_CATS.get(typ, "other"))
                 return
             _EVENT_THROTTLE[key] = [now, 0]
+    # 脱敏出口：事件会进浏览器日志页签、工单诊断包与手机推送，
+    # 各调用点传进来的 msg 常拼了 IP/UA/路径（含 ?at= 管理令牌）。
+    # kb/06 #59:先脱敏再算去重指纹——指纹同口径,推送与落盘不会各说各话。
+    safe_msg = _redact_text(msg)[:200]
+    fp = _event_fingerprint(typ, safe_msg)
+    now_i = int(now)
+    if fp:
+        with _events_lock:
+            last_ts = _event_dedup.get(fp)
+            if last_ts is not None and now - last_ts < _EVENT_DEDUP_SEC:
+                dup = True
+            else:
+                _event_dedup[fp] = now
+                if len(_event_dedup) > _EVENT_DEDUP_MAX:
+                    _event_dedup.clear()
+                    _event_dedup[fp] = now
+                dup = False
+        if dup:
+            return   # 同事件窗口内已落盘:环与推送一起静默(推送钩子在下方,同键也会被 _notify_once 拦)
     try:
         with _events_lock:
-            rows = []
-            try:
-                rows = json.loads(EVENTS_FILE.read_text(encoding="utf-8")) or []
-            except Exception:
-                rows = []
-            if not isinstance(rows, list):
-                rows = []
+            # 每次全量读环(与旧行为一致,300 条小文件):损坏自愈/seq 续号都在
+            # _events_load_ring 单点完成,跨进程并发写也能把 seq 续上。
+            rows = _events_load_ring()
             if cat is None:
                 cat = EVENT_CATS.get(typ, "other")
-            # 脱敏出口：事件会进浏览器日志页签、工单诊断包与手机推送，
-            # 各调用点传进来的 msg 常拼了 IP/UA/路径（含 ?at= 管理令牌）。
-            rows.append({"t": int(now), "typ": typ, "cat": str(cat)[:20],
-                         "msg": _redact_text(msg)[:200]})
-            del rows[:-_EVENTS_MAX]
+            _event_seq[0] = int(_event_seq[0]) + 1
+            row = {"seq": _event_seq[0], "t": now_i, "typ": typ,
+                   "cat": str(cat)[:20], "msg": safe_msg}
+            if state_key:
+                row["sk"] = str(state_key)[:24]
+            rows.append(row)
+            rows = _events_prune(rows)
             _atomic_json_write(EVENTS_FILE, rows)
     except Exception as e:
-        _aux_warn("events", "事件落盘失败: " + repr(e))
+        _aux_warn("events", "事件落盘失败: %r" % (e,))
     # 系统安全事件 → 手机推送 + 本机通知(push_enabled + push_system 双重控制;_push_notify 再查一次总开关)。
     # 2026-11-27 去噪(用户实测「一个消息一直出现」):
     # ① typ=verify 的裸「设备验证通过」不再推送——每个请求都会触发,踢下线后全设备
@@ -5801,13 +6198,16 @@ def _append_event(typ, msg, cat=None):
     #    带 10 分钟去重地发过,这里只剩纯噪音;
     # ② 其余类型走 _notify_once 按「类型+内容」10 分钟去重,同一消息(如同一次矩阵
     #    测试连发的多个「全部踢下线」)不再逐条刷屏。
+    # kb/06 #59:推送正文改用脱敏后的 safe_msg——通知会落到 notifications.json 与
+    # 手机消息中心,不能绕过事件环的脱敏出口。
     try:
         st = gate_state()
         if st.get("push_system"):
             title = SYSTEM_EVENT_TITLES.get(typ)
             if title and typ != "verify":
-                _notify_once("system", title, msg, cat=NOTIF_CAT_SECURITY,
-                             seen_key="%s|%s" % (typ, msg))
+                _notify_once("system", title, safe_msg, cat=NOTIF_CAT_SECURITY,
+                             seen_key="%s|%s" % (typ, safe_msg),
+                             state_key=str(state_key) if state_key else None)
     except Exception:
         pass
 
@@ -5844,8 +6244,10 @@ def _notify_fingerprint(text):
     return hashlib.sha1(text.encode("utf-8")).hexdigest()
 
 
-def _notify_once(kind, title, body, cat=NOTIF_CAT_SECURITY, seen_key=None):
-    """去重通知:同一 seen_key 在 _NOTIFY_DEDUP_SEC 内只发一次(进程内)。"""
+def _notify_once(kind, title, body, cat=NOTIF_CAT_SECURITY, seen_key=None,
+                 state_key=None):
+    """去重通知:同一 seen_key 在 _NOTIFY_DEDUP_SEC 内只发一次(进程内)。
+    state_key(批次②):透传给 _push_notify 做同键覆盖合并(kb/06 #63)。"""
     if seen_key:
         fp = _notify_fingerprint(seen_key)
         now = time.time()
@@ -5862,7 +6264,7 @@ def _notify_once(kind, title, body, cat=NOTIF_CAT_SECURITY, seen_key=None):
             if len(_NOTIFY_SEEN_ITEMS) > 4096:
                 _NOTIFY_SEEN_ITEMS.clear()
                 _NOTIFY_SEEN_ITEMS[fp] = [now]
-    _push_notify(kind, title, body, cat=cat)
+    _push_notify(kind, title, body, cat=cat, state_key=state_key)
     return True
 
 
@@ -7957,6 +8359,61 @@ DENIED_HTML = (
     "<body></body></html>"
 )
 
+# ---- 风控告警页(2026-12-14) ----
+# 「完全无任何凭证」的浏览器访问面板 = 拿到别人 uid 链接的陌生人(本人新浏览器裸开
+# 无法区分,统一按未授权访问处理)。替代原纯黑页:明确警告 + QQ 群误判出口,同时
+# 浏览器端采集自报指纹 POST 回 /browserctl-gate/risk-report,由闸机合并真实 IP/UA
+# 后转发服务器,以「风险邮件」送达设备主人(服务端按天限额防骚扰)。
+# 见 handler/auth.py _deny_unauthorized / _gate_risk_report,serve.py _risk_forward_server。
+RISK_WARN_HTML = (
+    "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>"
+    "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+    "<meta name='robots' content='noindex,nofollow'>"
+    "<title>安全提醒</title><style>"
+    "body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#000;"
+    "color:#e8eaed;font-family:system-ui,-apple-system,'Segoe UI','Microsoft YaHei',sans-serif}"
+    ".card{max-width:460px;width:calc(100% - 32px);box-sizing:border-box;background:#101013;border:1px solid #2a2c33;"
+    "border-radius:14px;padding:28px 24px;text-align:center}"
+    "h1{font-size:18px;margin:0 0 14px;letter-spacing:.04em}"
+    "p{font-size:13px;color:#9aa3af;line-height:1.8;margin:8px 0;text-align:left}"
+    ".warn{color:#f0b429;font-weight:600;text-align:center}"
+    ".btn{display:flex;align-items:center;justify-content:center;box-sizing:border-box;width:100%;min-height:44px;"
+    "margin-top:16px;padding:10px 16px;border-radius:10px;font-size:14px;text-decoration:none;"
+    "background:#3d7eff;color:#fff;border:1px solid transparent}"
+    ".fine{font-size:11px;color:#5c636e;margin-top:14px;text-align:center}"
+    "</style></head><body><div class='card'>"
+    "<h1 class='warn'>安全提醒</h1>"
+    "<p>风控中心已检测到您的操作，本次所有行为将全程留档记录。</p>"
+    "<p>请立即停止尝试访问他人账号的违规行为；继续操作将触发安全告警，并保留移交相关部门处理的权利。</p>"
+    "<p>如属误判（例如这是你本人的设备链接）：本人请从官网个人中心的「连接」入口或手机 App 配对进入；"
+    "其他情况请前往官方 QQ 群联系管理员处理。</p>"
+    "<a class='btn' href='https://qm.qq.com/q/K6RXqOKLAu' target='_blank' rel='noopener noreferrer'>前往官方 QQ 群</a>"
+    "<p class='fine'>本页访问已被记录，相关信息将同步给设备所有者。</p>"
+    "</div><script>(function(){"
+    "try{"
+    "var n=window.navigator,s=screen,f={ua:String(n.userAgent||'').slice(0,200),platform:String(n.platform||''),"
+    "lang:String(n.language||''),langs:(n.languages||[]).slice(0,6).join(','),cores:n.hardwareConcurrency||0,"
+    "mem:n.deviceMemory||0,touch:n.maxTouchPoints||0,scr:[s.width,s.height,s.availWidth,s.availHeight,s.colorDepth].join('x'),"
+    "dpr:window.devicePixelRatio||1,tz:'',tzo:new Date().getTimezoneOffset(),ck:n.cookieEnabled?1:0,"
+    "dnt:String(n.doNotTrack||''),net:'',ref:String(document.referrer||'').slice(0,200),"
+    "href:String(location.href||'').slice(0,200),now:new Date().toISOString()};"
+    "try{f.tz=String((Intl.DateTimeFormat().resolvedOptions()||{}).timeZone||'')}catch(e){}"
+    "try{var c=n.connection||n.mozConnection||n.webkitConnection;if(c)f.net=[c.effectiveType,c.rtt,c.downlink].join('/')}catch(e){}"
+    "try{var cv=document.createElement('canvas');cv.width=200;cv.height=40;var cx=cv.getContext('2d');"
+    "cx.textBaseline='top';cx.font='14px Arial';cx.fillStyle='#f60';cx.fillRect(0,0,100,20);"
+    "cx.fillStyle='#069';cx.fillText('DshRemote-risk,fp',2,12);"
+    "cx.fillStyle='rgba(102,204,0,0.7)';cx.fillText('DshRemote-risk,fp',4,18);"
+    "var dd=cv.toDataURL().replace('data:image/png;base64,',''),h=0,i;"
+    "for(i=0;i<dd.length;i++){h=(h*31+dd.charCodeAt(i))&0x7fffffff}f.canvas=h}catch(e){}"
+    "try{var gl=document.createElement('canvas').getContext('webgl');"
+    "if(gl){var ext=gl.getExtension('WEBGL_debug_renderer_info');"
+    "f.gpu=ext?String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)).slice(0,120):''}}catch(e){}"
+    "fetch('browserctl-gate/risk-report',{method:'POST',credentials:'omit',keepalive:true,"
+    "headers:{'content-type':'application/json'},body:JSON.stringify({fingerprint:f})}).catch(function(){})"
+    "}catch(e){}"
+    "})();</script></body></html>"
+)
+
 # ---- App 下载页 HTML 模板(JS 动态加载版本信息) ----
 _APP_DOWNLOAD_PAGE_TEMPLATE = r"""<!doctype html>
 <html lang="zh-CN">
@@ -8069,6 +8526,13 @@ body{background:#0d1117;color:#e8e4d9;font-family:-apple-system,BlinkMacSystemFo
 #      现在每次进来都 register + reg.update()(updateViaCache:'none')并 ping SW 拿版本/凭证态。
 #   ② 加账号主反馈通道:复制诊断信息 / 清除凭证并重试 / 去官网反馈,失败时自动显示,
 #      用户不用截图也能把 SW 版本、凭证态、错误原文发给开发者。
+# v1.3.3(2026-12-14):
+#   ③ installKeys:genkeys 的回包本来就带 pub——旧 SW(1.2.7 及以前没有 getpub
+#      处理器)时,原逻辑把到手的 pub 扔掉、再问一遍 getpub 只会超时,于是误报
+#      「无法生成设备密钥(浏览器存储被禁用?)」。生产镜像曾以 browserctl.py(引导页
+#      1.3.2,需 getpub) + sw.js 1.2.7(无 getpub) 的组合跑了一整天,首次装凭证/
+#      被踢后重装的网页用户全部卡死(2026-12-14 全部踢下线后实测复现)。
+#      现在优先用 getpub 回包,拿不到就用 genkeys 刚回传的 pub 兜底;sw.js 已同步 1.2.8。
 _SIG_BOOT_HTML = r"""<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>正在验证设备…</title><style>
@@ -8108,7 +8572,7 @@ for(var i=0;i<segs.length-1;i++){if(segs[i]==='p'&&segs[i+1]){root=segs.slice(0,
 gate=root+'browserctl-gate/';
 var gi=-1;for(var k=0;k<segs.length-1;k++){if(segs[k]==='browserctl-gate'){gi=k;break;}}
 if(gi>0){gate=segs.slice(0,gi+1).join('/')+'/';root=segs.slice(0,gi).join('/')+'/';}
-var D={boot:'1.3.2',url:location.href,root:root,gate:gate,sw:'(未注册)',cred:'?',tries:0,
+var D={boot:'1.3.3',url:location.href,root:root,gate:gate,sw:'(未注册)',cred:'?',tries:0,
        dev:'(无)',err:'',ua:navigator.userAgent,at:new Date().toISOString()};
 var KNOWNDEV='';
 function rd(k,d){try{return sessionStorage.getItem(k)||d}catch(e){return d}}
@@ -8173,15 +8637,17 @@ function installKeys(j){
       if(!j2||!j2.ok){var er=new Error((j2&&j2.error)||'公钥登记失败');
         er.is409=/其他密钥/.test(String((j2&&j2.error)||''));throw er;}
       return idbPut('dev',j.dev);});}
+    /* v1.3.3:优先 getpub 回包;旧 SW 不回 getpub 时用 genkeys 刚回传的 pub 兜底。 */
+    function pubAfterGen(gp){return getpub().then(function(p2){
+      return (p2&&p2.pub)||gp||'';});}
     var run=function(pk){return attempt(pk).catch(function(e){
       // 只有「本机凭证损坏/自证失败」才值得换新密钥重试;409(服务端另有登记)
       // 必须保留本机密钥原样报错,否则把还能自证旧身份的私钥也冲掉,彻底死局。
       if(e&&e.is409)throw e;
-      return genkeys().then(function(){return getpub()}).then(function(p2){
-        var np=(p2&&p2.pub)||'';if(!np)throw e;return attempt(np);});});};
+      return genkeys().then(pubAfterGen).then(function(np){
+        if(!np)throw e;return attempt(np);});});};
     if(pub)return run(pub);
-    return genkeys().then(function(){return getpub()}).then(function(p2){
-      var np=(p2&&p2.pub)||'';
+    return genkeys().then(pubAfterGen).then(function(np){
       if(!np)throw new Error('无法生成设备密钥（浏览器存储被禁用?）');
       return attempt(np);});
   });
@@ -8527,7 +8993,6 @@ var __BC_P=(function(){
 
 </script>
 </body></html>"""
-
 
 # ---- 闸机 HTTP Handler ----
 
@@ -8950,13 +9415,78 @@ class GateHandler(BaseHTTPRequestHandler):
         「清除 bc-gate cookie」只对确实携带了无效 cookie 的请求执行(旧凭据卡死
         时清掉让它重新配对);裸请求(无任何 cookie——新装机/引导期/宽容期)不发
         删除头,否则 claim 刚种上的新 cookie 会被并发的 401 响应误删,装机死循环
-        (kb/09 §9.8:claim→dev-boot→dev-bind 401→删 cookie→永远装不上)。"""
+        (kb/09 §9.8:claim→dev-boot→dev-bind 401→删 cookie→永远装不上)。
+
+        2026-12-14 风控告警页:「完全无任何凭证」的浏览器访问 = 拿到别人 uid 链接的
+        陌生人(本人新浏览器裸开无法区分,统一按未授权访问处理)——用风控警告页替代
+        纯黑页,登记本次访问并等浏览器指纹 POST 合并后转发服务器发风险邮件。
+        带 cookie 但无效/过期的访问(被踢设备/换 secret)与 App 通道(403)行为不变:
+        那几乎总是主人自己的旧设备在重连,发风控邮件只会吓到本人。"""
         app_ua = self._is_app_ua()
+        had_cookie = bool(self._gate_cookie_raw())
         headers = None
-        if not app_ua and self._gate_cookie_raw():
+        if not app_ua and had_cookie:
             headers = [("Set-Cookie",
                         "%s=deleted; Max-Age=0; Path=/" % GATE_COOKIE)]
+        if not app_ua and not had_cookie:
+            from urllib.parse import urlsplit as _us
+            ip = self._client_ip()
+            path = _us(self.path).path
+            _risk_stage_access(ip, self.headers.get("User-Agent") or "", path)
+            self._send(200, RISK_WARN_HTML,
+                       headers=[("X-Robots-Tag", "noindex, nofollow")])
+            try:
+                _append_event("risk", "未授权访问(无凭证) path=%s ip=%s dev=%s"
+                              % (path[:80], ip, _friendly_device_name(self.headers.get("User-Agent") or "")),
+                              cat="ban")
+            except Exception:
+                pass
+            return
         self._send(403 if app_ua else 200, DENIED_HTML, headers=headers)
+
+    def _gate_risk_report(self):
+        """风控指纹上报接收端(2026-12-14):风控页 JS 把浏览器自报指纹 POST 回来,
+        与 _risk_stage_access 登记的真实 IP/UA/路径合并,后台线程转发服务器
+        (_risk_forward_server)由服务端发风险邮件给设备主人。
+        无鉴权设计(见 l2sig.py _SIG_EXEMPT):端点只收「访问者自己的环境信息」
+        并回 {ok},不吐任何数据;滥用防护 = 闸机按 IP 限频(10 分钟 2 次)+
+        服务端按 uid 按天限额。指纹绝不信任:只挑白名单字段并截断。"""
+        if (self.command or "GET").upper() != "POST":
+            self._send_json(405, {"ok": False, "error": "method not allowed"})
+            return
+        body = self._read_json_body(16 * 1024)
+        if body is None:
+            return
+        ip = self._client_ip()
+        fp = body.get("fingerprint") if isinstance(body, dict) else None
+        clean = {}
+        if isinstance(fp, dict):
+            for k in ("ua", "platform", "lang", "langs", "cores", "mem", "touch", "scr",
+                      "dpr", "tz", "tzo", "ck", "dnt", "net", "ref", "href", "now",
+                      "canvas", "gpu"):
+                if k not in fp:
+                    continue
+                v = fp[k]
+                if isinstance(v, (int, float)) and not isinstance(v, bool):
+                    clean[k] = v
+                elif isinstance(v, str):
+                    clean[k] = v[:160]
+        if not _risk_forward_ok(ip):
+            self._send_json(200, {"ok": True, "queued": False})
+            return
+        pend = _risk_take_pending(ip)
+        report = {
+            "ip": ip,
+            "ua": (self.headers.get("User-Agent") or "")[:200],
+            "path": (pend.get("path") or "")[:200],
+            "ts": float(pend.get("ts") or time.time()),
+            "fp": clean,
+        }
+        self._send_json(200, {"ok": True, "queued": True})
+        try:
+            threading.Thread(target=_risk_forward_server, args=(report,), daemon=True).start()
+        except Exception:
+            pass
 
     def _ipbl_deny(self, cidr):
         """F-01:被封 IP 访问本 uid 链接的统一拒绝响应。
@@ -9432,7 +9962,14 @@ class GateHandler(BaseHTTPRequestHandler):
                             fw = _ws_build_frame(opcode, body, rsv1=True)
                         dst.sendall(fw)
                         self._resp_bytes += len(fw)  # 逐请求日志字节数(实际下行字节)
-            except OSError:
+            except (OSError, ValueError, zlib.error):
+                # kb/06 #61(2026-12-07):异常集与客户端→DSH 方向的 pump() 对齐——
+                # 压缩桥的 ValueError/zlib.error 之前不在这条腿的捕获集里,会以
+                # 「线程未捕获异常」形式炸出 traceback;单连接隔离靠 finally 收摊,
+                # 但错误页/日志噪音大。补齐后同口径:连接级异常只断本条 WS。
+                pass
+            except BaseException:
+                # 兜底:任何未预期异常也不允许绕过 finally 的收摊逻辑
                 pass
             finally:
                 try:
@@ -9497,6 +10034,9 @@ class GateHandler(BaseHTTPRequestHandler):
                             # 0x8 close / 0x9 ping / 0xA pong:控制帧不压缩,原样转发
                             _send_remote(_ws_build_frame(opcode, payload, mask_key=mk))
             except (OSError, ValueError, zlib.error):
+                pass
+            except BaseException:
+                # kb/06 #61:同 upstream 泵,兜底保证 finally 收摊必然执行
                 pass
             finally:
                 try:
@@ -10279,9 +10819,23 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
         # 配对 claim / 引导链接同时种 bc-gate 会话:否则 enforce_dev_sig 开启时,
         # 第一次面板请求就被引导页拦下,而引导页没有 bc-gate cookie,
         # /dev-bind 必然 400「无法识别设备身份」→ 扫码后永远循环(2026-11-18 审计)。
+        # 2026-12-12(工单 T-20261212-b3c510 复盘):「302 成功形态但没带 bc-gate」
+        # 有两种成因,旧代码一个静默一个只落 fwd.log,工单里完全不可见——
+        #   a) state 缺 link_secret:直接跳过,零痕迹;
+        #   b) 铸会话途中抛异常:只 print 到本地日志。
+        # 两者现在都记事件(管理端「日志」页签可见)+ 在响应头挂
+        # X-Gate-Claim-Err: bc_gate_mint_failed,App 据此给「电脑端内部异常」
+        # 文案(修复动作=重启电脑端浏览器控制),不再让用户重扫死循环;旧 App 忽略该头。
+        bc_err = ""
         try:
             secret = st.get("link_secret")
-            if secret:
+            if not secret:
+                bc_err = "no_link_secret"
+                try:
+                    _append_event("pair", "claim/bootstrap 未种 bc-gate: state 缺 link_secret(响应无会话凭据)")
+                except Exception:
+                    pass
+            else:
                 old_dev = self._gate_active_dev()
                 dev = old_dev if (old_dev and old_dev not in _gate_kicked_set()) else _secrets.token_hex(8)
                 ip = self._client_ip()
@@ -10306,8 +10860,21 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
                                 "%s=%s; Max-Age=%d; Path=/; HttpOnly; SameSite=Lax%s"
                                 % (GATE_COOKIE, bc, max_age, self._cookie_secure())))
         except Exception as e:
+            bc_err = "mint_failed"
             # 配对主流程不能被设备登记失败拖死:至少 DSH cookie 已下发,便于排查
             print("[gate] claim 种 bc-gate 会话失败: %r" % (e,), flush=True)
+            try:
+                _append_event("pair", "claim/bootstrap 种 bc-gate 会话失败: %s" % str(e)[:80])
+            except Exception:
+                pass
+        if bc_err:
+            headers.append(("X-Gate-Claim-Err", "bc_gate_mint_failed"))
+        try:
+            _gb = self._gate_build_stamp()
+            if _gb:
+                headers.append(("X-Gate-Build", _gb))
+        except Exception:
+            pass
         if not st.get("totp_enabled"):
             # 2FA 关闭:免动态码直接进面板;相对 ../.. 回到面板根(保留 /p/17901 前缀)
             self._send(302, "redirecting…", "text/html; charset=utf-8",
@@ -10326,14 +10893,37 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
         except Exception:
             return "; Secure"
 
+    def _gate_build_stamp(self):
+        """闸机构建时间戳(X-Gate-Build 响应头,2026-12-12 工单 T-20261212-b3c510)。
+
+        browserctl.py 是单文件构建产物:文件 mtime ≈ build_gate.py 写盘 / 插件
+        更新替换的时间。claim 家族响应(429/拒绝页/成功 302)都带上它,App 诊断包
+        的 claim_http 行据此直接读出「玩家电脑闸机是哪天构建的」——本案里若早有
+        此头,一眼就能看出电脑端闸机是 2026-11-18 之前的旧版。旧闸机不发此头,
+        缺席本身也是信息(= 旧到连可观测性都没有)。本地时间,与工单时间线同区。
+        绝不抛。"""
+        try:
+            import datetime as _dt
+            mt = os.path.getmtime(__file__)
+            return _dt.datetime.fromtimestamp(mt).strftime("%Y%m%d-%H%M")
+        except Exception:
+            return ""
+
     def _gate_pair_claim(self):
         if not claim_allowed(self._client_ip()):
             # 2026-11-29 防呆:限流也要能被 App 区分(避免被误报成"二维码过期"),
             # 并记一条事件——每次扫码被拒都该在事件页签留痕。
             _append_event("pair", "claim 拒绝 code=too_many_attempts ip=%s"
                           % self._mask_ip(self._client_ip()))
+            _rl_headers = [("X-Gate-Claim-Err", "too_many_attempts")]
+            try:
+                _gb = self._gate_build_stamp()
+                if _gb:
+                    _rl_headers.append(("X-Gate-Build", _gb))
+            except Exception:
+                pass
             self._send_json(429, {"ok": False, "error": "尝试过于频繁,请稍后再试"},
-                            headers=[("X-Gate-Claim-Err", "too_many_attempts")])
+                            headers=_rl_headers)
             return
         # 解析 ?g=
         from urllib.parse import urlsplit, parse_qs
@@ -10354,6 +10944,10 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
         # 一旦消费 grant 就没了。码里的 inst=<生成机 remote_port> 与本机不符时
         # 说明它属于另一台闸机副本,直接拒绝且**不消费**(那张码在它的机器上仍然有效)。
         if self._claim_wrong_instance(query):
+            return
+        # E2 App 签名指纹校验(2026-12-10,防同名仿冒):app_verify_enabled 开启时,
+        # App UA 的 claim 必须带有效签名指纹;与实例防呆同层——在消费 grant 之前拒绝。
+        if not self._claim_app_sig_ok():
             return
         # 幂等重试（2026-11-24）：手机弱网丢响应后会重试同一个 ?g=。
         # 命中回执 = 同一 devid 上一次真的领取成功过，直接放行，
@@ -10421,6 +11015,50 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
                          "本机端口是 " + str(own) + "，不会接受这张码。")
         return True
 
+    def _claim_app_sig_ok(self):
+        """E2 App 签名指纹校验(2026-12-10,防同名仿冒)。
+
+        开关 app_verify_enabled 默认关;开启后,App UA 的 claim 必须带
+        X-App-Sig-Fp 头,且指纹在 app_sig_fps 白名单(逗号分隔 sha256,大小写不敏感)。
+        白名单为空 = 尚未配置,放行(避免开了开关却没配指纹把所有 App 锁死)。
+        浏览器/网页配对不带此头,不校验。
+
+        边界说明:这是「提高仿冒门槛」的入口校验,不是密码学证明——头值可以被
+        知情方复制;真正的防伪靠官方渠道分发。校验失败在消费 grant 之前拒绝,
+        一次性码不被浪费;err_code=app_unverified 已在 authcore 登记表(kb/06 #60)。"""
+        st = {}
+        try:
+            st = read_state() or {}
+        except Exception:
+            st = {}
+        if not st.get("app_verify_enabled"):
+            return True
+        try:
+            if not self._is_app_ua():
+                return True
+        except Exception:
+            return True
+        fps = []
+        try:
+            raw = str(st.get("app_sig_fps") or "")
+            fps = [x.strip().lower() for x in raw.replace(";", ",").split(",") if x.strip()]
+        except Exception:
+            fps = []
+        if not fps:
+            return True
+        fp = ""
+        try:
+            fp = (self.headers.get("X-App-Sig-Fp") or "").strip().lower()
+        except Exception:
+            fp = ""
+        if fp in fps:
+            return True
+        self._claim_deny(403, "app_unverified", "App 未通过官方性校验",
+                         "本机开启了 App 签名校验,而这次请求没有携带有效的官方签名指纹。"
+                         "请确认手机上安装的是官网 remote.ymzcc.com 下载的官方 App"
+                         "(包名 com.dsh.remote),然后回到电脑端重新生成配对码再扫。")
+        return False
+
     def _mask_ip(self, ip):
         """事件日志里的 IP 打码:保留前两段,后两段 x(与知识库脱敏口径一致)。"""
         try:
@@ -10435,7 +11073,18 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
         """claim 拒绝统一出口(2026-11-29 防呆):事件留痕 + 拒绝页 + 错误码头。
 
         事件只放 grant 前 4 位与打码 IP,不把可用凭据/真实地址写进 events.json;
-        X-Gate-Claim-Err 给 App 做分档文案,旧客户端忽略该头即可。"""
+        X-Gate-Claim-Err 给 App 做分档文案,旧客户端忽略该头即可。
+        kb/06 #60(2026-12-07):err_code 必须取自 authcore.CLAIM_ERR_CODES 登记表;
+        未登记的码在这里归一化为 link_invalid——App 按「码→分档文案」映射展示,
+        未经登记的新码会落进未知档,与其让文案落空,不如收口成已知档并在事件里留痕。
+        「不隐式重放」纪律:claim/rotate 这类**会替换状态**的操作,拒绝时绝不附带
+        「已帮你重试/重发」语义;恢复路径(重生成二维码)必须由用户显式触发。"""
+        try:
+            if str(err_code) not in CLAIM_ERR_CODES:
+                _append_event("pair", "claim 拒绝码未登记,已归一化: %s" % str(err_code)[:60])
+                err_code = "link_invalid"
+        except Exception:
+            pass
         # 2026-12-04:title/detail 在出口统一 HTML 转义——PAIR_PAGE 是 %s 原样插值,
         # 任何调用方把 query 派生文案传进来就是反射注入;原来只在 wrong_instance
         # 调用点逐处转义,出口统一后新增调用方不再需要记得转义。
@@ -10496,8 +11145,15 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
             '}else{pairCopyFallback(text);}}'
             '</script>'
         )
+        deny_headers = [("X-Gate-Claim-Err", err_code)]
+        try:
+            _gb = self._gate_build_stamp()
+            if _gb:
+                deny_headers.append(("X-Gate-Build", _gb))
+        except Exception:
+            pass
         self._send(code, self.PAIR_PAGE % (html_title, html_detail, actions),
-                   headers=[("X-Gate-Claim-Err", err_code)])
+                   headers=deny_headers)
 
     def _gate_claim_idem_pass(self, kind_hint, devid_q):
         """防呆 A(2026-11-28,§7.5):claim 撞已消费 grant + 请求自带有效 bc-gate
@@ -10608,6 +11264,12 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
                     % (GATE_COOKIE, cookie, _gate_max_age(), self._cookie_secure())),
                    ("Referrer-Policy", "no-referrer"),
                    ("Location", "../..")]
+        try:
+            _gb = self._gate_build_stamp()
+            if _gb:
+                headers.append(("X-Gate-Build", _gb))
+        except Exception:
+            pass
         # 登记会话 / 落盘 / 服务端注册 / 记事件:全部属于"锦上添花",
         # 任何一步失败都不允许影响下发的 302+Cookie(否则手机端就是
         # "配对已失效或未授权",而本地日志一片空白,极难排查)。
@@ -10746,6 +11408,10 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
             self._stage_ws_cookie(dev)
             self._send_json(200, {"ok": True})
             return
+        if path.endswith("/risk-report"):
+            # 风控指纹上报(2026-12-14):无凭证访问的风控页 JS 回传,见 handler/auth.py
+            self._gate_risk_report()
+            return
         if path.endswith("/pair/status"):
             self._gate_pair_status()
             return
@@ -10805,6 +11471,10 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
         if path.endswith("/sysinfo"):
             # 主机遥测:CPU/内存/磁盘。需已通过 2FA(硬件信息不公开)。
             self._gate_sysinfo()
+            return
+        if path.endswith("/versions"):
+            # 客户端版本存档(2026-12-14):GET 读(会话/管理令牌),POST 写(仅本机管理令牌)。
+            self._gate_versions()
             return
         if path.endswith("/files/list"):
             # 远控端「取文件」目录浏览(2026-11-27):与下载端点同锁同安全闸
@@ -11305,6 +11975,10 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
             else:
                 items = [r for r in _notifs if r.get("id", 0) > last][-PUSH_POLL_MAX_ITEMS:]
             since = _notifs_seq
+        # 批次②(kb/06 #64):单轮返回内同 (kind,title) 只留最新(保序删除)——
+        # 同一逻辑事件的重复演进不挤占 50 条额度、不连续弹同类通知。
+        # 队列本体与水位不动,消息中心(push-history)历史完整。
+        items = _coalesce_batch(items)
         self._send_json(200, {"ok": True, "enabled": enabled,
                               "since": since, "items": items})
 
@@ -11358,6 +12032,59 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
             self._send_json(401, {"ok": False, "error": "未通过验证"})
             return
         self._send_json(200, {"ok": True, "sysinfo": _gate_sysinfo_data()})
+
+    def _gate_versions(self):
+        """客户端版本存档(2026-12-14,工单诊断「版本信息」三件套的闸机侧)。
+
+        POST:仅本机管理令牌(插件 host 半直连,带 X-BC-Admin)。body=
+        {plugin, edition, hostApp, hostAppVersion, dsh} —— 插件版本 + 宿主环境
+        (DeepSeek 官方 / DSH.Next / 其他软件 + 各自版本号)。白名单清洗后写
+        state.client_versions(字段级 update_state,防呆:非 dict 直接丢弃)。
+        GET:已验证会话或管理令牌 —— 返回存档 + 闸机构建号,面板/调试用。
+        版本消费方:① _inject_pwa_tags 往面板 HTML 注 <meta name=bc-versions>
+        (App SHIM_JS 读走经 DshDiag 桥进诊断包;网页端也能读);② /healthz 透出。
+        """
+        if str(self.command or "GET").upper() == "POST":
+            # 写入口:只认本机管理令牌(插件 host)。公网已验证设备不能代宿主伪造版本。
+            if not self._is_admin_call():
+                self._send_json(403, {"ok": False, "error": "仅限本机管理令牌"})
+                return
+            try:
+                body = self._read_json_body(max_bytes=8192)
+            except Exception:
+                body = None
+            if body is None:
+                return  # 413/400 已由 _read_json_body 发出
+            if not isinstance(body, dict):
+                self._send_json(400, {"ok": False, "error": "JSON body 必须是对象"})
+                return
+            clean = {}
+            for key in ("plugin", "edition", "hostApp", "hostAppVersion", "dsh"):
+                v = body.get(key)
+                if v is None:
+                    continue
+                s = str(v).strip()[:40]
+                if s:
+                    clean[key] = s
+            if not clean:
+                self._send_json(400, {"ok": False, "error": "没有可用的版本字段"})
+                return
+            clean["at"] = time.time()
+
+            def _mut(st):
+                st["client_versions"] = clean
+                return st
+            update_state(_mut)
+            self._send_json(200, {"ok": True, "versions": clean})
+            return
+        # GET:读存档(会话或管理令牌;版本号不敏感但也不必公开)
+        if not (self._gate_ok() or self._is_admin_call()):
+            self._send_json(401, {"ok": False, "error": "未通过验证"})
+            return
+        st = gate_state()
+        cv = st.get("client_versions")
+        self._send_json(200, {"ok": True, "versions": cv if isinstance(cv, dict) else None,
+                              "gate": self._gate_build_stamp()})
 
     def _gate_files_list(self):
         """远控端「取文件」目录浏览(2026-11-27):App 状态面板「取文件」页签用。
@@ -12290,7 +13017,8 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
                     return
             update_state(lambda s: {**s, "settings": {**(s.get("settings") or {}),
                                                       "enforce_dev_sig": want}})
-            _append_event("settings", "L1 设备签名强制已%s" % ("开启" if want else "关闭"))
+            _append_event("settings", "L1 设备签名强制已%s" % ("开启" if want else "关闭"),
+                          state_key="sig_enforce")
             self._send_json(200, {"ok": True, "enforce": want,
                                   "readiness": _sig_readiness()})
             return
@@ -12797,6 +13525,17 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
             # 就绪度：面板据此决定「开启强制」按钮是否可点、以及提示还差几台。
             # 与开关端点共用 _sig_readiness()，避免两边口径漂移。
             "sig_readiness": _sig_readiness(),
+            # 批次②(kb/06 #65):启动诊断快照——只有映射后人话字段(code/canRetry/
+            # message/hint/ts),无原始异常;启动顺畅时为 null。面板/手机读取展示=待办。
+            "startupDiag": _startup_diag_payload(),
+            # kb/06 #67-#68(2026-12-08):配置号码牌与生效指纹透出——排查「开关自己变回去」
+            # 与「显示就绪但实际不通」时,一眼看出声明值与实际生效值是否一致。
+            "config_rev": int(st.get("config_rev") or 0),
+            "effective_gate": st.get("effective_gate") or None,
+            "effective_tunnel": st.get("effective_tunnel") or None,
+            # 2026-12-14 版本三件套:插件版本+宿主环境(官方/DSH.Next/其他)存档,
+            # 与面板 <meta name=bc-versions> 同源,诊断一眼核对本机版本链路。
+            "client_versions": st.get("client_versions") if isinstance(st.get("client_versions"), dict) else None,
         })
 
     def _gate_livez(self):
@@ -13016,6 +13755,30 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
                    headers=[("Cache-Control", "no-cache")])
         return True
 
+    def _versions_meta_tag(self):
+        """面板 HTML <head> 注入的 <meta name="bc-versions">(2026-12-14,版本三件套闸机侧)。
+
+        内容 = state.client_versions(插件版本+宿主环境:DeepSeek 官方/DSH.Next/其他软件
+        + 各自版本号,由插件 host 半经 /versions 端点写入)+ 闸机构建号。消费方:
+        App SHIM_JS 读它经 DshDiag.setVersions 落进工单诊断包;网页端/调试 curl 可读。
+        任何异常返回空串 —— 注入失败绝不能影响页面本身的注入链(PWA/工具条/换票 keeper)。
+        """
+        try:
+            data = {"gate": str(self._gate_build_stamp())[:40]}
+            cv = gate_state().get("client_versions")
+            if isinstance(cv, dict):
+                for k in ("plugin", "edition", "hostApp", "hostAppVersion", "dsh"):
+                    v = cv.get(k)
+                    if v:
+                        data[k] = str(v)[:40]
+            payload = json.dumps(data, ensure_ascii=True, separators=(",", ":"))
+            # 进 HTML 属性:先 JSON 转义过了引号?没有 —— 手工按属性安全再转一遍
+            payload = (payload.replace("&", "&amp;").replace("<", "&lt;")
+                       .replace(">", "&gt;").replace('"', "&quot;"))
+            return ('<meta name="bc-versions" content="' + payload + '">').encode("ascii")
+        except Exception:
+            return b""
+
     def _inject_pwa_tags(self, html, toolbar_only=False):
         """往面板根 HTML 的 <head> 里塞 PWA 标签(manifest/apple-touch-icon/meta/SW 注册)
         和移动端工具条(返回/全屏/视口,见 _MOBILE_TOOLBAR_JS,仅触屏设备自行显示)。
@@ -13080,7 +13843,8 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
         # 旧内核兼容层必须是 <head> 后的第一段脚本(2026-12-01):DSH 的内联 boot-ready
         # 脚本和 <head> 里 parser-blocking 的 /plugins/?? 组合包都早于任何 client 插件,
         # 这一处是网页版唯一能赢的注入点(详见 _BC_POLYFILL_JS 头上注释)。
-        html = html[:end + 1] + _BC_POLYFILL_TAG + tags + html[end + 1:]
+        # 2026-12-14:版本 meta 紧随其后(纯 meta 无副作用,App SHIM_JS 读走进诊断包)。
+        html = html[:end + 1] + _BC_POLYFILL_TAG + self._versions_meta_tag() + tags + html[end + 1:]
         # 加载动效:在 </body> 前插入全屏 spinner(仅根页 + 非 App 注入;
         # 非根页是站内跳转,再盖一层开屏会闪一下,工具条本身已够用)
         # rfind 而不是 find(2026-12-01):<head> 里现在会先注入旧内核兼容层(十几 KB JS),
@@ -13260,6 +14024,26 @@ class _GateHTTPServer(ThreadingHTTPServer):
         super().handle_error(request, client_address)
 
 
+def _publish_effective_gate():
+    """回写本闸机的生效指纹(kb/06 #68)。任何失败都不影响服务本身。"""
+    try:
+        st = read_state()
+        eff = {
+            "port": int(FWD_PORT),
+            "sha": _self_fingerprint()["sha"],
+            "enforce": bool((st.get("settings") or {}).get("enforce_dev_sig")),
+            "totp": bool(st.get("totp_enabled")),
+            "ts": time.time(),
+        }
+        eff["digest"] = _effective_digest(**eff)
+        update_state(lambda s: {**s, "effective_gate": eff})
+    except Exception as e:  # noqa: BLE001
+        try:
+            print("[提示] 生效指纹回写失败(不影响服务): %r" % (e,), flush=True)
+        except Exception:
+            pass
+
+
 def gate_serve():
     _bc_apply_fwd_port()
     """127.0.0.1:FWD_PORT 闸机:TOTP 2FA → 反代 DSH(支持 WS/SSE 长连接)。
@@ -13286,6 +14070,13 @@ def gate_serve():
     # 不创建的话 _is_admin_call 会一律拒绝(fail-closed),面板就点不动了。
     admin_token()
     harden_credential_files()
+    # kb/06 #58:fwd 自发布回环租约进 owner 记录——沙箱(tasklist 被拒)里,
+    # cmd_start/stop 与另一份副本靠「连 127.0.0.1:lock_port 答 token」判本 fwd 活/死,
+    # 不再因判不了 pid 而重复拉起(红线 #4 的根治件之一)。
+    _owner_lease_publish()
+    # kb/06 #68:回写「本闸机实际生效的配置指纹」——面板/healthz 可据此识别
+    # 「state 声明的开关/端口」与「真实生效的」是否一致(声明≠生效即旧快照)。
+    _publish_effective_gate()
     # 归属地缓存先恢复到内存(纯本地读盘,不联网):随后 _load_sessions 落盘时
     # 就能直接命中,不必在启动路径上串行查 15 个 IP(2026-12-03 冷启动 48s→0.34s)。
     loc_restored = _ip_loc_load()
@@ -13310,6 +14101,7 @@ def gate_serve():
                 # 心跳(按真实流逝时间累计) + 逐请求日志批量上报：必须在本进程跑，
                 # _sessions 在这里才是活的（看门狗是独立进程、恒空）。
                 _gate_heartbeat_tick()
+                _owner_lease_tick()    # kb/06 #58:owner 租约字段低频续期(60s 节流,防被覆盖)
                 _webpair_poll_tick()   # webpair 开启时 5s 轻量轮询待同意申请(函数自带节流)
                 _ipbl_pull_tick()  # F-01 用户黑名单拉取(~5min 节流,失败沿用上次列表)
                 _reqlog_flush_tick()
@@ -13371,9 +14163,16 @@ def gate_serve():
             if _port_open(FWD_PORT):
                 print("闸机端口已被在运行实例占用,本副本退出", flush=True)
                 return
+            # 批次②:持续被占写进启动诊断快照(人话;bind 成功即清)
+            _startup_diag_record("fwd_bind", code="port_in_use",
+                                 message="闸机端口 %d 被其他程序占用" % FWD_PORT,
+                                 hint="用 netstat -ano 查占用进程并关闭它,"
+                                      "或重启电脑后重新点「开始控制」")
             print("闸机端口被占(%r),5 秒后重试" % e, flush=True)
             time.sleep(5)
             continue
+        # bind 成功:端口占用类诊断作废
+        _startup_diag_clear("fwd_bind")
         try:
             server.serve_forever(poll_interval=0.5)
         except Exception as e:
@@ -13634,9 +14433,13 @@ def _gate_link_info(now):
     info = {}
     try:
         st = read_state()
+        # kb/06 #58:frpc 存活三态化——只有「确认活着」才算 alive;无法验证(None)
+        # 时 alive=False 但 frpcAliveUnknown=True,插件/面板可区分「未运行」与「判不了」
+        _frpc_tri = _pid_alive(int(st["frpc_pid"])) if st.get("frpc_pid") else False
         info = {
             "remotePort": int(st.get("remote_port") or 0),
-            "frpcAlive": bool(st.get("frpc_pid") and _pid_alive(int(st["frpc_pid"]))),
+            "frpcAlive": _frpc_tri is True,
+            "frpcAliveUnknown": _frpc_tri is None,
             "tunnelOk": bool(st.get("tunnel_ok")),
             "tunnelError": str(st.get("tunnel_error") or "")[:160],
             "dshOk": bool(st.get("dsh_port")),
@@ -14091,24 +14894,56 @@ def _reqlog_flush_tick():
 
 def _gate_balance_allowed():
     """查询服务器余额是否可用(fail-open:任何异常都放行,绝不拖垮闸机)。
-    仅在官方模式(有 remote_port+link_secret)下才真正查询;自建模式恒放行。"""
+    仅在官方模式(有 remote_port+link_secret)下才真正查询;自建模式恒放行。
+    2026-12-07 F-09(kb/09):secret 改 POST body——此前 GET query 里的 link_secret
+    会落进服务器 access.log(审计附录 8.7 实锤),日志读者可拿它签 bc-gate。"""
     try:
         st = read_state()
         port = int(st.get("remote_port") or 0)
         secret = st.get("link_secret")
         if port <= 0 or not secret:
             return True
-        q = urllib.parse.urlencode({"port": port, "secret": secret})
         req = urllib.request.Request(
-            "https://%s/dsh-remote/api/gate/allow?%s" % (public_host(), q),
-            headers={"User-Agent": "browserctl-heartbeat/1"},
-            method="GET",
+            "https://%s/dsh-remote/api/gate/allow" % public_host(),
+            data=json.dumps({"port": port, "secret": secret}).encode("utf-8"),
+            headers={"User-Agent": "browserctl-heartbeat/1",
+                     "Content-Type": "application/json"},
+            method="POST",
         )
         with urllib.request.urlopen(req, timeout=6) as r:
             j = json.loads(r.read().decode("utf-8") or "{}")
         return bool(j.get("allowed", True))
     except Exception:
         return True
+
+
+def _risk_forward_server(report):
+    """风控上报转发服务器(2026-12-14):POST /api/gate/risk-report,凭据同余额探针
+    (port+link_secret 走 body,F-09 口径)。仅官方模式可用;自建模式无服务器,直接
+    落事件环即可。任何异常静默——上报链路绝不影响闸机本身。"""
+    try:
+        st = read_state()
+        port = int(st.get("remote_port") or 0)
+        secret = st.get("link_secret")
+        if port <= 0 or not secret:
+            return
+        report = dict(report or {})
+        report.setdefault("inst", port)
+        try:
+            report.setdefault("hostname", socket.gethostname() or "")
+        except Exception:
+            pass
+        req = urllib.request.Request(
+            "https://%s/dsh-remote/api/gate/risk-report" % public_host(),
+            data=json.dumps({"port": port, "secret": secret, "report": report}).encode("utf-8"),
+            headers={"User-Agent": "browserctl-heartbeat/1",
+                     "Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=6) as r:
+            r.read()
+    except Exception:
+        pass
 
 
 def cmd_watch():
@@ -14118,6 +14953,18 @@ def cmd_watch():
     巡检一轮发现一切正常即复位。
     ⚠️ 心跳计量不在本进程跑——_sessions 只有 fwd(gate_serve)是活的,
     心跳/逐请求日志都在 fwd 的 housekeeping 里(见 _gate_heartbeat_tick/_reqlog_flush_tick)。"""
+    # 回环租约防双看门狗(kb/06 #58):state 里已有活着的看门狗租约(端口能答出
+    # token)且不是本进程 → 说明另一个看门狗正在跑,本进程直接退出。
+    # 旧判据只看 watchdog_pid + tasklist,沙箱/提权环境判不准,会拉出双份。
+    try:
+        _st0 = read_state()
+        _lp0 = int(_st0.get("watchdog_lock_pid") or 0)
+        if _watchdog_lease_alive(_st0) is True and _lp0 != os.getpid():
+            print("看门狗已在运行(租约 pid=%d),本副本退出" % _lp0, flush=True)
+            return
+    except Exception:
+        pass
+    _watchdog_lease_publish()
     backoff = [12, 30, 60, 300, 900]
     failures = 0
     # 启动即自报 pid 到 state,避免 ensure_watchdog 因读到旧(已死)pid 反复拉起副本
@@ -14137,7 +14984,9 @@ def cmd_watch():
             if not _port_open(FWD_PORT) or not _gate_is_ours(FWD_PORT):
                 need.append("fwd")
             pid = st.get("frpc_pid")
-            if not (pid and _pid_alive(pid)):
+            # kb/06 #58:只有「确认已死」才重拉;None(tasklist 被拒)按活着处理,
+            # 下一轮再验——看门狗自己环境里 tasklist 通常可用,None 只是瞬时失败。
+            if not pid or _pid_verified_dead(pid):
                 need.append("frpc")
             elif not st.get("tunnel_ok"):
                 # frpc 活着但状态是「未就绪」(旧版 state 没字段 / 上次判定失败):
@@ -14165,11 +15014,13 @@ def cmd_watch():
                 # 不修的话下一轮巡检仍判「fwd 死了」再拉一份,变成双闸机抢同一端口
                 # (2026-12-02 实测:state.fwd_pid 指向已被 stop 杀掉的旧 pid)。
                 _fp = int(st.get("fwd_pid") or 0)
-                if not (_fp and _pid_alive(_fp)):
+                if not _fp or _pid_verified_dead(_fp):
                     _adopt_listener_pid(FWD_PORT)
                 continue
             now = time.time()
-            wait = backoff[min(failures, len(backoff) - 1)]
+            # 批次②(借鉴 dsh-bridge-next):退避前乘 ±20% 随机抖动,防多客户端
+            # 在同一次故障后同步重试形成雷群(所有副本同一时刻 30s/60s/…脉冲)。
+            wait = backoff[min(failures, len(backoff) - 1)] * random.uniform(0.8, 1.2)
             if now - last_respawn_ok(st) < wait:
                 continue
             failures += 1
@@ -14230,7 +15081,7 @@ def cmd_watch():
                         st_l = read_state()  # 锁内重读:可能已被别的进程拉好
                         _want = int(st_l.get("remote_port") or 0)
                         _have = _last_success_port(_frpc_log_tail(max(0, _frpc_log_size() - 65536)))
-                        if not (st_l.get("frpc_pid") and _pid_alive(st_l.get("frpc_pid"))):
+                        if not st_l.get("frpc_pid") or _pid_verified_dead(st_l.get("frpc_pid")):
                             _mark_tunnel(False, "frpc 进程不存在,看门狗正在重拉", _want)
                             try:
                                 ensure_tunnel(st_l.get("remote_port", REMOTE_PORT))
@@ -14275,9 +15126,17 @@ def last_respawn_ok(st):
 
 def ensure_watchdog():
     st = read_state()
-    pid = st.get("watchdog_pid")
-    if pid and _pid_alive(pid):
+    # 回环租约优先(kb/06 #58):租约探活成功 = 看门狗一定在跑——沙箱里 tasklist
+    # 被拒(红线 #4)也判得准;租约字段不存在(旧版/首启)才退回 pid 口径。
+    lease = _watchdog_lease_alive(st)
+    if lease is True:
         return
+    pid = st.get("watchdog_pid")
+    if pid and _pid_alive(pid) is True:
+        return
+    # pid 无法验证(None)但租约字段存在且探活失败 → 看门狗真死,继续拉;
+    # 租约字段不存在且 pid None(两边都判不了)→ 拉一份是安全的(首启/全新环境)。
+    p = spawn_detached([sys.executable, str(Path(__file__).resolve()), "watch"], HERE / "browserctl_watch.log")
     p = spawn_detached([sys.executable, str(Path(__file__).resolve()), "watch"], HERE / "browserctl_watch.log")
     # 关键:把新看门狗 pid 立即写回 state。否则 state 里是旧(已死)pid,
     # 下次 ensure_watchdog 又以为没有看门狗 → 反复拉副本。
@@ -14311,7 +15170,8 @@ def totp_set(enabled, reset=False):
         return s
     st = update_state(_mut)
     _append_event("totp", "2FA %s%s" % ("启用" if enabled else "禁用",
-                                        "(重置密钥)" if reset else ""))
+                                        "(重置密钥)" if reset else ""),
+                  state_key="totp")
     return st
 
 
@@ -14368,6 +15228,18 @@ def _spawn_error_help(exe, err):
     return "\n".join(lines)
 
 
+def _spawn_diag_source(args):
+    """spawn 失败时诊断快照的来源键:frpc / fwd(fwd 经 python -c 拉起,args[0] 是
+    python.exe,不能当来源名)/ 兜底用 exe 主名。"""
+    a = [str(x).lower() for x in (args or [])]
+    if any("frpc" in x for x in a[:2]):
+        return "frpc"
+    if any(x == "fwd" or x.endswith("fwd") for x in a[:3]):
+        return "fwd"
+    base = os.path.basename(a[0] if a else "").split(".")[0]
+    return base or "proc"
+
+
 def spawn_detached(args, log_path):
     # 日志 0600:含隧道/错误栈信息,仅当前用户可读
     try:
@@ -14397,10 +15269,14 @@ def spawn_detached(args, log_path):
                                  close_fds=True, cwd=str(HERE))
             if idx > 0:
                 print("提示: 已用兼容模式启动(降级 creationflags=%d)" % creationflags)
+            # 成功重试即清(批次②):该来源上一次的启动失败诊断不再透出。
+            _startup_diag_clear(_spawn_diag_source(args))
             return p
         except OSError as e:
             last_err = e
             continue
+    # 批次②:启动诊断快照(人话映射:杀软拦截/权限/磁盘…;异常原文只进日志不进快照)。
+    _startup_diag_record(_spawn_diag_source(args), last_err)
     msg = _spawn_error_help(args[0], last_err)
     try:
         log.write(msg + "\n")
@@ -14463,21 +15339,63 @@ def _last_success_port(text):
     return port
 
 
+def _effective_digest(**parts):
+    """生效指纹(kb/06 #68):把「实际生效的配置」规范化后取 sha256 前 16 位。
+
+    借鉴 dsh-bridge-next 的 configDigest——程序真正跑起来后回写"我实际加载了什么",
+    消费方(面板/出码)不只看 state 里的声明值,还核对这个指纹。声明与指纹对不上 =
+    state 是旧快照/被旧快照盖过,按未就绪处理(kb/06 #52 假就绪的根治补刀)。
+    """
+    canon = json.dumps(parts, sort_keys=True, ensure_ascii=False, default=str)
+    return hashlib.sha256(canon.encode("utf-8")).hexdigest()[:16]
+
+
 def _mark_tunnel(ok, error="", remote_port=0):
     """把隧道就绪状态写进 state,插件据此决定「能不能出二维码」。
 
-    写 state 失败(ACL/占用)不能连累隧道本身:这里只告警,不抛。"""
+    写 state 失败(ACL/占用)不能连累隧道本身:这里只告警,不抛。
+    批次②:翻转时发一条 state 型事件(隧道断/恢复,typ=tunnel,sk=tunnel)——
+    推送侧同键只留最新(kb/06 #63),用户永远只收到「当前状态」而非历史脉冲。
+    kb/06 #68:就绪时同时回写 effective_tunnel(实际生效的远端/本地端口+指纹),
+    未就绪时清掉——旧指纹绝不能在隧道已断后还充当「曾经就绪」的证据。"""
+    ok_b = bool(ok)
+    prev = None
+    try:
+        _p = read_state().get("tunnel_ok")
+        prev = None if _p is None else bool(_p)
+    except Exception:
+        prev = None
+
     def _mut(st):
-        st["tunnel_ok"] = bool(ok)
+        st["tunnel_ok"] = ok_b
         st["tunnel_error"] = "" if ok else str(error or "")[:1500]
         st["tunnel_ts"] = time.time()
         if remote_port:
             st["remote_port"] = int(remote_port)
+        if ok_b:
+            rp = int(remote_port or st.get("remote_port") or 0)
+            eff = {"remote_port": rp, "local_port": int(FWD_PORT), "ts": time.time()}
+            eff["digest"] = _effective_digest(**eff)
+            st["effective_tunnel"] = eff
+        else:
+            st.pop("effective_tunnel", None)
         return st
     try:
         update_state(_mut)
     except Exception as e:  # noqa: BLE001
         print("[警告] 隧道状态写入失败(不影响隧道本身): %r" % e, flush=True)
+    if prev is not None and prev != ok_b:
+        try:
+            if ok_b:
+                _append_event("tunnel", "隧道已恢复(远端端口 %d)"
+                              % (int(remote_port) if remote_port else 0),
+                              state_key="tunnel")
+            else:
+                _append_event("tunnel", "隧道断开: %s"
+                              % (str(error or "")[:160] or "原因未知"),
+                              state_key="tunnel")
+        except Exception:
+            pass
 
 
 def _wait_tunnel_ready(offset, timeout=FRPC_READY_TIMEOUT):
@@ -14655,14 +15573,20 @@ def ensure_tunnel(remote_port=REMOTE_PORT):
     harden_file_perms(toml)  # 含认证 token,仅当前用户可读
     state = read_state()
     pid = state.get("frpc_pid")
-    if pid and _pid_alive(pid) and not _frpc_is_ours(pid):
+    if pid and _pid_alive(pid) is True and not _frpc_is_ours(pid):
         # 双副本并存:state 里的 pid 是别人的 frpc(CommandLine 指向别的副本目录)。
         # 竞态自愈曾把正式版 frpc 写进测试副本 state → 本副本隧道假活。按「没在跑」
         # 处理:绝不复用、也绝不动它(stop 除外,stop 本来就只杀自己 state 记的)。
         print("[提示] state 记录的 frpc(pid=%d) 属于其他副本,忽略并重新拉起本副本 frpc"
               % pid, flush=True)
         pid = 0
-    if pid and _pid_alive(pid):
+    # kb/06 #58 托管纪律:看门狗回环租约活着 = frpc 有活着的托管者。沙箱/提权环境
+    # tasklist 判不了 frpc(红线 #4:把活 frpc 判成死 → 重复拉起抢同一个 proxy,
+    # 后一份永久 "proxy already exists"),此时绝不重复拉起,交给看门狗 5s 巡检接管。
+    if _watchdog_lease_alive(state) is True and not (pid and _pid_alive(pid) is True):
+        print("[提示] 看门狗正在托管 frpc(回环租约验证),本调用不重复拉起", flush=True)
+        return
+    if pid and _pid_alive(pid) is True:
         # 已在运行:回读日志确认它真的注册成功过(进程活着不代表隧道可用)
         recent = _frpc_log_tail(max(0, _frpc_log_size() - 65536))
         running_port = _last_success_port(recent)
@@ -14778,13 +15702,110 @@ def ensure_tunnel(remote_port=REMOTE_PORT):
 
 
 def _pid_alive(pid):
+    """pid 存活三态:True=确认活着 / False=确认死了 / None=无法验证。
+
+    2026-12-07(kb/06 #58,借鉴 Agents Anywhere dsh-bridge-next 的回环令牌锁):
+    旧版把「tasklist 跑不了」当「进程死了」——DSH 沙箱会话里 tasklist 被策略拦截
+    (rc!=0、stdout 空),_pid_alive 恒 False → start 误判 frpc/watchdog 已死 →
+    重复拉起 → 端口冲突(红线 #4 的根因)。现在:
+      - tasklist 正常跑完且 PID 在列表 → True;
+      - tasklist 正常跑完且 PID 不在 → False(唯一允许据此拉起/接管的取值);
+      - tasklist 被拒/超时/异常(rc!=0 或抛错)→ None。
+    调用方纪律:**只有 False 才能触发「拉起/接管/清理」动作;None 一律按活着处理**
+    (fail-closed,宁可漏拉一轮也不能重复拉),沙箱里判活靠下方回环租约。
+    """
     try:
-        out = _run_hidden(["tasklist", "/FI", "PID eq %d" % pid, "/FO", "CSV", "/NH"],
-                          capture_output=True, text=True, errors="replace", timeout=10).stdout
+        r = _run_hidden(["tasklist", "/FI", "PID eq %d" % pid, "/FO", "CSV", "/NH"],
+                        capture_output=True, text=True, errors="replace", timeout=10)
+        if r.returncode != 0:
+            return None   # 被策略拦截/提权不足/超时:无法验证,绝不当成「已死」
         # 中文 Windows 输出 "信息: 没有运行的任务...";直接看 PID 是否出现在 CSV 行里
-        return ('"%d"' % pid) in out
+        return ('"%d"' % pid) in (r.stdout or "")
     except Exception:
+        return None
+
+
+def _pid_verified_dead(pid):
+    """「确认已死」的唯一判定出口(拉起/接管动作只认它)。True/False,绝不抛。"""
+    return _pid_alive(pid) is False
+
+
+# ---- 回环令牌租约（kb/06 #58,借鉴 dsh-bridge-next 的 owner/manager 锁）--------
+# 设计:持有者监听 OS 分配的 127.0.0.1:0 端口(port 0 不撞 Windows 保留段),
+# 把 {port, pid, token} 写进共享记录;竞争者连上该端口,**答得出 token 才算活着**。
+# 为什么不用 pid:沙箱里 tasklist 不可用(红线 #4);为什么不用文件锁:进程被强杀后
+# 文件锁由 OS 释放但记录还在,而且回环 TCP 在沙箱里是通的(闸机探活/notify 都走它)。
+# 进程死亡 → 监听 socket 随之消失 → 探活必失败 → 记录可被安全接管,永不依赖 pid。
+_LOCK_PROBE_TIMEOUT = 0.3
+
+
+def _probe_lock_alive(port, token, timeout=_LOCK_PROBE_TIMEOUT):
+    """回环租约探活:连上 port 并要求对方答出 token。答得出=持有者活着。绝不抛。"""
+    if not port or int(port) <= 0 or not token:
         return False
+    try:
+        with socket.create_connection(("127.0.0.1", int(port)), timeout=timeout) as s:
+            s.settimeout(timeout)
+            buf = b""
+            while b"\n" not in buf and len(buf) < 512:
+                chunk = s.recv(256)
+                if not chunk:
+                    break
+                buf += chunk
+    except OSError:
+        return False
+    return buf.split(b"\n", 1)[0].decode("utf-8", "replace") == token
+
+
+class _LoopbackLease:
+    """一个「答 token」的回环监听器;持有者存活期间探活必成功。
+
+    daemon 线程服务,主进程退出(含被杀)时 socket 由 OS 关闭 → 探活自然失败,
+    不需要任何清理协议;close() 只用于正常退出时主动收摊。
+    """
+
+    def __init__(self):
+        self.token = _secrets.token_urlsafe(18)
+        self._srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        if os.name == "nt":
+            try:
+                self._srv.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+            except OSError:
+                pass
+        self._srv.bind(("127.0.0.1", 0))   # port 0:OS 挑空闲端口,永不撞保留段
+        self._srv.listen(4)
+        self._srv.settimeout(0.25)
+        self.port = self._srv.getsockname()[1]
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._serve, name="bc-lease", daemon=True)
+        self._thread.start()
+
+    def _serve(self):
+        while not self._stop.is_set():
+            try:
+                conn, _ = self._srv.accept()
+            except socket.timeout:
+                continue
+            except OSError:
+                return
+            with conn:
+                try:
+                    conn.sendall((self.token + "\n").encode("utf-8"))
+                except OSError:
+                    pass
+
+    def fields(self):
+        """写进共享记录的租约字段(端口+令牌;pid 仅作展示,不参与判定)。"""
+        return {"lock_port": int(self.port), "lock_token": self.token,
+                "lock_pid": os.getpid()}
+
+    def close(self):
+        self._stop.set()
+        try:
+            self._srv.close()
+        except OSError:
+            pass
+        self._thread.join(timeout=1)
 
 
 # ---- 单写者仲裁（owner）-----------------------------------------------------
@@ -14821,13 +15842,25 @@ def read_owner():
         return None
 
 
+def _owner_has_lease(owner):
+    """owner 记录是否携带回环租约字段（区分新版租约判定与旧版 pid 口径）。"""
+    try:
+        return bool(isinstance(owner, dict) and int(owner.get("lock_port") or 0) > 0
+                    and owner.get("lock_token"))
+    except (TypeError, ValueError):
+        return False
+
+
 def _owner_is_live(owner):
     """owner 进程是否仍然活着。
 
-    判定只看「那个 pid 还在不在」+「它确实是本闸机脚本」两点：
-      - pid 存活是必要条件；
-      - 若同机可读到命令行，还要确认命令行指向 browserctl.py（防 pid 复用误判）
-        —— 拿不到命令行时（提权进程常见）退化为只看 pid 存活。
+    判定分两层（kb/06 #58）：
+      ① 回环租约优先：owner 记录带 lock_port/lock_token 时，探活答出 token 即活，
+        答不出即死——**全程不查进程表**，DSH 沙箱(tasklist 被拒)也能正确判定。
+        租约字段由 fwd 进程在 gate_serve 启动时写入/续期。
+      ② 无租约字段（旧版 fwd 写的记录）退回 pid 口径：pid 确认死(False)才算死；
+        无法验证(None,沙箱)按活处理——fail-closed，宁可多拒一次（有 --force 兜底），
+        也不能在沙箱里把「可能活着的 owner」判死然后重复拉起（红线 #4）。
 
     ⚠️ 这里**刻意不比较目录**：另一份副本（最典型就是镜像目录）活着正是我们要拦的
     冲突场景。早期版本要求「目录相同」才算活，结果把「另一目录的活 owner」判成不活，
@@ -14835,12 +15868,28 @@ def _owner_is_live(owner):
     """
     if not isinstance(owner, dict):
         return False
+    # ① 回环租约（新版记录）
+    lp = owner.get("lock_port") or 0
+    lt = owner.get("lock_token") or ""
+    try:
+        lp = int(lp)
+    except (TypeError, ValueError):
+        lp = 0
+    if lp > 0 and lt:
+        return _probe_lock_alive(lp, lt)   # 答出 token=活；答不出=租约已失效=死
+    # ② 旧版记录：pid + 命令行口径
     try:
         pid = int(owner.get("pid") or 0)
     except Exception:  # noqa: BLE001
         return False
-    if pid <= 0 or not _pid_alive(pid):
+    if pid <= 0:
         return False
+    alive = _pid_alive(pid)
+    if alive is False:
+        return False
+    if alive is None:
+        # 沙箱/提权环境无法验证：按活处理（fail-closed）。有 --force 显式接管兜底。
+        return True
     # pid 复用防护：只有「能读到命令行、且明确不是 python/frpc」时才否证。
     # 为什么这么宽：owner 记录可能是 fwd(python) 也可能是 frpc(frpc.exe)，
     # 而提权进程常读不到命令行（空串）。早期版本要求命令行必须含
@@ -14882,8 +15931,18 @@ def write_owner(port, pid=None):
 
     ⚠️ pid 必须是**长期存活的那个 fwd 进程**，不能是 cmd_start 自己：
     start 是短命的 CLI，写完就退，记录立刻变「已死」，仲裁等于没做（单测抓到）。
+
+    kb/06 #58：合并写——已有记录里的回环租约字段(lock_port/lock_token/lock_pid)
+    必须保留，它们是 fwd 进程的存活证据；整条覆盖会把活 owner 写成「无租约记录」，
+    沙箱里下次仲裁就退化回 pid 口径（无法验证 → 误判）。身份字段以本次为准。
     """
     fp = _self_fingerprint()
+    try:
+        prev = read_owner()
+        if not isinstance(prev, dict):
+            prev = {}
+    except Exception:  # noqa: BLE001
+        prev = {}
     rec = {
         "pid": int(pid or os.getpid()),
         "dir": fp["dir"],
@@ -14892,11 +15951,136 @@ def write_owner(port, pid=None):
         "since": int(time.time()),
         "host": socket.gethostname(),
     }
+    # 只保留租约字段,且仅当旧记录与本副本同目录(别副本的租约字段绝不能带过来)
+    if prev and os.path.normcase(str(prev.get("dir") or "")) == os.path.normcase(fp["dir"]):
+        for k in ("lock_port", "lock_token", "lock_pid"):
+            if prev.get(k):
+                rec[k] = prev[k]
     try:
         _atomic_json_write(OWNER_FILE, rec)
     except Exception as e:  # noqa: BLE001
         print("[警告] owner 记录写入失败(不影响运行): %s" % _redact_exc(e), flush=True)
     return rec
+
+
+_fwd_lease = None
+
+
+def _owner_lease_publish():
+    """fwd(gate_serve)启动时把自己的回环租约合并进 owner 记录（kb/06 #58）。
+
+    目的：沙箱里 tasklist 不可用时，仲裁方(cmd_start/stop、另一份副本)依然能通过
+    「连 127.0.0.1:lock_port 答 token」判断本 fwd 活着/死了，不再误判。
+    规则：
+      - owner 记录不存在 → 以本进程身份建一条（fwd 本来就是「谁在服务」的事实主体）；
+      - 记录属于别的目录（另一副本）→ 绝不覆盖，只打日志（冲突仲裁另有 owner_conflict 管）；
+      - 记录属于本目录 → 合并租约字段（cmd_start 写的身份字段保留）。
+    返回是否已发布（幂等，可反复调用；租约对象进程内复用）。
+    """
+    global _fwd_lease
+    try:
+        if _fwd_lease is None:
+            _fwd_lease = _LoopbackLease()
+        cur = read_owner()
+        fp = _self_fingerprint()
+        if isinstance(cur, dict) and cur.get("lock_port") == _fwd_lease.port \
+                and cur.get("lock_token") == _fwd_lease.token:
+            return True   # 已是本进程的租约,幂等
+        if isinstance(cur, dict) and os.path.normcase(str(cur.get("dir") or "")) \
+                not in ("", os.path.normcase(fp["dir"])):
+            print("[提示] owner 记录属于另一副本(%s),本 fwd 不覆盖其租约" % (cur.get("dir") or "?"),
+                  flush=True)
+            return False
+        rec = dict(cur) if isinstance(cur, dict) else {}
+        rec.update({
+            "pid": int(cur.get("pid") or os.getpid()),
+            "dir": fp["dir"],
+            "sha": fp["sha"],
+            "port": int(cur.get("port") or 0),
+            "since": int(cur.get("since") or time.time()),
+            "host": socket.gethostname(),
+        })
+        rec.update(_fwd_lease.fields())
+        _atomic_json_write(OWNER_FILE, rec)
+        return True
+    except Exception as e:  # noqa: BLE001
+        print("[警告] owner 租约发布失败(不影响运行): %s" % _redact_exc(e), flush=True)
+        return False
+
+
+def _owner_lease_release():
+    """fwd 正常退出时清掉自己发布的租约字段（进程死了 socket 也会关,这里是锦上添花）。"""
+    global _fwd_lease
+    lease, _fwd_lease = _fwd_lease, None
+    if lease is not None:
+        lease.close()
+    try:
+        cur = read_owner()
+        if isinstance(cur, dict) and cur.get("lock_pid") == os.getpid():
+            for k in ("lock_port", "lock_token", "lock_pid"):
+                cur.pop(k, None)
+            _atomic_json_write(OWNER_FILE, cur)
+    except Exception:
+        pass
+
+
+_owner_lease_tick_last = [0.0]
+
+
+def _owner_lease_tick():
+    """housekeeping 里低频续期:防 owner 记录被其他写者覆盖掉租约字段。60s 一次。"""
+    try:
+        now = time.time()
+        if now - _owner_lease_tick_last[0] < 60:
+            return
+        _owner_lease_tick_last[0] = now
+        cur = read_owner()
+        if isinstance(cur, dict) and cur.get("lock_port") and cur.get("lock_token"):
+            return   # 租约字段还在,无需重写
+        _owner_lease_publish()
+    except Exception:
+        pass
+
+
+# ---- 看门狗回环租约（kb/06 #58）---------------------------------------------
+# frpc.exe 是第三方二进制,没法内嵌租约;但 frpc 的「托管者」是看门狗/watchdog 与
+# 拉起它的 CLI——托管者是我们的 Python 进程,可以持租约。看门狗启动时把自己的
+# 租约写进 state(watchdog_lock_port/token);此后:
+#   - ensure_watchdog:租约探活成功 → 看门狗一定在跑 → 不再拉副本(沙箱 tasklist
+#     不可用也能判,红线 #4 的「重复拉看门狗」被根治);
+#   - ensure_tunnel:租约探活成功 → frpc 由活着的看门狗托管,CLI 不再因「tasklist
+#     查不到 frpc」而重复拉 frpc(看门狗 5s 巡检自己会补)。
+_watchdog_lease = None
+
+
+def _watchdog_lease_alive(st=None):
+    """state 里记录的看门狗租约是否活着。None=记录无租约字段(旧版/未发布)。"""
+    try:
+        if st is None:
+            st = read_state()
+        lp = int(st.get("watchdog_lock_port") or 0)
+        lt = str(st.get("watchdog_lock_token") or "")
+    except Exception:  # noqa: BLE001
+        return None
+    if lp <= 0 or not lt:
+        return None
+    return _probe_lock_alive(lp, lt)
+
+
+def _watchdog_lease_publish():
+    """cmd_watch 启动时把租约写进 state(字段级合并,不动其他键)。"""
+    global _watchdog_lease
+    if _watchdog_lease is None:
+        _watchdog_lease = _LoopbackLease()
+    try:
+        fields = _watchdog_lease.fields()
+        update_state(lambda s: {**s, "watchdog_lock_port": fields["lock_port"],
+                                "watchdog_lock_token": fields["lock_token"],
+                                "watchdog_lock_pid": fields["lock_pid"]})
+        return True
+    except Exception as e:  # noqa: BLE001
+        print("[警告] 看门狗租约发布失败(不影响运行): %s" % _redact_exc(e), flush=True)
+        return False
 
 
 def clear_owner(only_pid=None):
@@ -15071,11 +16255,18 @@ def _adopt_listener_pid(port):
 
 def ensure_forwarder():
     global FWD_PORT
-    # 已有转发器(pid 存活)则复用;避免仅凭端口误判(旧进程被杀后端口短暂未释放)
+    # 已有转发器(pid 确认存活)则复用;避免仅凭端口误判(旧进程被杀后端口短暂未释放)。
+    # kb/06 #58:pid 无法验证(None,沙箱)时不在此复用,交给下面的端口+身份判定
+    # (_gate_is_ours 走回环 HTTP,沙箱可用),绝不会因判不了 pid 就重复拉起。
     state = read_state()
     pid = state.get("fwd_pid")
-    if pid and _pid_alive(pid) and _port_open(FWD_PORT):
+    if pid and _pid_alive(pid) is True and _port_open(FWD_PORT):
         print("本地转发器已在运行(pid=%d)" % pid)
+        return
+    # kb/06 #58:owner 记录里的 fwd 回环租约活着 = 闸机一定在服务,直接复用
+    # (连端口都不用再验——租约持有者就是 fwd 自己;端口校验留给下面无租约的路径)。
+    if _owner_is_live(read_owner()) and _owner_has_lease(read_owner()):
+        print("本地转发器已在运行(owner 回环租约验证,pid=%s)" % (read_owner() or {}).get("pid", "?"))
         return
     # pid 活着但端口没通 = 那个 pid 已被系统复用成别的进程(指针不是身份,见 owner 仲裁):
     # 继续往下走,靠 _gate_is_ours 验明监听者后接管或重拉,绝不能凭 pid 直接返回。
@@ -15744,6 +16935,49 @@ def _write_json_file_atomic(path, payload):
         raise last if last else OSError("write_state failed")
 
 
+# ---- 配置版本号(kb/06 #67,2026-12-08,借鉴 dsh-bridge-next switch_fence)----
+# 病灶(开关"自己变回去"):面板/App/看门狗/CLI 都往 browserctl_state.json 写状态,
+# 拿旧快照整份回写会把别人刚改的配置盖掉(kb/06 #24 的 state 覆盖竞态家族)。
+# 解法 = 给配置变更发**单调递增的号码牌 config_rev(落盘)**:
+#   - update_state 里自动检测配置字段是否变化,变了就 rev+1(调用点零改动);
+#   - write_state 整份回写时,若调用方拿的是旧号,**配置字段一律以磁盘最新值为准**,
+#     旧快照只能更新运行态(pid/隧道状态等),永远盖不掉新配置;
+#   - gate_kick_seq 这类单调动作序号取大,同样禁止回退。
+# 配置 = 用户/系统决策(开关/密钥/端口分配);运行态 = 进程事实(pid/隧道快照/锁)。
+CONFIG_KEYS = ("settings", "totp_enabled", "totp_secret", "link_secret",
+               "remote_port", "server_mode",
+               "app_verify_enabled", "app_sig_fps")
+MONOTONIC_KEYS = ("gate_kick_seq",)
+_rev_warn_last = [0.0]
+
+
+def _rev_guard_write(st):
+    """整份回写前的号码牌护栏(在 state_lock 内调用)。
+
+    返回 (st, 是否触发了旧快照拦截)。磁盘无记录/无 rev 时不做任何事(向后兼容)。
+    """
+    cur = read_state()
+    if not isinstance(cur, dict) or not cur:
+        return st, False
+    cur_rev = int(cur.get("config_rev") or 0)
+    new_rev = int((st or {}).get("config_rev") or 0)
+    guarded = False
+    if cur_rev > new_rev:
+        for k in CONFIG_KEYS:
+            if k in cur:
+                st[k] = cur[k]
+            else:
+                st.pop(k, None)
+        st["config_rev"] = cur_rev
+        guarded = True
+    for k in MONOTONIC_KEYS:
+        try:
+            st[k] = max(int(st.get(k) or 0), int(cur.get(k) or 0))
+        except (TypeError, ValueError):
+            st[k] = cur.get(k) or 0
+    return st, guarded
+
+
 def write_state(st):
     """原子写(tmp + os.replace),每次写盘完成后把 state 文件 ACL 再收紧一次。
 
@@ -15753,20 +16987,35 @@ def write_state(st):
     _perms_hardened 挡不住——别人重建一次,ACL 就回宽一次。改为 os.replace
     之后每次都调 harden_file_perms(STATE):icacls 幂等且不落盘内容,
     不会回头触发 write_state,无递归/死锁风险;失败经 _perm_warned 只告警一次。
+
+    kb/06 #67:锁内先做号码牌护栏——旧快照整份回写时配置字段以磁盘为准。
     """
-    payload = json.dumps(st, ensure_ascii=False, indent=2)
     if _state_read_error:
         print("[错误] 检测到 state 读失败:拒绝 write_state 整份写入(fail-closed)", flush=True)
         return False
     with state_lock():
-        _write_json_file_atomic(STATE, payload)
+        st, guarded = _rev_guard_write(st)
+        if guarded:
+            try:
+                now = time.time()
+                if now - _rev_warn_last[0] > 30:
+                    _rev_warn_last[0] = now
+                    print("[提示] write_state 拦下旧快照整份回写:配置字段已保留磁盘最新值"
+                          "(rev 只增不减,kb/06 #67)", flush=True)
+            except Exception:
+                pass
+        _write_json_file_atomic(STATE, json.dumps(st, ensure_ascii=False, indent=2))
     harden_file_perms(STATE)
     return True
 
 
-def update_state(mutator):
+def update_state(mutator, bump_config=False):
     """读-改-写整体持锁,防并发覆盖(看门狗/闸机/CLI 同时写)。
-    写盘完成后同样收紧一次 ACL(理由见 write_state)。"""
+    写盘完成后同样收紧一次 ACL(理由见 write_state)。
+
+    kb/06 #67:配置字段相对磁盘有变化时自动 config_rev+1(调用点零改动);
+    无变化保持原号;bump_config=True 可强制取新号(语义性配置变更但值相同的情况)。
+    """
     with state_lock():
         st = read_state()
         if _state_read_error:
@@ -15780,6 +17029,22 @@ def update_state(mutator):
             print("[警告] update_state mutator 返回了 %s 而不是 dict,已丢弃本次改动保住 state"
                   % type(out).__name__, flush=True)
             out = st
+        # 号码牌:配置变了就发新号(自动,不需要任何调用点配合)
+        try:
+            cur_rev = int(st.get("config_rev") or 0)
+        except (TypeError, ValueError):
+            cur_rev = 0
+        try:
+            cfg_changed = any(out.get(k) != st.get(k) for k in CONFIG_KEYS)
+        except Exception:  # noqa: BLE001
+            cfg_changed = True   # 判不了就当变了:多发一个号无害,漏发才有害
+        out["config_rev"] = cur_rev + 1 if (bump_config or cfg_changed) else cur_rev
+        # 单调动作序号取大,禁止被旧值回退
+        for k in MONOTONIC_KEYS:
+            try:
+                out[k] = max(int(out.get(k) or 0), int(st.get(k) or 0))
+            except (TypeError, ValueError):
+                out[k] = st.get(k) or 0
         _write_json_file_atomic(STATE, json.dumps(out, ensure_ascii=False, indent=2))
         harden_file_perms(STATE)
     return out
@@ -15820,14 +17085,20 @@ def cmd_status():
         pass
     print("本地转发器 %d:" % _port, "运行中" if fwd_alive else "未运行",
           "(pid=%s)" % st.get("fwd_pid"))
-    frpc_alive = bool(st.get("frpc_pid") and _pid_alive(st["frpc_pid"]))
+    # kb/06 #58:frpc 存活三态化——None(tasklist 被拒,沙箱常见)显示「无法验证」,
+    # 不再误报「未运行」;owner 记录带租约字段时在 owner 行标注判定来源。
+    _frpc_tri = _pid_alive(st["frpc_pid"]) if st.get("frpc_pid") else False
+    frpc_alive = _frpc_tri is True
+    _frpc_alive_txt = ("运行中" if frpc_alive else
+                       "无法验证(tasklist 不可用)" if _frpc_tri is None else "未运行")
     assigned = st.get("remote_port")
     # 单写者仲裁状态（B5）：一眼看出「谁是当前 owner」，避免再次双副本排查。
     _own = read_owner()
     if isinstance(_own, dict) and _owner_is_live(_own):
-        print("闸机 owner: pid=%s 端口=%s 目录=%s" % (
+        print("闸机 owner: pid=%s 端口=%s 目录=%s%s" % (
             _own.get("pid"), _own.get("port") or "?",
-            _own.get("dir") or "?"))
+            _own.get("dir") or "?",
+            "（回环租约判定,沙箱可用）" if _owner_has_lease(_own) else ""))
         if str(_own.get("dir") or "") != _self_fingerprint()["dir"]:
             print("           ⚠ 当前是被另一目录的副本服务（本目录若 start 会被拒绝，"
                   "需 --force 或先停那份）")
@@ -15842,7 +17113,7 @@ def cmd_status():
               _rd["recent_with_key"], _rd["recent_total"],
               _rd["recent_ratio"] * 100),
           "｜%s" % ("可按需开启" if _rd["ready"] else "还差 %d 台，不建议开启" % _rd["remaining"]))
-    print("frpc 隧道:", "运行中(pid=%s)" % st["frpc_pid"] if frpc_alive else "未运行",
+    print("frpc 隧道:", "%s(pid=%s)" % (_frpc_alive_txt, st.get("frpc_pid") or "?"),
           "→ 远端端口", assigned if assigned else "未分配(隧道未建立)")
     if "tunnel_ok" in st:
         if st.get("tunnel_ok"):
@@ -15873,6 +17144,11 @@ def cmd_start(force=False):
         reap_stale_owner()
         _ok, _why = owner_conflict(force=force)
         if not _ok:
+            # 批次②:启动诊断快照(人话;异常原文不进快照,kb/06 #65)
+            _startup_diag_record("owner", code="owner_conflict",
+                                 message="闸机身份/端口被另一份副本占用",
+                                 hint="关闭另一份 DSH 插件副本(或它的「开始控制」),"
+                                      "确认没有手动启动过 browserctl.py 后重试")
             raise SystemExit(_why)
         if _why:
             print(_why, flush=True)
@@ -15925,13 +17201,18 @@ def cmd_start(force=False):
         _st_now = read_state()
         _fwd_port_now = int(_st_now.get("fwd_port") or FWD_PORT)
         _fwd_pid_now = int(_st_now.get("fwd_pid") or 0) or None
-        if _fwd_pid_now and _pid_alive(_fwd_pid_now):
+        # kb/06 #58:fwd 已在 gate_serve 里自发布回环租约;这里 pid 确认活着、或
+        # owner 租约探活成功(沙箱 tasklist 不可用时的判活通道)都登记 owner。
+        if _fwd_pid_now and (_pid_alive(_fwd_pid_now) is True
+                             or _owner_is_live(read_owner())):
             write_owner(_fwd_port_now, pid=_fwd_pid_now)
         else:
             # 拿不到 fwd_pid 时不写 owner：宁可少一层仲裁，也不写一条立刻失效的
             # 记录把下一次 start 误判成「陈旧记录」。
             print("[提示] 未能确认 fwd 进程 pid，本次不登记 owner（单写者仲裁未生效）",
                   flush=True)
+        # 批次②:成功重试即清——start 全流程走完,历次启动受阻的诊断快照整体作废。
+        _startup_diag_clear()
     print()
     print("=" * 62)
     if st.get("link_secret"):
@@ -15966,10 +17247,13 @@ def cmd_stop(force=False):
         pop_keys = []   # 只 pop 真正清掉的 pid 键;提权残留的键必须留在 state 里
         for key in ("frpc_pid", "fwd_pid", "watchdog_pid"):
             pid = st.get(key)
-            if pid and _pid_alive(pid):
+            # kb/06 #58:只有「确认活着」才去杀;None(沙箱 tasklist 被拒)不杀也不清
+            # 记录——误杀误清都会造成重复拉起,保留记录等有权限的环境再处理。
+            _tri = _pid_alive(pid) if pid else False
+            if pid and _tri is True:
                 _run_hidden(["taskkill", "/PID", str(pid), "/T", "/F"],
                             capture_output=True, timeout=15)
-                if _pid_alive(pid):
+                if _pid_alive(pid) is True:
                     # 提权(UAC)/受保护进程:普通权限的 taskkill 杀不掉(2026-11-07 实测)。
                     # 保留 pid 记录并记入 elevated_leftovers 标记,让 cmd_start 下次启动时
                     # 自动用管理员权限(UAC)清掉 —— 否则残留闸机/看门狗/frpc 一直占端口,
@@ -15979,6 +17263,10 @@ def cmd_stop(force=False):
                     leftovers.append(int(pid))
                     continue
                 print("已停止 %s(pid=%d)" % (key, pid))
+            elif pid and _tri is None:
+                print("[提示] %s(pid=%d) 存活状态无法验证(tasklist 不可用),保留记录不动。"
+                      % (key, pid))
+                continue
             pop_keys.append(key)
         if leftovers:
             # 字段级写:只动 elevated_leftovers 一个键。整份快照回写会把 stop 期间
