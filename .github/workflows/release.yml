@@ -417,30 +417,34 @@ jobs:
       # 现在 npm 失败 = 本次运行变红,原因写进日志和摘要;GitHub Release 仍保留(它先建)。
       # 包已声明 contentPolicy: dual-use(根 package.json + DISCLOSURE),按 npm 双用途政策
       # 必须走强制 2FA 的发布通道 —— OIDC 可信发布满足该要求;仍然失败多半是可信发布连接被挂起。
-      - name: 发布到 npm(同步)
-        id: npm_publish
-        if: steps.decide.outputs.mode != 'skip' && inputs.dry_run != true
-        run: |
-          set -euo pipefail
-          npm install -g npm@latest
-          if npm publish --provenance --loglevel verbose; then
-            echo "✅ npm publish 已提交 dsh-plugin-browserctl@${VERSION}" >> "$GITHUB_STEP_SUMMARY"
-          else
-            echo "::error title=npm 发布失败::dsh-plugin-browserctl@${VERSION} 没发上 npm。常见原因:Trusted publisher 连接被挂起或未登记、版本已存在、发布期扫描拦截。GitHub Release 已建好,不受影响。"
-            echo "⚠️ npm 发布失败:npmjs.com 的 Trusted publisher(Memorial-coder/dsh-remote-plugin / release.yml)可能被挂起或未登记,或该版本已存在/被扫描拦截。GitHub Release 不受影响。" >> "$GITHUB_STEP_SUMMARY"
-            exit 1
-          fi
-          # 发布成功 ≠ 立刻可安装:新包要先过发布期扫描(通常 5 分钟,高峰 15 分钟以上)。
-          for i in $(seq 1 10); do
-            if npm view "dsh-plugin-browserctl@${VERSION}" version >/dev/null 2>&1; then
-              echo "✅ npm 上已可见 dsh-plugin-browserctl@${VERSION}(第 ${i} 次查询)" >> "$GITHUB_STEP_SUMMARY"
-              exit 0
-            fi
-            echo "第 ${i} 次查询:npm 上还看不到 ${VERSION},30 秒后重试(发布期扫描中)"
-            sleep 30
-          done
-          echo "::warning::npm publish 返回成功,但 5 分钟内仍查不到 ${VERSION};可能仍在扫描,稍后到 npmjs.com 复核。"
-          echo "⚠️ npm publish 返回成功但 5 分钟内未可见:可能仍在发布期扫描,请稍后复核。" >> "$GITHUB_STEP_SUMMARY"
+      # - name: 发布到 npm(同步)
+      #   id: npm_publish
+      #   if: steps.decide.outputs.mode != 'skip' && inputs.dry_run != true
+      #   run: |
+      #     set -euo pipefail
+      #     npm install -g npm@latest
+      #     if npm publish --provenance --loglevel verbose; then
+      #       echo "✅ npm publish 已提交 dsh-plugin-browserctl@${VERSION}" >> "$GITHUB_STEP_SUMMARY"
+      #     else
+      #       echo "::error title=npm 发布失败::dsh-plugin-browserctl@${VERSION} 没发上 npm。常见原因:Trusted publisher 连接被挂起或未登记、版本已存在、发布期扫描拦截。GitHub Release 已建好,不受影响。"
+      #       echo "⚠️ npm 发布失败:npmjs.com 的 Trusted publisher(Memorial-coder/dsh-remote-plugin / release.yml)可能被挂起或未登记,或该版本已存在/被扫描拦截。GitHub Release 不受影响。" >> "$GITHUB_STEP_SUMMARY"
+      #       exit 1
+      #     fi
+      #     # 发布成功 ≠ 立刻可安装:新包要先过发布期扫描(通常 5 分钟,高峰 15 分钟以上)。
+      #     for i in $(seq 1 10); do
+      #       if npm view "dsh-plugin-browserctl@${VERSION}" version >/dev/null 2>&1; then
+      #         echo "✅ npm 上已可见 dsh-plugin-browserctl@${VERSION}(第 ${i} 次查询)" >> "$GITHUB_STEP_SUMMARY"
+      #         exit 0
+      #       fi
+      #       echo "第 ${i} 次查询:npm 上还看不到 ${VERSION},30 秒后重试(发布期扫描中)"
+      #       sleep 30
+      #     done
+      #     echo "::warning::npm publish 返回成功,但 5 分钟内仍查不到 ${VERSION};可能仍在扫描,稍后到 npmjs.com 复核。"
+      #     echo "⚠️ npm publish 返回成功但 5 分钟内未可见:可能仍在发布期扫描,请稍后复核。" >> "$GITHUB_STEP_SUMMARY"
+      #
+      # 2026-12-14 用户拍板：整步注释掉。de64bce/dd62c4e/aa0f717 三连 failure
+      # （npmjs Trusted publisher 挂起），每次把整条运行标红，但 GitHub Release 一直是
+      # 好的 —— 暂停 npm 渠道，排查清楚后再取消上面注释恢复。
 
       - name: 试跑说明
         if: steps.decide.outputs.mode != 'skip' && inputs.dry_run == true
