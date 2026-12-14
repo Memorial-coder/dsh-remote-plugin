@@ -9441,44 +9441,47 @@ class GateHandler(BaseHTTPRequestHandler):
         删除头,否则 claim 刚种上的新 cookie 会被并发的 401 响应误删,装机死循环
         (kb/09 §9.8:claim→dev-boot→dev-bind 401→删 cookie→永远装不上)。
 
-        2026-12-14 风控告警页:「完全无任何凭证」的浏览器访问 = 拿到别人 uid 链接的
-        陌生人(本人新浏览器裸开无法区分,统一按未授权访问处理)——用风控警告页替代
-        纯黑页,登记本次访问并等浏览器指纹 POST 合并后转发服务器发风险邮件。
-        带 cookie 但无效/过期的访问(被踢设备/换 secret)与 App 通道(403)行为不变:
-        那几乎总是主人自己的旧设备在重连,发风控邮件只会吓到本人。"""
+        2026-12-14 风控告警页(傍晚二次调整):浏览器通道的未授权——无论「完全无
+        凭证」还是「带失效 cookie」——一律显示风控警告页(保持原状态码 200,不泄
+        链接受保护信息;失效凭证继续带删除头),给拿到别人 uid 链接的人统一威慑面。
+        但告警链路(登记→指纹合并→转发发风险邮件+事件环推手机)只对「档案外陌生
+        IP」触发:近 14 天设备档案见过的 IP=主人自己(手机浏览器裸开/预取/cookie
+        过期重连,用户实测自己点开也弹),页面照给、推送邮件静默(#72 误报修复)。
+        App 通道保持 403 纯黑(App 靠状态码出原生态错误页)。"""
         app_ua = self._is_app_ua()
         had_cookie = bool(self._gate_cookie_raw())
+        ua = self.headers.get("User-Agent") or ""
+        ip = self._client_ip()
         headers = None
         if not app_ua and had_cookie:
             headers = [("Set-Cookie",
                         "%s=deleted; Max-Age=0; Path=/" % GATE_COOKIE)]
-        if not app_ua and not had_cookie:
-            from urllib.parse import urlsplit as _us
-            ip = self._client_ip()
-            path = _us(self.path).path
-            ua = self.headers.get("User-Agent") or ""
-            purpose = "%s %s" % (self.headers.get("Sec-Purpose") or "",
-                                 self.headers.get("Purpose") or "")
-            # 「自己人豁免」(2026-12-14,#72 误报修复):近 14 天设备档案见过的 IP
-            # =主人自己/用过的设备网络(手机浏览器裸开、Chrome 预取、cookie 过期
-            # 重连都会无 cookie);预取(Sec-Purpose: prefetch)与内部租约探针同理。
-            # 一律按旧纯黑页处理:不登记、不发风控事件(不推手机)、不转发风险邮件。
-            if ("prefetch" in purpose.lower()
-                    or "browserctl-lease-probe" in ua
-                    or device_ip_known_recent(ip)):
-                self._send(200, DENIED_HTML)
-                return
+        if app_ua:
+            self._send(403, DENIED_HTML)
+            return
+        from urllib.parse import urlsplit as _us
+        path = _us(self.path).path
+        purpose = "%s %s" % (self.headers.get("Sec-Purpose") or "",
+                             self.headers.get("Purpose") or "")
+        # 预取/内部租约探针:响应会被丢弃或属机器自身,纯黑静默,不进任何告警面
+        if ("prefetch" in purpose.lower() or "browserctl-lease-probe" in ua):
+            self._send(200, DENIED_HTML, headers=headers)
+            return
+        # 告警链路只对档案外陌生 IP(#72 误报修复);警告页本身主人也能看到
+        # (用户要求「未授权就该有特别提示」),只是不登记不推送不转发。
+        if not device_ip_known_recent(ip):
             _risk_stage_access(ip, ua, path)
-            self._send(200, RISK_WARN_HTML,
-                       headers=[("X-Robots-Tag", "noindex, nofollow")])
             try:
-                _append_event("risk", "未授权访问(无凭证) path=%s ip=%s dev=%s"
-                              % (path[:80], ip, _friendly_device_name(ua)),
+                _append_event("risk", "未授权访问(%s) path=%s ip=%s dev=%s"
+                              % ("无凭证" if not had_cookie else "失效凭证",
+                                 path[:80], ip, _friendly_device_name(ua)),
                               cat="ban")
             except Exception:
                 pass
-            return
-        self._send(403 if app_ua else 200, DENIED_HTML, headers=headers)
+        warn_headers = [("X-Robots-Tag", "noindex, nofollow")]
+        if headers:
+            warn_headers = headers + warn_headers
+        self._send(200, RISK_WARN_HTML, headers=warn_headers)
 
     def _gate_risk_report(self):
         """风控指纹上报接收端(2026-12-14):风控页 JS 把浏览器自报指纹 POST 回来,
@@ -9494,6 +9497,11 @@ class GateHandler(BaseHTTPRequestHandler):
         if body is None:
             return
         ip = self._client_ip()
+        # 自己人豁免(#72):主人 IP 的指纹上报不登记不转发(403/200 警告页都会跑本
+        # JS,主人自己的浏览器点开也会 POST;转发只会自己吓自己)。
+        if device_ip_known_recent(ip):
+            self._send_json(200, {"ok": True, "queued": False})
+            return
         fp = body.get("fingerprint") if isinstance(body, dict) else None
         clean = {}
         if isinstance(fp, dict):
