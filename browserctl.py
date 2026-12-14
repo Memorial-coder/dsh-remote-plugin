@@ -14940,7 +14940,8 @@ def _risk_forward_server(report):
                      "Content-Type": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=6) as r:
+        # 15s(2026-12-14):本机出站 SSL 握手抖动下 6s 常静默失败(实测 E2E 转发丢包),风险邮件宁慢勿丢。
+        with urllib.request.urlopen(req, timeout=15) as r:
             r.read()
     except Exception:
         pass
