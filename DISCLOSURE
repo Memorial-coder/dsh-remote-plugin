@@ -155,8 +155,8 @@ pairs the device, the user can kick the device at any time.
      embeds only lib/index.js and lib/client.js, both committed in the repo.
 
 Repository history, issues and releases are public. The maintainer is
-reachable through the repository issues and through the npm account
-memorial-coder.
+reachable through the repository issues, and the npm account is the one
+listed in the package metadata (maintainers field).
 
 
 8. 中文摘要
