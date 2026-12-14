@@ -1,4 +1,4 @@
-﻿name: Release
+name: Release
 
 # 公开镜像仓库:push main / 打 v* 标签 / 手动 dispatch → 自动判定发版、自动 bump、构建、
 # 冒烟、打包「自包含插件包」并发布 GitHub Release(带更新介绍)。
@@ -243,6 +243,8 @@ jobs:
              dsh-plugin-browserctl/icon.svg \
              dsh-plugin-browserctl/README.md \
              "$STAGE/"
+          # 双用途声明:随包发布,给扫描器/审核看(npm 政策要求包根必须有它)
+          cp DISCLOSURE "$STAGE/"
           cp dsh-plugin-browserctl/lib/index.js dsh-plugin-browserctl/lib/client.js "$STAGE/lib/"
           cp dsh-plugin-browserctl/src/index.js dsh-plugin-browserctl/src/client.jsx "$STAGE/src/"
           cp dsh-plugin-browserctl/locale/*.json "$STAGE/locale/"
@@ -254,6 +256,7 @@ jobs:
 
           # 3) 自检:包根同时有两件套、无 node_modules、无脱敏残留
           test -f "$STAGE/package.json"
+          test -f "$STAGE/DISCLOSURE"
           test -f "$STAGE/browserctl.py"
           test -f "$STAGE/lib/index.js"
           test -f "$STAGE/lib/client.js"
@@ -295,6 +298,7 @@ jobs:
             exit 1
           fi
           for f in dsh-remote-plugin/package.json dsh-remote-plugin/browserctl.py \
+                   dsh-remote-plugin/DISCLOSURE \
                    dsh-remote-plugin/lib/index.js dsh-remote-plugin/lib/client.js \
                    dsh-remote-plugin/frpc.exe dsh-remote-plugin/INSTALL.md; do
             unzip -l "$ZIP" | grep -q " $f$" || { echo "ERROR: zip 缺 $f" >&2; exit 1; }
@@ -314,6 +318,7 @@ jobs:
           echo "--- tarball 文件清单(前 40) ---"
           sed -n '1,40p' dist/tgz.list
           for f in package/package.json package/browserctl.py package/cordis.patch.yml \
+                   package/DISCLOSURE \
                    package/lib/index.js package/lib/client.js package/frpc.exe; do
             grep -qx "$f" dist/tgz.list || { echo "ERROR: tgz 缺 $f" >&2; exit 1; }
           done
@@ -405,17 +410,37 @@ jobs:
       # ---------- 5.5 npm 同步发布(可信发布/OIDC,零密钥) ----------
       # 市场安装命令已自动切到 npm 源(dsh plugin add dsh-plugin-browserctl),这里把同一版本发上
       # npm,双平台保持一致。前置一次性配置:npmjs.com 包设置里登记 Trusted publisher =
-      # (Memorial-coder / dsh-remote-plugin / release.yml)。失败不影响 GitHub Release,只记进摘要。
+      # (Memorial-coder / dsh-remote-plugin / release.yml)。
+      #
+      # 2026-12-14 改:去掉 continue-on-error。以前它把失败也报成 success,结果 1.0.52 - 1.0.100
+      # 共 49 个版本一个都没上 npm、latest 卡在 1.0.51,而流水线一路全绿,一个月没人发现。
+      # 现在 npm 失败 = 本次运行变红,原因写进日志和摘要;GitHub Release 仍保留(它先建)。
+      # 包已声明 contentPolicy: dual-use(根 package.json + DISCLOSURE),按 npm 双用途政策
+      # 必须走强制 2FA 的发布通道 —— OIDC 可信发布满足该要求;仍然失败多半是可信发布连接被挂起。
       - name: 发布到 npm(同步)
+        id: npm_publish
         if: steps.decide.outputs.mode != 'skip' && inputs.dry_run != true
-        continue-on-error: true
         run: |
+          set -euo pipefail
           npm install -g npm@latest
           if npm publish --provenance --loglevel verbose; then
-            echo "✅ npm 已发布 dsh-plugin-browserctl@${VERSION}" >> "$GITHUB_STEP_SUMMARY"
+            echo "✅ npm publish 已提交 dsh-plugin-browserctl@${VERSION}" >> "$GITHUB_STEP_SUMMARY"
           else
-            echo "⚠️ npm 发布失败——常见原因:npmjs.com 的 Trusted publisher 还没登记(Memorial-coder/dsh-remote-plugin / release.yml),或该版本 npm 已存在。GitHub Release 不受影响。" >> "$GITHUB_STEP_SUMMARY"
+            echo "::error title=npm 发布失败::dsh-plugin-browserctl@${VERSION} 没发上 npm。常见原因:Trusted publisher 连接被挂起或未登记、版本已存在、发布期扫描拦截。GitHub Release 已建好,不受影响。"
+            echo "⚠️ npm 发布失败:npmjs.com 的 Trusted publisher(Memorial-coder/dsh-remote-plugin / release.yml)可能被挂起或未登记,或该版本已存在/被扫描拦截。GitHub Release 不受影响。" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
           fi
+          # 发布成功 ≠ 立刻可安装:新包要先过发布期扫描(通常 5 分钟,高峰 15 分钟以上)。
+          for i in $(seq 1 10); do
+            if npm view "dsh-plugin-browserctl@${VERSION}" version >/dev/null 2>&1; then
+              echo "✅ npm 上已可见 dsh-plugin-browserctl@${VERSION}(第 ${i} 次查询)" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            echo "第 ${i} 次查询:npm 上还看不到 ${VERSION},30 秒后重试(发布期扫描中)"
+            sleep 30
+          done
+          echo "::warning::npm publish 返回成功,但 5 分钟内仍查不到 ${VERSION};可能仍在扫描,稍后到 npmjs.com 复核。"
+          echo "⚠️ npm publish 返回成功但 5 分钟内未可见:可能仍在发布期扫描,请稍后复核。" >> "$GITHUB_STEP_SUMMARY"
 
       - name: 试跑说明
         if: steps.decide.outputs.mode != 'skip' && inputs.dry_run == true
@@ -428,7 +453,8 @@ jobs:
           echo "本次没有需要发的版本(v${VERSION} 已有标签),流水线直接结束"
 
       - name: 上传打包产物(Actions 页可下载)
-        if: steps.decide.outputs.mode != 'skip'
+        # always():npm 那步失败会把运行判红,产物仍然要传上去,方便排查
+        if: always() && steps.decide.outputs.mode != 'skip'
         uses: actions/upload-artifact@v4
         with:
           name: dsh-remote-plugin-v${{ steps.decide.outputs.version }}
@@ -444,6 +470,7 @@ jobs:
             echo "### 自动发版"
             echo "- 决定:mode=${{ steps.decide.outputs.mode }},tag=${{ steps.decide.outputs.tag }}"
             echo "- 上一发版:${{ steps.decide.outputs.last_tag }}"
+            echo "- npm:${{ steps.npm_publish.outcome }}"
             if [ -n "${{ steps.publish.outputs.release }}" ]; then
               echo "- Release:${{ steps.publish.outputs.release }}"
             fi

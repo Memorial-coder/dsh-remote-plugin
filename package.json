@@ -29,8 +29,12 @@
     "./locale/*.json": "./dsh-plugin-browserctl/locale/*.json",
     "./icon": "./dsh-plugin-browserctl/icon.svg"
   },
+  "contentPolicy": {
+    "class": "dual-use"
+  },
   "files": [
     "package.json",
+    "DISCLOSURE",
     "screenshots.json",
     "dsh-plugin-browserctl/package.json",
     "dsh-plugin-browserctl/lib/index.js",

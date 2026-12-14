@@ -1,0 +1,179 @@
+DISCLOSURE - dual-use content declaration
+=========================================
+
+Package      dsh-plugin-browserctl
+Registry     https://www.npmjs.com/package/dsh-plugin-browserctl
+Source       https://github.com/Memorial-coder/dsh-remote-plugin
+License      MIT
+Published by GitHub Actions trusted publishing (OIDC), no long-lived token
+Declared in  package.json -> "contentPolicy": { "class": "dual-use" }
+Policy       https://docs.npmjs.com/policies/dual-use
+
+This file is plain text and ships in the package root. Its purpose is to give
+an automated scanner and a human reviewer the context that a static scan
+cannot infer from code alone.
+
+
+1. WHAT THIS PACKAGE IS
+-----------------------
+dsh-plugin-browserctl ("DshRemote") is an optional plugin for DeepSeek Harness
+(DSH), a local AI assistant application. It lets the owner of a machine open
+their own DSH web panel from their own phone or from another browser, through
+a tunnel that the user starts explicitly from the DSH sidebar.
+
+The category is "remote access to my own machine", the same as ngrok,
+Tailscale Funnel, Cloudflare Tunnel or VS Code port forwarding. It is not a
+remote-control implant:
+
+  - nothing is installed, started or registered as a service at npm install;
+  - the tunnel only starts after a human clicks "start" in the DSH settings
+    panel, and it always connects from the user's machine outwards;
+  - the relay never initiates a connection to the user's machine on its own.
+
+
+2. DUAL-USE CAPABILITIES, STATED PLAINLY
+----------------------------------------
+a) frpc.exe (bundled binary, 15.6 MB, Windows amd64)
+
+   A prebuilt and unmodified FRP client - fast reverse proxy, upstream
+   https://github.com/fatedier/frp, version 0.61.1. It is bundled because end
+   users on Windows are not expected to install a Go toolchain and build FRP
+   themselves. Verification data:
+
+     file    frpc.exe
+     size    15627776 bytes
+     sha256  d9a8cf8bc61bd5c8d57a2a4801316a18291f76d45dc5fd8aaf425bd91b57159d
+     version 0.61.1 (reports "0.61.1" for -v)
+
+   Microsoft Defender classifies this upstream binary as PUA:Win32/FRProxy
+   (ThreatID 335323). That classification belongs to the FRP project as a
+   whole, not to this package: any npm package that ships an FRP client will
+   carry it.
+
+b) browserctl.py (single-file Python gate, standard library only)
+
+   Runs on the user's machine and:
+     - opens an outbound FRP tunnel to a relay host chosen by the user;
+     - serves a small local HTTP endpoint that reverse-proxies to
+       127.0.0.1:<the local DSH port>;
+     - enforces TOTP two-factor authentication (RFC 6238), device pairing,
+       signed session cookies, an IP blacklist, brute-force lockout and
+       per-device revocation;
+     - runs a watchdog that restarts the tunnel if it drops;
+     - keeps pairing secrets, device records and logs in local files next to
+       the plugin, never uploads them.
+
+c) win_push.py and push_toast.ps1
+
+   Show Windows toast notifications when security-relevant events happen
+   (new device paired, device kicked, login failed repeatedly). They use the
+   local Windows notification API only.
+
+d) fix-antivirus.ps1 / fix-antivirus.bat
+
+   A user-run repair helper for the known Defender false positive on frpc.exe.
+   It requests UAC elevation and then:
+     - removes the Mark-of-the-Web download flag from files in its own folder;
+     - adds a Defender exclusion for its own folder and for the process names
+       frpc.exe, browserctl.py and python.exe;
+     - optionally, after an explicit interactive prompt, disables Defender's
+       PUA protection if the user types "y". Declining or pressing Enter skips
+       it. The script never disables real-time protection and never changes
+       any other system setting.
+
+   This script does not run automatically. It only acts when a human executes
+   it, and it prints what it did.
+
+
+3. NETWORK BEHAVIOUR
+--------------------
+Outbound only. The local gate binds to 127.0.0.1; the package opens no
+internet-facing listening port on the user's machine.
+
+Default relay: remote.ymzcc.com, operated by this project and reachable over
+HTTPS. Users who prefer not to use it can point the plugin at their own FRP
+server (setting in the panel, or the BROWSERCTL_FRP_HOST environment variable).
+
+Disclosed trade-off: in the default hosted mode the relay terminates the
+public TLS connection and forwards HTTP through the tunnel, so the relay
+operator can observe request and response content. This is normal for hosted
+tunnels, is described in the README, and is the reason self-hosting is
+supported.
+
+No telemetry, no analytics endpoint, no third-party advertising or tracking
+calls.
+
+
+4. WHAT THIS PACKAGE DOES NOT DO
+--------------------------------
+  - no preinstall, install, postinstall or prepare scripts; npm install runs
+    no code from this package;
+  - no reading of browser profiles, cookies, wallets, SSH keys, cloud
+    credentials or environment-variable scraping;
+  - no obfuscated code, no packed or encrypted payloads, no runtime download
+    and execution of remote code, no eval of fetched content;
+  - no persistence outside the plugin's own start/stop lifecycle; nothing is
+    added to autostart, scheduled tasks or services by the package itself;
+  - no bulk disabling of antivirus features;
+  - no collection or transmission of user data to the maintainer.
+
+
+5. INTENDED LEGITIMATE USE
+--------------------------
+  - a developer or power user wants to check on a long-running local AI
+    session from their phone while away from the desk;
+  - a user wants a second screen or another browser on the same LAN or WAN to
+    drive their own DSH instance;
+  - a user wants to demo their local setup to a colleague through a temporary
+    pairing code, then revoke it.
+
+Every path above is owner-controlled: the user starts the tunnel, the user
+pairs the device, the user can kick the device at any time.
+
+
+6. SECURITY CONTROLS IN THE PACKAGE
+-----------------------------------
+  - TOTP 2FA with 30-day device trust cookies;
+  - one-time and long-lived pairing codes, revocable per device;
+  - brute-force lockout plus configurable IP blacklist;
+  - CSRF protection and local-only guards on sensitive routes;
+  - secrets stored locally, never sent to the maintainer;
+  - publishing done through GitHub Actions OIDC trusted publishing, so no npm
+    token exists in the repository or in CI secrets.
+
+
+7. HOW A REVIEWER CAN VERIFY THE ABOVE
+--------------------------------------
+  1. npm pack the version under review and confirm DISCLOSURE is present in
+     the tarball root.
+  2. Confirm package.json contains no install-time scripts.
+  3. Compare the bundled frpc.exe against the upstream release 0.61.1 asset
+     from https://github.com/fatedier/frp/releases and the sha256 above.
+  4. Read browserctl.py, win_push.py, push_toast.ps1 and fix-antivirus.ps1;
+     all are plain text, unminified, and shipped as-is in the repository.
+  5. Diff the published tarball against the tagged source commit; the build
+     embeds only lib/index.js and lib/client.js, both committed in the repo.
+
+Repository history, issues and releases are public. The maintainer is
+reachable through the repository issues and through the npm account
+memorial-coder.
+
+
+8. 中文摘要
+-----------
+本包是 DSH(DeepSeek Harness)的可选插件,作用是把用户自己电脑上的 DSH 面板,
+通过用户主动开启的隧道,暴露给用户自己的手机或另一个浏览器。同类产品是
+ngrok、Tailscale Funnel、Cloudflare Tunnel。
+
+被判为双用途的原因是:包里带了未改动的 FRP 客户端 frpc.exe 0.61.1
+(Defender 归类 PUA:Win32/FRProxy),以及一个做隧道转发、TOTP 二次验证、
+设备配对和会话管理的 Python 网关,外加一个帮助用户给 frpc.exe 加杀软排除项
+的修复脚本。
+
+包的边界很明确:安装时不执行任何代码,隧道只能由用户在面板里手动开启,
+只能从本机向外连,本地网关只监听 127.0.0.1;不读浏览器数据、不读密钥、
+不上传任何用户数据、无遥测。默认中继服务器 remote.ymzcc.com 由项目方运维,
+托管模式下中继会终结公网 TLS 并转发 HTTP,这一点已在 README 中说明,用户也
+可以改用自己的 FRP 服务器。
+
+发布走 GitHub Actions OIDC 可信发布,仓库和 CI 中不存在 npm token。
