@@ -16,9 +16,11 @@
  *   凭证 + 向页面广播 rebind → 页面清 sessionStorage 引导标记并跳 dev-boot 重装。
  * v1.2.5(2026-11-17, 引导页自愈):ping 回报 cred/dev,配合引导页 1.3.0 的
  *   「凭证已就绪→直接进面板 / 否则重装」判定,消除「凭证已安装过」死循环。
+ * v1.2.8(2026-11-27, 重绑保钥):新增 getpub 消息——引导页重绑前先取「已装公钥」
+ *   重用,不再无条件 genkeys 冲掉旧私钥(旧私钥一丢,闸机的换绑校验必然 409 死局)。
  * 更新方式:修改本文件任意内容,浏览器下次访问会自动比对并激活新 SW。
  */
-const SW_VERSION = '1.2.7'
+const SW_VERSION = '1.2.8'
 var KV = { dev: '', key: '', priv: null, privjwk: '', pub: '' }
 
 function idb() {
@@ -270,6 +272,21 @@ self.addEventListener('message', function (e) {
     }).catch(function (err) {
       port.postMessage({ ok: false, error: String(err && err.message || err) })
     })
+  }
+  // v1.2.8(2026-11-27):引导页问询「已装公钥」——重绑时重用旧密钥幂等登记,
+  // 绝不先 genkeys 冲掉旧私钥(冲掉后闸机要求旧私钥签名,必然 409 死局)。
+  if (d.type === 'getpub') {
+    var gport = e.ports && e.ports[0]
+    if (!gport) return
+    Promise.all([idbGet('pub'), idbGet('priv'), idbGet('privjwk'), idbGet('dev')]).then(function (vals) {
+      var pub = String(vals[0] || '')
+      var hasPriv = !!(vals[1] || vals[2])
+      gport.postMessage({
+        ok: true,
+        pub: (hasPriv && pub.length === 130 && pub.slice(0, 2) === '04') ? pub : '',
+        dev: String(vals[3] || '')
+      })
+    }).catch(function () { gport.postMessage({ ok: true, pub: '', dev: '' }) })
   }
 })
 
