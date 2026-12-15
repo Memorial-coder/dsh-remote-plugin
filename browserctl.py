@@ -9297,6 +9297,8 @@ class GateHandler(BaseHTTPRequestHandler):
         """给本次响应挂一张 bc-ws 短时票据(仅当已识别 dev)。"""
         if not dev:
             return
+        if self._root_cache_separated():
+            return  # 可缓存根页不带 Cookie；App 经 no-store /ws-ticket 独立换票
         try:
             val = _ws_ticket_mint(dev)
             if not val:
@@ -9316,6 +9318,8 @@ class GateHandler(BaseHTTPRequestHandler):
         不再掉进「过期→401→heal 失败→反复重载」死路(kb/06 #41 放大器)。"""
         if not dev:
             return
+        if self._root_cache_separated():
+            return  # 滑动续期由 App push-poll / ws-ticket 承担，别写进缓存条目
         try:
             st = gate_state()
             secret = st.get("link_secret")
@@ -10234,6 +10238,19 @@ class GateHandler(BaseHTTPRequestHandler):
             ua = ""
         return "app" if "dshremote/" in ua else "web"
 
+    def _root_cache_separated(self):
+        """v1.1.35+ App：根页完整重验且不带会话 Cookie，缓存与短时票分离。"""
+        try:
+            return self.command == "GET" \
+                and self.path.split("?", 1)[0] in ("/", "") \
+                and self.headers.get("X-Dsh-Root-Cache") == "separated-v1"
+        except Exception:
+            return False
+
+    def _root_vary(self):
+        base = "Accept-Encoding, User-Agent"
+        return base + ", X-Dsh-Root-Cache" if self._root_cache_separated() else base
+
     def _flush_pending_cookies(self):
         """把本请求积攒的 Set-Cookie（bc-gate 滑动续期 / bc-ws 票据）挂到正在拼的响应上。
         2026-11-25:304 早退与静态资源缓存命中两条快速出口不经过 _send，会漏发续期头——
@@ -10244,6 +10261,8 @@ class GateHandler(BaseHTTPRequestHandler):
 
     def _html_304_shortcircuit(self, extra_set_cookie):
         """面板根 / 的 If-None-Match 早退 304:命中直接应答并返回 True(不再碰 DSH)。"""
+        if self._root_cache_separated():
+            return False  # 启动图/Peer 可能变化：灰度 App 必须完整重验，禁 60s 假 304
         if self.command != "GET" or extra_set_cookie:
             return False
         if self.path.split("?", 1)[0] not in ("/", ""):
@@ -10551,6 +10570,16 @@ class GateHandler(BaseHTTPRequestHandler):
                 # 本次响应要种设备 Cookie(2FA-off 首次登记):内容与常规请求不同,不缓存不 304
                 if cache_ctl and extra_set_cookie:
                     cache_ctl = None
+            if panel_root_html and self._root_cache_separated():
+                # 这条协议的可缓存根页必须是无会话元数据的纯文档。bc-ws 由
+                # App 在交付 HTML 前经 no-store /ws-ticket 换发；bc-gate 滑动
+                # 续期由 push-poll / ws-ticket 承担，不能藏进系统 HTTP 缓存。
+                resp_headers = [(k, v) for k, v in resp_headers
+                                if k.lower() != "set-cookie"]
+                # 即使本次 extra_set_cookie 令 cache_ctl=None（2FA-off 补建会话），
+                # 也必须声明能力，让 App 先独立换 bc-ws；否则首屏 WS 必 403。
+                if not any(k.lower() == "x-dsh-root-cache" for k, _ in resp_headers):
+                    resp_headers.append(("X-Dsh-Root-Cache", "separated-v1"))
             data = self._maybe_gzip(data, resp_headers)  # 先压缩:ETag 必须对应真实发出的字节
             if cache_ctl:
                 etag = '"%s"' % hashlib.sha1(data).hexdigest()[:20]
@@ -10567,7 +10596,9 @@ class GateHandler(BaseHTTPRequestHandler):
                     self.send_header("Vary", "Accept-Encoding")
                     if panel_root_html or is_html_doc:
                         # App(无工具条)与浏览器(有工具条)注入的 HTML 不同,缓存条目按 UA 分开
-                        self.send_header("Vary", "Accept-Encoding, User-Agent")
+                        self.send_header("Vary", self._root_vary())
+                        if self._root_cache_separated():
+                            self.send_header("X-Dsh-Root-Cache", "separated-v1")
                     self._flush_pending_cookies()   # A1:完整链路 304 也续期
                     self.end_headers()
                     _upstream_release(port, conn, reusable=True)
@@ -10578,7 +10609,7 @@ class GateHandler(BaseHTTPRequestHandler):
                 resp_headers.append(("Cache-Control", cache_ctl))
                 resp_headers.append(("ETag", etag))
                 if panel_root_html or is_html_doc:
-                    resp_headers.append(("Vary", "Accept-Encoding, User-Agent"))
+                    resp_headers.append(("Vary", self._root_vary()))
                 elif not any(k.lower() == "vary" for k, _ in resp_headers):
                     resp_headers.append(("Vary", "Accept-Encoding"))
                 # 内容寻址静态资源(非面板根、非注入过工具条的 HTML)存进压缩缓存
