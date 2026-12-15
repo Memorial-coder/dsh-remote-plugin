@@ -5287,13 +5287,13 @@ def _wants_html(handler):
 
 def _static_cacheable_path(path):
     """GET 且 URL 即内容指纹的静态资源:① /assets/<n>-<hash>.<ext>;
-    ② /plugins 组合包(query 带 rev= 指纹)。动态 API/HTML 一律不匹配。"""
+    ② /plugins/ 下带 rev= 的组合包或单独 chunk、哈希文件。动态 API/HTML 一律不匹配。"""
     if not path:
         return False
     p = path.split("?", 1)[0]
     if p.startswith("/assets/") and _STATIC_HASHED_NAME.search(p):
         return True
-    if p.rstrip("/") == "/plugins" and "rev=" in path:
+    if p.startswith("/plugins/") and ("rev=" in path or _STATIC_HASHED_NAME.search(p)):
         return True
     return False
 _sig_nonce_lock = threading.Lock()
@@ -10224,8 +10224,8 @@ class GateHandler(BaseHTTPRequestHandler):
             return "no-cache"
         if p.startswith("/assets/") and self.CACHE_HASHED_NAME.search(p):
             return "public, max-age=%d, immutable" % self.CACHE_IMMUTABLE_MAX_AGE
-        # 插件组合包:plugins/??a,b,c&rev=<hash>;rev 是内容指纹,变了 URL 就变
-        if p == "/plugins/" and "rev=" in path:
+        # 插件组合包与单独 chunk:rev 是内容指纹；插件目录里的哈希图片同样可缓存。
+        if p.startswith("/plugins/") and ("rev=" in path or self.CACHE_HASHED_NAME.search(p)):
             return "public, max-age=%d" % self.CACHE_PLUGIN_MAX_AGE
         return None
 
