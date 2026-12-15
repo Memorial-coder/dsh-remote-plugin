@@ -449,6 +449,9 @@ GATE_SEMANTICS = {
           "why": "已认证但被拒绝（配对链接失效/权限不足/CSRF）"},
     404: {"retry": False, "backoff": "none", "terminal": True,
           "action": "检查地址是否正确", "why": "路径不存在"},
+    405: {"retry": False, "backoff": "none", "terminal": True,
+          "action": "该端点不接受当前请求方法，换正确的方法/入口",
+          "why": "方法不被允许（method not allowed；2026-12-15 补登记存量调用点）"},
     400: {"retry": False, "backoff": "none", "terminal": True,
           "action": "按提示修正请求后重试（通常是参数缺失/格式不对）",
           "why": "请求本身不合法，重试同样的请求不会有不同结果"},
@@ -3470,6 +3473,88 @@ _WS_TICKET_KEEPER_JS = r"""
 })();
 """
 _WS_TICKET_KEEPER_TAG = b'<script>' + _WS_TICKET_KEEPER_JS.encode('utf-8') + b'</script>'
+
+# ---- 首开下载提示（2026-12-15,工单 T-20261215-0b7be1）----
+# 现象：新设备冷启动要在隧道上拉 ~4MB 插件组合包（弱网 25-30KB/s 时单包 66s）。
+# DSH 外壳先渲染出 connecting 态，之后的大包下载对用户完全不可见——工单用户在
+# 组合包传完的同一秒重新扫码，白白双倍等待（66s 全白等 + 重头再来）。
+# 本注入位于 <head> 最前（兼容层/版本 meta 之后、DSH 自己的脚本之前），起 1s
+# 轮询：对文档里已出现的 /plugins/、/assets/ 的 script[src] 逐个判完成
+# （performance resource entry 或 load/error 事件，两种加载方式都覆盖），存在
+# 未完成项且已等待 >8s 就在底部挂提示条（含已等待秒数），全部完成即隐藏。
+# 只认 script[src] 的 URL 前缀、不猜 DSH UI 结构（host 改版不敏感）；
+# pointer-events:none 不挡操作；无未完成项时零请求纯静默。
+_BOOT_DL_HINT_JS = r"""
+(function(){
+  try{
+    if (window.__bcDlHint) return;
+    window.__bcDlHint = 1;
+    if (!(window.performance && performance.getEntriesByName)) return;
+    var t0 = Date.now(), shown = false, el = null, gone = false;
+    function ensure(){
+      if (el || gone) return;
+      try{
+        var host = document.body || document.documentElement;
+        if (!host) return;
+        el = document.createElement('div');
+        el.style.cssText = 'position:fixed;left:12px;right:12px;bottom:26px;'
+          + 'z-index:2147483000;background:rgba(16,16,19,.93);color:#ECECEF;'
+          + 'border:1px solid #3a3a44;border-radius:10px;padding:9px 12px;'
+          + 'font:13px/1.5 system-ui,sans-serif;text-align:center;'
+          + 'pointer-events:none;display:none';
+        host.appendChild(el);
+      }catch(e){ gone = true; }
+    }
+    function entryDone(src){
+      try{
+        var es = performance.getEntriesByName(src);
+        for (var i = 0; i < es.length; i++){ if (es[i].responseEnd > 0) return true; }
+      }catch(e){}
+      return false;
+    }
+    setInterval(function(){
+      if (gone) return;
+      var pend = 0;
+      try{
+        var ss = document.querySelectorAll('script[src]');
+        for (var i = 0; i < ss.length; i++){
+          var s = ss[i], u = s.getAttribute('src') || '';
+          if (u.indexOf('/plugins/') < 0 && u.indexOf('/assets/') < 0) continue;
+          if (s.__bcDone) continue;
+          var abs = u;
+          try { abs = new URL(u, location.href).href; } catch(e2){}
+          if (entryDone(abs)){ s.__bcDone = 1; continue; }
+          if (!s.__bcHook){
+            s.__bcHook = 1;
+            var mark = function(){ try{ this.__bcDone = 1; }catch(e3){} };
+            s.addEventListener('load', mark);
+            s.addEventListener('error', mark);
+          }
+          pend++;
+        }
+      }catch(e){}
+      if (!pend){
+        if (shown && el){ el.style.display = 'none'; }
+        if (el && el.parentNode && Date.now() - t0 > 60000){
+          el.parentNode.removeChild(el); gone = true;
+        }
+        return;
+      }
+      if (Date.now() - t0 < 8000) return;
+      ensure();
+      if (el){
+        el.textContent = '首次启动正在下载面板组件（还剩 ' + pend
+          + ' 个），已等待 ' + Math.round((Date.now() - t0) / 1000)
+          + ' 秒——请勿退出或重新扫码，重扫会从头下载';
+        el.style.display = 'block';
+        shown = true;
+      }
+    }, 1000);
+  }catch(e){}
+})();
+"""
+_BOOT_DL_HINT_TAG = b'<script>' + _BOOT_DL_HINT_JS.encode('utf-8') + b'</script>'
+
 
 # 会话有效期(C2):默认 30 天;运行时以 _gate_max_age() 为准(插件面板可配 1-365 天)。
 # 保留常量作为兜底默认值,勿在请求路径里直接引用。
@@ -10106,8 +10191,9 @@ class GateHandler(BaseHTTPRequestHandler):
                    "keep-alive", "x-powered-by", "x-aspnet-version", "x-aspnetmvc-version"}
 
     @staticmethod
-    def _gzip_compress(data):
-        co = zlib.compressobj(GZIP_LEVEL, zlib.DEFLATED, 16 + zlib.MAX_WBITS)
+    def _gzip_compress(data, level=None):
+        co = zlib.compressobj(GZIP_LEVEL if level is None else level,
+                              zlib.DEFLATED, 16 + zlib.MAX_WBITS)
         return co.compress(data) + co.flush()
 
     def _accepts_gzip(self):
@@ -10144,7 +10230,9 @@ class GateHandler(BaseHTTPRequestHandler):
             return data
         if len(data) < GZIP_MIN_BYTES:
             return data
-        gz = self._gzip_compress(data)
+        # 静态资源(内容寻址、进 _asset_cache 只压一次)用 9 档多榨线路字节;
+        # JSON API 不进缓存、每请求现压,维持 6 档省 CPU(2026-12-15,工单 T-20261215-0b7be1)。
+        gz = self._gzip_compress(data, 9 if self._cache_policy(self.path) else GZIP_LEVEL)
         if len(gz) >= len(data):
             return data  # 压了没变小,白费 CPU
         resp_headers.append(("Content-Encoding", "gzip"))
@@ -10431,13 +10519,30 @@ class GateHandler(BaseHTTPRequestHandler):
             for _cl_key in [k for k in fwd_headers.keys() if k.lower() == "content-length"]:
                 del fwd_headers[_cl_key]
             fwd_headers["Content-Length"] = str(len(body))
+        # ---- 上游请求:发送/响应分阶段失败处理(2026-12-15,工单 T-20261215-0b7be1)----
+        # 池化连接可能已被上游静默关闭(探测后 FIN 才到)。两种失败分开对待:
+        #   request() 失败 = 请求字节未发出(或未进上游),任何方法原样重发都无副作用;
+        #   getresponse() 失败 = 请求可能已被上游处理,只对幂等的 GET/HEAD 整发重试
+        #   一次,POST 等带副作用方法维持 502 绝不重复执行(2026-11-07 语义不变)。
+        # 背景:启动爆发期 ~30 并发里 3 个 POST 撞上池内失效连接各吃一个 502
+        # (53B「上游连接已失效」),前端虽自愈但观感是「报错」。
         try:
             conn.request(self.command, self.path, body=body, headers=fwd_headers)
+        except (OSError, http.client.HTTPException):
+            try:
+                conn.close()
+            except Exception:
+                pass
+            conn = http.client.HTTPConnection("127.0.0.1", port, timeout=600)
+            try:
+                conn.request(self.command, self.path, body=body, headers=fwd_headers)
+            except (OSError, http.client.HTTPException) as e2:
+                _upstream_release(port, conn, reusable=False)
+                self._send(502, "<h1>502</h1><p>上游错误: %s</p>" % e2)
+                return
+        try:
             resp = conn.getresponse()
         except (OSError, http.client.HTTPException):
-            # 池里拿到的连接可能刚好被上游关掉(FIN 在 select 探测后到达):
-            # 服务器先关再收 → 请求未被处理,重试安全;只对无副作用方法自动重试,
-            # 带副作用的方法(POST 等)直接 502,绝不重复执行。
             try:
                 conn.close()
             except Exception:
@@ -13874,9 +13979,9 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
             # button[data-phase],keeper 注入后 stuck() 恒 False,是零请求 no-op,无副作用。
             if is_app:
                 # App:不注工具条(原生导航),但注主机状态面板(顶栏「状态」按钮触发)
-                tags = _SYS_PANEL_TAG + _FILE_DL_TAG + _WS_TICKET_KEEPER_TAG
+                tags = _SYS_PANEL_TAG + _FILE_DL_TAG + _WS_TICKET_KEEPER_TAG + _BOOT_DL_HINT_TAG
             else:
-                tags = _MOBILE_TOOLBAR_TAG + _FILE_DL_TAG + _WS_TICKET_KEEPER_TAG
+                tags = _MOBILE_TOOLBAR_TAG + _FILE_DL_TAG + _WS_TICKET_KEEPER_TAG + _BOOT_DL_HINT_TAG
         else:
             # L2 批次4(2026-11-16):App WebView 绝不能有 PWA SW——sw.js 在 App 里没有
             # 设备密钥,fetch handler 把页面请求(主框架导航/<img> 等)无签名透传,且透传
@@ -13908,6 +14013,7 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
                 # 2026-12-03：bc-ws 只活 180s，而 WS 握手响应的 Set-Cookie 会被
                 # 浏览器丢弃；页面内重连必须靠普通 HTTP 换票（见常量注释）。
                 + _WS_TICKET_KEEPER_TAG
+                + _BOOT_DL_HINT_TAG
             )
         idx = html.lower().find(b"<head")
         if idx < 0:
