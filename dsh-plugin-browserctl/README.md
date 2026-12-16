@@ -41,6 +41,14 @@ npm test         # test/smoke.cjs + test/layout.cjs
 - 构建需要 Node 22.19+ 或 24+；改 `src/` 后必须重建。
 - client 半刷新页面即生效，host 半需重启 DSH。
 
+## 手机侧栏手势
+
+- 在聊天页面右滑，打开历史会话侧栏。
+- 在聊天页面左滑，打开右侧工具栏。
+- 历史侧栏打开时左滑关闭，右侧工具栏打开时右滑关闭；大视口下从聊天区起滑也同样适用。
+
+手势只处理单指横向触摸滑动；上下滚动、输入区、按钮、链接和横向滚动区域保持原有行为。
+
 ## 运行态文件
 
 `browserctl_state.json`、`browserctl_secrets.json`、`browserctl_devices.json`、

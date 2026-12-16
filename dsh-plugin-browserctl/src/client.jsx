@@ -13,6 +13,7 @@ import { installStyles } from './client/install-styles.js'
 import { CtlIcon } from './client/icons.jsx'
 import { Button } from './client/ui.jsx'
 import { BrowserCtlOverlay } from './client/overlay.jsx'
+import { installSwipeSidebars } from './client/swipe-sidebars.js'
 // 面板文案统一走 locale/{zh,en}.json 的 panel 段（不再内联在本文件）：
 // 这两份 JSON 由 esbuild 构建期内联进 lib/client.js，运行时无额外请求。
 import LOCALE_ZH from '../locale/zh.json'
@@ -62,6 +63,7 @@ export function apply(ctx) {
     en: LOCALE_EN.panel,
   }), 'browserctl: dictionaries')
   ctx.effect(() => installStyles(), 'browserctl: styles')
+  ctx.effect(() => installSwipeSidebars(ctx), 'browserctl: swipe sidebars')
   ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
     name: 'sidebar.footer.action',
     id: 'browserctl',
