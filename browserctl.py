@@ -10276,6 +10276,11 @@ class GateHandler(BaseHTTPRequestHandler):
     # 时间戳/gzip 标志,不存正文,内存可忽略。附带收益:DSH 重启/未就绪时,浏览器
     # 缓存的根页面 revalidate 仍能秒过(短路发生在 resolve_dsh 之前)。
     HTML_304_TTL = 60.0
+    # App(separated)请求的短路窗口放长到 300s(2026-12-16,用户拍板):App 侧 cc=no-cache
+    # 每开都带 If-None-Match 重验,验证义务与浏览器等价;超 60s 的重进此前必须走全链路
+    # (先让 DSH 全量生成才能比对 ETag),实测 hdr 恒 ~250ms。放宽只是放宽「内容陈旧上界」
+    # (启动图/Peer 类变化最多 5 分钟才被发现),换回每开 ~100ms;浏览器维持 60s 不动。
+    HTML_304_TTL_APP = 300.0
     _html_304_cache = {}          # UA 变体("web"/"app") -> {"etag","gz","t"}
     _html_304_lock = threading.Lock()
 
@@ -10362,9 +10367,14 @@ class GateHandler(BaseHTTPRequestHandler):
         if not inm or inm == "*":
             return False
         gz = self._accepts_gzip()
+        # App(separated)请求的短路窗口放长到 300s(2026-12-16,用户拍板):App 侧 cc=no-cache
+        # 每开都带 If-None-Match 重验,验证义务与浏览器等价;超 60s 的重进此前必须走全链路
+        # (先让 DSH 全量生成才能比对 ETag),实测 hdr 恒 ~250ms。放宽只是放宽「内容陈旧上界」
+        # (启动图/Peer 类变化最多 5 分钟才被发现),换回每开 ~100ms;浏览器维持 60s 不动。
+        ttl = self.HTML_304_TTL_APP if self._root_cache_separated() else self.HTML_304_TTL
         with GateHandler._html_304_lock:
             ent = GateHandler._html_304_cache.get(self._panel_ua_variant())
-        if not ent or (time.time() - ent["t"]) > self.HTML_304_TTL:
+        if not ent or (time.time() - ent["t"]) > ttl:
             return False
         if ent["gz"] != gz or ent["etag"] not in inm.split(","):
             return False
