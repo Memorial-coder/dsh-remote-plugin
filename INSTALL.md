@@ -243,3 +243,12 @@ npm test         # test/smoke.cjs + test/layout.cjs
 ```
 
 运行后会在包根生成 `browserctl_state.json`、`browserctl_secrets.json`、`browserctl_devices.json`、`browserctl_grants.json`、`browserctl_*.log` 等文件，升级时按「常见问题」第 7 条保留。
+
+## 可选插件：拖拽热区放大（dsh-resize-hotzones）
+
+仓库根的 `dsh-plugin-resize-hotzones/` 是一个**独立的可选界面增强插件**，与远程助手功能无关：DSH Web/桌面客户端里「拉侧边栏占比」「拉聊天栏宽度」的两个拖拽热区原厂只有 8–10px 宽、完全不可见，很难用鼠标划到。这个插件把两条热区加宽（分隔条 8→22px、宽度把手 10→24px），并加了悬停时才显示的 3px 竖条提示。
+
+- **安装**：DSH 里「添加插件 → 选择本地目录」，选中 `dsh-plugin-resize-hotzones/`，重启 DSH 即可；卸载后刷新页面即还原，无残留。
+- **纯界面装饰**：只有 client 端 CSS，无任何路由、网络请求和凭据；几何细节与历次修整记录见其 `docs/DETAIL.md`。
+- **给谁装**：只有「自己运行 DSH」的机器需要装。远程访问这台电脑的网页/手机用户无需安装——他们加载的页面由这台机器的 DSH 服务，效果会自动带上。
+- 本插件随主插件包升级各自独立（当前 v1.2.0：宽度把手会跟随右侧「会话面板」的让位偏移，不会压住正文）。

@@ -180,6 +180,8 @@ dsh plugin add github:Memorial-coder/dsh-remote-plugin
 
 仓库根还有 `package.json`（同名，`dsh.bundle` 指向插件子包，供 `dsh plugin add` 与插件市场读取）、`screenshots.json`（市场商店截图声明，6 张相对路径）和 `submission/`（投稿到 awesome-dsh-plugin 的条目副本，不参与打包）。
 
+另有 `dsh-plugin-resize-hotzones/`：**可选的独立界面增强插件**（放大 DSH 自带界面里侧边栏分隔条与对话宽度把手的拖拽热区，带悬停提示），与远程助手无关、单独安装，见 INSTALL.md 末节与技术细节 `docs/DETAIL.md`。
+
 ## 开源许可
 
 MIT License · 2026 DshRemote Project

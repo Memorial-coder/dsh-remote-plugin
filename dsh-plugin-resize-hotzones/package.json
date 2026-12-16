@@ -1,0 +1,40 @@
+{
+  "name": "dsh-resize-hotzones",
+  "version": "1.2.0",
+  "private": true,
+  "type": "module",
+  "description": "Enlarge the invisible drag hot zones of the DSH web GUI: the sidebar divider and the conversation width handles, with a hover pill so they can be found.",
+  "license": "MIT",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "docs/DETAIL.md",
+    "icon.svg"
+  ],
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "web-ui",
+    "resize",
+    "drag"
+  ],
+  "engines": {
+    "dsh": ">=0.2.0-rc.1"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    }
+  }
+}
