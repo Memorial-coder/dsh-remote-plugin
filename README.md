@@ -184,7 +184,9 @@ dsh plugin add github:Memorial-coder/dsh-remote-plugin
 
 ## 开源许可
 
-MIT License · 2026 DshRemote Project
+CC BY-NC 4.0（署名-非商业性使用 4.0 国际）· 2026 DshRemote Project
+
+可自由复制、分发与二次开发（二开可闭源），但必须署名「DshRemote Project」并标明修改，且不得用于商业目的；商业使用、转售等超出范围的情形，请与作者联系另行授权。详见根目录 `LICENSE` 与[协议全文](https://creativecommons.org/licenses/by-nc/4.0/legalcode.zh)。
 
 ---
 

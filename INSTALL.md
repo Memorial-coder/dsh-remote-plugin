@@ -24,7 +24,7 @@
 | `fix-antivirus.ps1` | 一键解除下载锁定、加 Defender 排除项，修复 `frpc.exe` 被拦 |
 | `fix-antivirus.bat` | 上面的**双击版启动器**：自动解除下载锁定、绕过执行策略，跑完窗口停住，报错看得见 |
 | `browserctl_pwa/` | PWA 图标与 Service Worker |
-| `INSTALL.md` / `LICENSE` | 本文件与 MIT 许可证 |
+| `INSTALL.md` / `LICENSE` | 本文件与 CC BY-NC 4.0 许可证 |
 
 包根必须**同时**有 `package.json` 和 `browserctl.py`：DSH 按 `package.json` 加载插件，插件按相对路径从同一层调用闸机。
 

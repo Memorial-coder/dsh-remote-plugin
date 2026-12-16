@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "description": "Enlarge the invisible drag hot zones of the DSH web GUI: the sidebar divider and the conversation width handles, with a hover pill so they can be found.",
-  "license": "MIT",
+  "license": "CC-BY-NC-4.0",
   "exports": {
     ".": "./index.js",
     "./client": "./client.js",

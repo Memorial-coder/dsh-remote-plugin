@@ -4,7 +4,7 @@ DISCLOSURE - dual-use content declaration
 Package      dsh-plugin-browserctl
 Registry     https://www.npmjs.com/package/dsh-plugin-browserctl
 Source       https://github.com/Memorial-coder/dsh-remote-plugin
-License      MIT
+License      CC-BY-NC-4.0
 Published by GitHub Actions trusted publishing (OIDC), no long-lived token
 Declared in  package.json -> "contentPolicy": { "class": "dual-use" }
 Policy       https://docs.npmjs.com/policies/dual-use

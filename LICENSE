@@ -1,21 +1,33 @@
-MIT License
-
+DshRemote —— DSH 远程助手（DSH 插件、本机闸机、配套 App、官网）
 Copyright (c) 2026 DshRemote Project
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+除另有声明外，本仓库内的全部作品（源代码、文档、配置与资源文件）
+以 Creative Commons 署名-非商业性使用 4.0 国际许可协议（CC BY-NC 4.0）
+授权。
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+法律文本（以法律文本为准，本文件仅为提示）：
+  https://creativecommons.org/licenses/by-nc/4.0/legalcode.zh
+  https://creativecommons.org/licenses/by-nc/4.0/legalcode.en
 
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+简明摘要：
+
+  您可以自由地共享与改编本作品 —— 复制、分发、修改、二次开发
+  （二开可以闭源）—— 但必须同时遵守：
+
+  1. 署名（BY）
+     必须注明原作者「DshRemote Project」与本仓库地址，附上本协议
+     链接，并标明是否对原作品作了修改；可以任何合理方式署名，
+     但不得暗示原作者认可您或您的使用。
+
+  2. 非商业性使用（NC）
+     不得将本作品用于商业目的（即主要为了商业优势或金钱补偿的
+     使用），包括但不限于：出售本作品或其修改版；将其集成到
+     收费产品或服务中分发；以营利为目的的再分发。
+     个人学习、科研、教学、公益等非商业用途，以及收受捐赠与
+     赞助，不受此限。
+
+  3. 不加额外限制
+     不得施加法律条款或技术措施，限制他人做本许可所允许的行为。
+
+超出上述范围（如商业使用、转售、闭源商业分发）需要授权的，
+请与作者联系，另行获得书面许可。
