@@ -10349,8 +10349,11 @@ class GateHandler(BaseHTTPRequestHandler):
 
     def _html_304_shortcircuit(self, extra_set_cookie):
         """面板根 / 的 If-None-Match 早退 304:命中直接应答并返回 True(不再碰 DSH)。"""
-        if self._root_cache_separated():
-            return False  # 启动图/Peer 可能变化：灰度 App 必须完整重验，禁 60s 假 304
+        # 2026-12-16 放开 separated(App)请求的 60s 短路:浏览器一直享受同款 60s 窗口,
+        # App 侧 cc=no-cache 每次都带 If-None-Match 重验,内容陈旧上界与浏览器完全一致;
+        # 变体按 UA 分键(app/web),启动图/Peer 变化最迟 60s 被发现,可接受。原先
+        # 「灰度 App 必须完整重验」的保守禁用让 App 每开都白付一次 DSH 全量生成
+        # (gate 注释实测 0.43-0.50s/次),真机打开主框架 hdr 恒 250ms 级。
         if self.command != "GET" or extra_set_cookie:
             return False
         if self.path.split("?", 1)[0] not in ("/", ""):
