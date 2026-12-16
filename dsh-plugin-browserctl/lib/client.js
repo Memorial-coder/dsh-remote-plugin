@@ -33,7 +33,7 @@ var import_dsh_client_ui_primitives6 = require("@deepseek-ai/dsh-client-ui-primi
 var NS = "browserctl";
 var IS_TEST = /-test$/.test(NS);
 var STYLE_ID = NS + "/styles";
-var VERSION = true ? "1.1.6" : "dev";
+var VERSION = true ? "1.1.7" : "dev";
 var ABOUT_LINKS = {
   website: "https://remote.ymzcc.com/dsh-remote/",
   github: "https://github.com/Memorial-coder/dsh-remote-plugin",
@@ -6518,6 +6518,13 @@ function service(ctx, name) {
   const fromGetter = typeof ctx.get === "function" ? ctx.get(name) : void 0;
   return fromGetter || ctx[name];
 }
+var HANDLED_TOUCH_EVENTS = "__dshBrowserctlSwipeHandledEvents";
+function claimTouchEvent(event) {
+  const handled = window[HANDLED_TOUCH_EVENTS] || (window[HANDLED_TOUCH_EVENTS] = /* @__PURE__ */ new WeakSet());
+  if (handled.has(event)) return false;
+  handled.add(event);
+  return true;
+}
 function asElement(target) {
   if (typeof Element === "undefined") return null;
   if (target instanceof Element) return target;
@@ -6602,6 +6609,7 @@ function installSwipeSidebars(ctx) {
     const threshold = Math.min(80, Math.max(56, window.innerWidth * 0.16));
     if (elapsed > 1200 || Math.abs(dx) < threshold) return;
     if (Math.abs(dx) < Math.abs(dy) * 1.5 || Math.abs(dy) > 72) return;
+    if (!claimTouchEvent(event)) return;
     let changed = false;
     const layout = service(ctx, "layout");
     const sidebarRight = service(ctx, "sidebarRight");

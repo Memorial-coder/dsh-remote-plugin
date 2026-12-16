@@ -24,6 +24,18 @@ function service(ctx, name) {
   return fromGetter || ctx[name]
 }
 
+const HANDLED_TOUCH_EVENTS = '__dshBrowserctlSwipeHandledEvents'
+
+function claimTouchEvent(event) {
+  // The production and test bundles may both be installed on one DSH. They
+  // receive the same TouchEvent object; a shared WeakSet makes the first
+  // listener the only one allowed to change layout for this gesture.
+  const handled = window[HANDLED_TOUCH_EVENTS] || (window[HANDLED_TOUCH_EVENTS] = new WeakSet())
+  if (handled.has(event)) return false
+  handled.add(event)
+  return true
+}
+
 function asElement(target) {
   if (typeof Element === 'undefined') return null
   if (target instanceof Element) return target
@@ -113,6 +125,7 @@ export function installSwipeSidebars(ctx) {
     const threshold = Math.min(80, Math.max(56, window.innerWidth * 0.16))
     if (elapsed > 1200 || Math.abs(dx) < threshold) return
     if (Math.abs(dx) < Math.abs(dy) * 1.5 || Math.abs(dy) > 72) return
+    if (!claimTouchEvent(event)) return
 
     let changed = false
     const layout = service(ctx, 'layout')
