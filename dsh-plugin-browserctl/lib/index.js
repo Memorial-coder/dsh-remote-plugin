@@ -4624,7 +4624,7 @@ function adminHeaders() {
   }
   return {};
 }
-var VERSION = true ? "1.1.11" : "dev";
+var VERSION = true ? "1.1.12" : "dev";
 var OFFICIAL_API_BASE = "https://remote.ymzcc.com/dsh-remote";
 var OAUTH_CLIENT_ID = "dsh-plugin-desktop";
 var PLUGIN_VERSION_API = OFFICIAL_API_BASE + "/api/plugin/version";
@@ -5813,14 +5813,13 @@ function readDevices() {
   }
 }
 function totpUri(secret) {
-  // 验证器命名(2026-12-17)：主题=DSH remote panel 区别于官网账号 2FA 的 DSH remote，
-  // 副标题=绑定账号邮箱(secrets.server_email)；label 两段 URL 编码（@ → %40）。
   const issuer = "DSH remote panel";
   let account = "panel";
   try {
     const email = String(readSecrets().server_email || "").trim();
     if (email) account = email;
-  } catch {}
+  } catch {
+  }
   const label = encodeURIComponent(issuer) + ":" + encodeURIComponent(account);
   return "otpauth://totp/" + label + "?secret=" + secret + "&issuer=" + encodeURIComponent(issuer) + "&algorithm=SHA1&digits=6&period=30";
 }
