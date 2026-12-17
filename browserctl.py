@@ -7170,7 +7170,8 @@ def _process_kicks():
 #   session/events —— 会话事件流（assistant/message 携带 usage、turn/end 计轮次、
 #                     request/context|header 携带模型路由）
 # 聚合口径（与原插件一致）：
-#   - 用量样本按 (会话,turn,step) 去重，seq 大者覆盖小者；全 0 样本丢弃
+#   - 用量样本按 (会话,turn,step,attempt) 去重；同 attempt 最终值覆盖流式值，retry 另计
+#   - fork 的 session/end-seed 继承前缀不重复计费，synthetic forked turn/end 不计轮次
 #   - 轮次按 会话:turn 去重；calls = 用量样本条数
 #   - 成本 = tokens/1M × 单价 × 倍率（Decimal），单价来源 models.dev 目录 + 本机手动覆盖
 # 数据落盘 browserctl_usage.json（运行态，已 gitignore；增量扫描按会话 lastSeq 续传）。
@@ -7185,10 +7186,12 @@ USAGE_MAX_ROWS = 90000              # 明细行总量上限（按日期从旧到
 USAGE_CATALOG_TTL = 6 * 3600        # models.dev 目录刷新间隔
 USAGE_CATALOG_MAX_BYTES = 24 * 1024 * 1024
 USAGE_SESSION_MIN_INTERVAL = 15     # 同一会话两次扫描最小间隔（秒，仅 running 会话受限）
+USAGE_IDLE_RECONCILE_INTERVAL = 1800  # 无投影水位的 idle 会话也要周期对账（秒）
 USAGE_PAGE_MAX = 300                # session/events 每页 message 数
 USAGE_PAGE_LIMIT = 800              # 单会话单次扫描最大页数（防跑飞）
 USAGE_RPC_TIMEOUT = 90
 USAGE_COST_SCHEMA_VERSION = 1
+USAGE_DATA_SCHEMA_VERSION = 3  # v3：fork 去重 + covered 扫描态 + idle 水位补扫
 USAGE_UNKNOWN_MODEL = "未知模型（历史记录缺少路由）"
 USAGE_MODELS_DEV_URL = "https://models.dev/api.json"
 # 官方 vendor 前缀→目录 provider 映射(照搬原插件 OFFICIAL_PROVIDER_RULES):
@@ -7217,6 +7220,9 @@ _usage_worker_seen = 0
 _usage_ready = threading.Condition(_usage_lock)
 _usage_request_token = None
 _usage_catalog_fetching = False
+_USAGE_FOLD_EVENTS = frozenset(("turn/end", "assistant/message", "assistant/attempt",
+                                "assistant/chunk", "request/context", "request/header",
+                                "llm/retry-started", "session/end-seed"))
 
 _USAGE_EMPTY_METRIC = {"turns": 0, "calls": 0, "sessions": 0, "input": 0, "output": 0,
                        "cacheRead": 0, "cacheWrite": 0, "reasoning": 0}
@@ -7230,9 +7236,11 @@ _usage = {
     "overrides": [],     # 手动价格覆盖（与原插件 overrides 同构）
     "catalog": {"fetchedAt": 0, "entries": []},
     "scan": {"started": False, "done": False, "scanned": 0, "total": 0, "failed": 0,
-             "lastError": "", "lastErrorAt": 0},
+             "lastError": "", "lastErrorAt": 0, "pass": 0, "completedPass": 0,
+             "startedAt": 0, "completedAt": 0, "lastSuccessAt": 0},
     "rowsRev": 1,
     "priceRev": 1,
+    "metaRev": 1,
 }
 _usage_query_cache = {}   # (start,end,rowsRev,priceRev) -> 聚合结果（容量受控）
 _usage_persist_rev = None  # 上次成功落盘时的 (rowsRev, priceRev)；相同即跳过重写
@@ -7241,7 +7249,9 @@ _usage_price_cache = {}   # identityKey -> 解析结果（overrides/目录变化
 
 
 class _UsageError(Exception):
-    pass
+    def __init__(self, message, global_failure=True):
+        super().__init__(message)
+        self.global_failure = global_failure
 
 
 # ---------------------------------------------------------------- 工作区/身份 --
@@ -7269,6 +7279,17 @@ def _usage_ws_title(path):
         return seg[-1][:60] if seg else "默认工作区"
     except Exception:
         return "默认工作区"
+
+
+def _usage_is_subagent(meta):
+    """DSH 明确用 origin 分类；side/rewind 虽有 parent，也按普通主会话处理。"""
+    if not isinstance(meta, dict):
+        return False
+    origin = meta.get("origin", meta.get("o")) or ""
+    if origin:
+        return origin == "subagent"
+    # 老 DSH 没 origin 时保留旧行为；新版 side/rewind 不会落到这里。
+    return bool(meta.get("parentSessionId") or meta.get("p"))
 
 
 def _usage_identity(provider, requested, actual, legacy=None):
@@ -7338,6 +7359,19 @@ def _usage_normalize_usage(usage):
     return vals
 
 
+def _usage_stream_usage(stream):
+    """与 DSH lastAssistantStreamChunk(stream, 'usage') 同口径：只取最后一个 usage chunk。"""
+    if not isinstance(stream, list):
+        return None
+    for rec in reversed(stream):
+        if not isinstance(rec, dict):
+            continue
+        chunk = rec.get("chunk")
+        if isinstance(chunk, dict) and chunk.get("type") == "usage":
+            return chunk.get("usage")
+    return None
+
+
 def _usage_valid_ms(t):
     return isinstance(t, (int, float)) and not isinstance(t, bool) and abs(t) <= 8640000000000000
 
@@ -7366,7 +7400,7 @@ def _usage_rpc(method, payload, argname, timeout=USAGE_RPC_TIMEOUT):
     except BaseException:
         port = None
     if not port:
-        raise _UsageError("DSH 未启动")
+        raise _UsageError("DSH 未启动", global_failure=True)
     st = read_state()
     cn, cv = st.get("cookie_name"), st.get("cookie_value")
     body = json.dumps({
@@ -7386,12 +7420,12 @@ def _usage_rpc(method, payload, argname, timeout=USAGE_RPC_TIMEOUT):
         resp = conn.getresponse()
         raw = resp.read(64 * 1024 * 1024)
         if resp.status != 200:
-            raise _UsageError("DSH RPC %s -> HTTP %s" % (method, resp.status))
+            raise _UsageError("DSH RPC %s -> HTTP %s" % (method, resp.status), global_failure=True)
         data = json.loads(raw.decode("utf-8", "replace"))
     except _UsageError:
         raise
     except Exception as e:
-        raise _UsageError("DSH RPC %s 失败: %s" % (method, e))
+        raise _UsageError("DSH RPC %s 失败: %s" % (method, e), global_failure=True)
     finally:
         try:
             conn.close()
@@ -7401,7 +7435,9 @@ def _usage_rpc(method, payload, argname, timeout=USAGE_RPC_TIMEOUT):
     if not res.get("ok"):
         err = res.get("error") or {}
         msg = err.get("message") if isinstance(err, dict) else str(err)
-        raise _UsageError("DSH RPC %s 拒绝: %s" % (method, msg or "unknown"))
+        # RPC 已到 DSH 业务层；session/events 的 not-found / parent mismatch 等只影响当前会话。
+        raise _UsageError("DSH RPC %s 拒绝: %s" % (method, msg or "unknown"),
+                          global_failure=(method == "session/list"))
     return res.get("value")
 
 
@@ -7425,19 +7461,32 @@ def _usage_load():
             print("[usage] 数据文件损坏已隔离重开: %r" % (e,), flush=True)
             return
         try:
+            legacy = int(data.get("rowsSchema") or data.get("v") or 1) < USAGE_DATA_SCHEMA_VERSION
             sessions = data.get("sessions") or {}
             if isinstance(sessions, dict):
+                if legacy:
+                    # v1 已把同 step 的多个 billed attempts 覆盖，保留会继续少算。
+                    # 只保留会话索引，游标/路由/slot 全部重置并强制全量重扫。
+                    for meta in sessions.values():
+                        if not isinstance(meta, dict):
+                            continue
+                        meta["q"] = -1
+                        meta["u"] = 0
+                        meta["m"] = None
+                        meta["covered"] = False
+                        meta["seed"] = -1
+                        meta.pop("a", None)
                 _usage["sessions"] = sessions
             ws = data.get("workspaces") or {}
             if isinstance(ws, dict):
                 _usage["workspaces"] = ws
             rows = data.get("rows") or {}
-            if isinstance(rows, dict):
+            if isinstance(rows, dict) and not legacy:
                 for sid, lst in rows.items():
                     if isinstance(lst, list):
                         _usage["rows"][sid] = {r.get("k"): r for r in lst if isinstance(r, dict) and r.get("k")}
             turns = data.get("turns") or {}
-            if isinstance(turns, dict):
+            if isinstance(turns, dict) and not legacy:
                 for sid, lst in turns.items():
                     if isinstance(lst, list):
                         _usage["turns"][sid] = {t.get("k"): t for t in lst if isinstance(t, dict) and t.get("k")}
@@ -7448,6 +7497,13 @@ def _usage_load():
             if isinstance(cat, dict):
                 _usage["catalog"] = {"fetchedAt": int(cat.get("fetchedAt") or 0),
                                      "entries": cat.get("entries") if isinstance(cat.get("entries"), list) else []}
+            if legacy:
+                _usage["rows"] = {}
+                _usage["turns"] = {}
+                _usage["scan"]["done"] = False
+                _usage_query_cache.clear()
+                _usage_records_cache.clear()
+                print("[usage] 已升级 v3 fork/覆盖态口径，历史明细正在全量重建", flush=True)
             _usage["rowsRev"] += 1
         except Exception as e:
             print("[usage] 数据装载异常(已按空库继续): %r" % (e,), flush=True)
@@ -7499,11 +7555,13 @@ def _usage_persist():
         _usage_prune_locked()
         # 2026-12-02：内容没变就不重写。usage.json 现在 8.5 MB，原来每 90 秒无条件全量
         # 序列化 + 落盘（dumps 还在锁内），用量越大越慢；用 rowsRev/priceRev 跳过空转。
-        rev = (int(_usage.get("rowsRev") or 0), int(_usage.get("priceRev") or 0))
+        rev = (int(_usage.get("rowsRev") or 0), int(_usage.get("priceRev") or 0),
+               int(_usage.get("metaRev") or 0))
         if rev == _usage_persist_rev:
             return
         payload = {
-            "v": 1,
+            "v": USAGE_DATA_SCHEMA_VERSION,
+            "rowsSchema": USAGE_DATA_SCHEMA_VERSION,
             "savedAt": int(time.time()),
             "sessions": _usage["sessions"],
             "workspaces": _usage["workspaces"],
@@ -7525,22 +7583,40 @@ def _usage_persist():
 def _usage_fold_event(sid, wsId, ev, sess_meta):
     etype = ev.get("type")
     t = ev.get("time")
-    if etype not in ("turn/end", "assistant/message", "assistant/chunk",
-                     "request/context", "request/header"):
+    if etype not in _USAGE_FOLD_EVENTS:
         return
     if not _usage_valid_ms(t):
-        if etype in ("turn/end", "assistant/message", "assistant/chunk"):
+        if etype in ("turn/end", "assistant/message", "assistant/attempt", "assistant/chunk"):
             return
         t = None
     data = ev.get("data") if isinstance(ev.get("data"), dict) else {}
     seq = ev.get("seq") if isinstance(ev.get("seq"), int) and ev.get("seq") >= 0 else -1
     cur = sess_meta.get("m") if isinstance(sess_meta.get("m"), dict) else None
+    if etype == "session/end-seed":
+        if data.get("inherited") is True and seq >= 0:
+            sess_meta["seed"] = max(int(sess_meta.get("seed", -1)), seq)
+        return
+    inherited = 0 <= seq < int(sess_meta.get("seed", -1))
+    if etype == "llm/retry-started":
+        turn, step = data.get("turn"), data.get("step")
+        if not (isinstance(turn, int) and turn >= 0 and isinstance(step, int) and step >= 0):
+            return
+        slot = sess_meta.get("a") if isinstance(sess_meta.get("a"), dict) else None
+        generation = 0
+        if slot and slot.get("turn") == turn and slot.get("step") == step:
+            generation = int(slot.get("generation") or 0) + 1
+        sess_meta["a"] = {"turn": turn, "step": step, "generation": generation}
+        return
     if etype in ("request/context", "request/header"):
         ident = _usage_identity_from_route(data, cur)
         if ident != cur:
             sess_meta["m"] = ident
         return
     if etype == "turn/end":
+        reason = data.get("reason") if isinstance(data.get("reason"), dict) else {}
+        # fork 的继承前缀由源会话计费；synthetic closer 不是用户新开的轮次。
+        if inherited or reason.get("kind") == "forked" or data.get("kind") == "forked":
+            return
         turn = data.get("turn")
         if isinstance(turn, int) and turn >= 0:
             key = "%s:turn:%d" % (sid, turn)
@@ -7555,12 +7631,15 @@ def _usage_fold_event(sid, wsId, ev, sess_meta):
                      "w": wsId, "m": sess_meta.get("m") or _usage_identity(None, None, None)}
         _usage["rowsRev"] += 1
         return
-    # assistant/message(自带 usage) / assistant/chunk(chunk.type=usage)
+    # message/attempt 都可从 stream 取最后一个 usage；旧 assistant/chunk 保留兼容。
     if etype == "assistant/message":
-        if "usage" not in data:
-            return
         usage = data.get("usage")
+        if usage is None:
+            usage = _usage_stream_usage(data.get("stream"))
         ident = _usage_identity_from_message(data, cur)
+    elif etype == "assistant/attempt":
+        usage = _usage_stream_usage(data.get("stream"))
+        ident = cur or _usage_identity(None, None, None)
     else:
         chunk = data.get("chunk") if isinstance(data.get("chunk"), dict) else None
         if not chunk or chunk.get("type") != "usage":
@@ -7576,52 +7655,72 @@ def _usage_fold_event(sid, wsId, ev, sess_meta):
         return
     if ident != cur:
         sess_meta["m"] = ident
-    key = "%s:step:%d:%d" % (sid, turn, step)
+    slot = sess_meta.get("a") if isinstance(sess_meta.get("a"), dict) else None
+    if not slot or slot.get("turn") != turn or slot.get("step") != step:
+        slot = {"turn": turn, "step": step, "generation": 0}
+        sess_meta["a"] = slot
+    generation = int(slot.get("generation") or 0)
+    if inherited:
+        # 保留 attempt / 模型路由上下文，但不把源会话已经计费的样本再写一遍。
+        return
+    key = "%s:attempt:%d:%d:%d" % (sid, turn, step, generation)
     rowmap = _usage["rows"].setdefault(sid, {})
     prev = rowmap.get(key)
     if prev is not None and prev.get("q", -1) > seq:
         return
     rowmap[key] = {"k": key, "t": int(t), "q": seq, "w": wsId, "u": vals,
-                   "m": ident, "n": turn, "s": step}
+                   "m": ident, "n": turn, "s": step, "a": generation}
     _usage["rowsRev"] += 1
 
 
 def _usage_scan_session(sid, item, wsId):
     parent = item.get("parentSessionId") or ""
-    if parent:
+    is_subagent = _usage_is_subagent(item)
+    if is_subagent and parent:
         addr = {"kind": "subagent", "parentSessionId": parent,
                 "childSessionId": sid, "mode": "unknown"}
     else:
         addr = {"kind": "session", "sessionId": sid}
     meta = _usage["sessions"].setdefault(sid, {"q": -1, "u": 0, "r": False, "p": parent,
-                                               "n": 0, "m": None})
+                                               "n": 0, "m": None, "covered": False, "seed": -1})
     stored_seq = int(meta.get("q") if isinstance(meta.get("q"), int) else -1)
     max_seq = stored_seq
     covered = False
     before = None
+    pending_events = []
     for _page in range(USAGE_PAGE_LIMIT):
         payload = {"address": addr, "maxMessages": USAGE_PAGE_MAX}
         if before is not None:
             payload["beforeSeq"] = before
-        value = _usage_rpc("session/events", payload, "request", timeout=60)
+        try:
+            value = _usage_rpc("session/events", payload, "request", timeout=60)
+        except _UsageError as e:
+            # 旧 DSH 子代理没有 origin，parent 关系可能已脱离；普通 session 地址仍可读取。
+            # 这只是 RPC 寻址兜底，聚合时仍按原 parent/origin 归类为子代理。
+            if is_subagent and parent and "subagent does not belong to the supplied parent" in str(e):
+                addr = {"kind": "session", "sessionId": sid}
+                payload["address"] = addr
+                value = _usage_rpc("session/events", payload, "request", timeout=60)
+            else:
+                raise
         recs = value.get("records") or []
         if not recs:
             covered = True
             break
         pmin = None
         pmax = None
-        with _usage_lock:
-            for rec in recs:
-                ev = (rec or {}).get("event") or {}
-                sq = ev.get("seq")
-                if isinstance(sq, int) and sq >= 0:
-                    if pmin is None or sq < pmin:
-                        pmin = sq
-                    if pmax is None or sq > pmax:
-                        pmax = sq
-                if stored_seq >= 0 and isinstance(sq, int) and sq <= stored_seq:
-                    continue
-                _usage_fold_event(sid, wsId, ev, meta)
+        for rec in recs:
+            ev = (rec or {}).get("event") or {}
+            sq = ev.get("seq")
+            if isinstance(sq, int) and sq >= 0:
+                if pmin is None or sq < pmin:
+                    pmin = sq
+                if pmax is None or sq > pmax:
+                    pmax = sq
+            if stored_seq >= 0 and isinstance(sq, int) and sq <= stored_seq:
+                continue
+            if ev.get("type") in _USAGE_FOLD_EVENTS:
+                pending_events.append(ev)
         if pmax is not None and pmax > max_seq:
             max_seq = pmax
         if pmin is not None and pmin <= stored_seq + 1:
@@ -7634,28 +7733,59 @@ def _usage_scan_session(sid, item, wsId):
             covered = True
             break
         before = pmin
+    # RPC 先回新页再向旧页翻页；retry slot 和模型路由都必须按 seq 正序回放。
+    pending_events.sort(key=lambda ev: ev.get("seq") if isinstance(ev.get("seq"), int) else -1)
+    with _usage_lock:
+        if stored_seq < 0:
+            # 全量回放必须替换旧明细，避免 schema 升级或 fork cut 后留下重复行。
+            if _usage["rows"].get(sid) or _usage["turns"].get(sid):
+                _usage["rowsRev"] += 1
+            _usage["rows"][sid] = {}
+            _usage["turns"][sid] = {}
+            meta["m"] = None
+            meta.pop("a", None)
+            meta["seed"] = max((ev.get("seq", -1) for ev in pending_events
+                                if ev.get("type") == "session/end-seed"
+                                and isinstance(ev.get("data"), dict)
+                                and ev["data"].get("inherited") is True), default=-1)
+        for ev in pending_events:
+            _usage_fold_event(sid, wsId, ev, meta)
     meta["q"] = max_seq if covered else -1
+    meta["covered"] = covered
     meta["u"] = int(item.get("updatedAt") or 0)
     meta["r"] = bool(item.get("running"))
     meta["p"] = parent
+    meta["o"] = item.get("origin") or ""
     meta["n"] = time.time()
+    with _usage_lock:
+        _usage["metaRev"] += 1
+    return covered
 
 
 def _usage_scan_pass():
     with _usage_lock:
-        _usage["scan"]["started"] = True
-        _usage["scan"]["done"] = False
-        _usage["scan"]["failed"] = 0
-        _usage["scan"]["lastError"] = ""
-        _usage["scan"]["lastErrorAt"] = 0
+        scan = _usage["scan"]
+        scan["started"] = True
+        scan["done"] = False
+        scan["failed"] = 0
+        scan["lastError"] = ""
+        scan["lastErrorAt"] = 0
+        scan["pass"] = int(scan.get("pass") or 0) + 1
+        current_pass = scan["pass"]
+        scan["startedAt"] = time.time()
+        scan["completedAt"] = 0
     try:
         value = _usage_rpc("session/list", {}, "_request", timeout=60)
     except BaseException as e:
         with _usage_lock:
-            _usage["scan"]["lastError"] = str(e)[:300]
-            _usage["scan"]["lastErrorAt"] = time.time()
+            scan["lastError"] = str(e)[:300]
+            scan["lastErrorAt"] = time.time()
+            scan["completedAt"] = time.time()
+            scan["completedPass"] = current_pass
+            _usage_ready.notify_all()
         return
     items = (value or {}).get("items") or []
+    valid_items = [it for it in items if it.get("sessionId")]
     # 工作区映射：DSH 的 workspaceRegistry 不经 RPC 暴露，用会话 cwd 确定性推导
     ws_seen = {}
     for it in items:
@@ -7679,25 +7809,40 @@ def _usage_scan_pass():
             if meta is None:
                 pending.append((1, upd, it))
                 continue
-            if int(meta.get("q", -1)) < 0:
+            if not meta.get("covered"):
                 pending.append((1, upd, it))
                 continue
-            if int(meta.get("u") or 0) != upd or (running and now - float(meta.get("n") or 0) > USAGE_SESSION_MIN_INTERVAL):
+            q = int(meta.get("q", -1))
+            projections = it.get("projections") if isinstance(it.get("projections"), dict) else {}
+            as_of_seq = projections.get("asOfSeq")
+            watermark_dirty = q >= 0 and isinstance(as_of_seq, int) and as_of_seq > q
+            idle_due = (not running and now - float(meta.get("n") or 0)
+                        > USAGE_IDLE_RECONCILE_INTERVAL)
+            if (int(meta.get("u") or 0) != upd or watermark_dirty or idle_due
+                    or (running and now - float(meta.get("n") or 0) > USAGE_SESSION_MIN_INTERVAL)):
                 pending.append((0, upd, it))
     pending.sort(key=lambda x: (x[0], x[1]), reverse=True)
     with _usage_lock:
-        _usage["scan"]["total"] = len(items)
-        _usage["scan"]["scanned"] = len(items) - len(pending)
+        _usage["scan"]["total"] = len(valid_items)
+        _usage["scan"]["scanned"] = len(valid_items) - len(pending)
     for _idx, (_prio, _upd, it) in enumerate(pending):
         sid = it.get("sessionId") or ""
         try:
-            _usage_scan_session(sid, it, it.get("_ws") or "default")
+            covered = _usage_scan_session(sid, it, it.get("_ws") or "default")
+            if covered is not True:
+                with _usage_lock:
+                    _usage["scan"]["failed"] += 1
+                    _usage["scan"]["lastError"] = "会话事件分页未完整覆盖: " + sid[:20]
+                    _usage["scan"]["lastErrorAt"] = time.time()
+                continue
         except _UsageError as e:
             with _usage_lock:
                 _usage["scan"]["failed"] += 1
                 _usage["scan"]["lastError"] = str(e)[:300]
                 _usage["scan"]["lastErrorAt"] = time.time()
-            break   # DSH 不可达：本轮放弃，等下一轮
+            if e.global_failure:
+                break   # 连接/鉴权等全局故障才中断；单会话拒绝继续扫其它会话。
+            continue
         except BaseException as e:
             with _usage_lock:
                 _usage["scan"]["failed"] += 1
@@ -7710,9 +7855,14 @@ def _usage_scan_pass():
         if _idx % 12 == 11:
             _usage_persist()
     with _usage_lock:
-        # 非空 pending 全部处理完也算完成；失败/中断留下未扫项时保持 partial。
-        _usage["scan"]["done"] = (_usage["scan"]["scanned"] >= _usage["scan"]["total"]
-                                  and not _usage["scan"]["lastError"])
+        # q=-1 既可能是空会话也可能是未覆盖；完成只认独立 covered 状态。
+        all_covered = all((_usage["sessions"].get(it.get("sessionId")) or {}).get("covered") is True
+                          for it in valid_items)
+        scan["done"] = (scan["scanned"] >= scan["total"] and not scan["lastError"] and all_covered)
+        scan["completedAt"] = time.time()
+        scan["completedPass"] = current_pass
+        if scan["done"]:
+            scan["lastSuccessAt"] = scan["completedAt"]
         _usage_ready.notify_all()
     _usage_persist()
 
@@ -7728,11 +7878,17 @@ def _usage_scan_worker():
                 print("[usage] 扫描线程异常(已吞掉,下轮继续): %r" % (e,), flush=True)
             except Exception:
                 pass
+            with _usage_lock:
+                scan = _usage["scan"]
+                scan["done"] = False
+                scan["completedAt"] = time.time()
+                scan["completedPass"] = int(scan.get("pass") or 0)
+                _usage_ready.notify_all()
             time.sleep(2)
 
 
-def _usage_kick(wait_sec=0.0, min_scanned=0):
-    """确保扫描线程在跑；wait_sec>0 时等「已扫描会话数≥min_scanned 或扫描完成」。"""
+def _usage_kick(wait_sec=0.0, min_scanned=0, wait_pass=0):
+    """确保扫描线程在跑；可等首批会话，或等指定扫描轮次真正结束。"""
     with _usage_lock:
         _usage_load()
         need_start = _usage_scan_thread is None or not _usage_scan_thread.is_alive()
@@ -7750,7 +7906,10 @@ def _usage_kick(wait_sec=0.0, min_scanned=0):
         with _usage_lock:
             while time.time() < deadline:
                 scanned = _usage["scan"]["scanned"]
-                if _usage["scan"]["done"] or (min_scanned and scanned >= min_scanned):
+                if wait_pass:
+                    if int(_usage["scan"].get("completedPass") or 0) >= wait_pass:
+                        break
+                elif _usage["scan"]["done"] or (min_scanned and scanned >= min_scanned):
                     break
                 _usage_ready.wait(timeout=min(0.5, max(0.05, deadline - time.time())))
 
@@ -8120,6 +8279,8 @@ def _usage_build_query(start, end):
     workspaces = {}
     hourly = [None] * 24 if same_day else []
     heatmap = {}
+    latest_data_t = 0
+    scope_data_t = 0
     heat_start = time.strftime("%Y-%m-%d", time.localtime(time.time() - 366 * 86400))
     price_cache = {}
     with _usage_lock:
@@ -8127,6 +8288,7 @@ def _usage_build_query(start, end):
         for sid, rowmap in _usage["rows"].items():
             for row in rowmap.values():
                 t = row.get("t") or 0
+                latest_data_t = max(latest_data_t, t)
                 d = _usage_day_of(t)
                 if not d:
                     continue
@@ -8139,7 +8301,8 @@ def _usage_build_query(start, end):
                         hd["tokens"][b] += row["u"].get(a) or 0
                 if d < start or d > end:
                     continue
-                if _usage["sessions"].get(sid, {}).get("p"):
+                scope_data_t = max(scope_data_t, t)
+                if _usage_is_subagent(_usage["sessions"].get(sid)):
                     subagent_sids.add(sid)
                 else:
                     root_sids.add(sid)
@@ -8165,6 +8328,7 @@ def _usage_build_query(start, end):
         for sid, tmap in _usage["turns"].items():
             for turn in tmap.values():
                 t = turn.get("t") or 0
+                latest_data_t = max(latest_data_t, t)
                 d = _usage_day_of(t)
                 if not d:
                     continue
@@ -8175,7 +8339,8 @@ def _usage_build_query(start, end):
                     heatmap[d]["turns"] += 1
                 if d < start or d > end:
                     continue
-                if _usage["sessions"].get(sid, {}).get("p"):
+                scope_data_t = max(scope_data_t, t)
+                if _usage_is_subagent(_usage["sessions"].get(sid)):
                     subagent_turns += 1
                     subagent_sids.add(sid)
                 else:
@@ -8228,15 +8393,24 @@ def _usage_build_query(start, end):
         ws_meta = {wid: dict(v) for wid, v in _usage["workspaces"].items()}
     for row in per_ws:
         row["workspaceTitle"] = (ws_meta.get(row["workspaceId"]) or {}).get("t") or row["workspaceId"]
+    generated_at = int(time.time() * 1000)
+    scan_completed_at = int(float(scan.get("completedAt") or 0) * 1000)
     return {
         "ok": True,
         "schemaVersion": 1,
-        "usageSchemaVersion": 3,
+        "usageSchemaVersion": 5,
         "costSchemaVersion": USAGE_COST_SCHEMA_VERSION,
-        "updatedAt": int(time.time() * 1000),
+        # updatedAt 曾错误地使用查询时间，旧扫描结果也会伪装成“刚刚更新”。
+        # 保留字段名兼容旧面板，但语义改为真实数据时间；查询时间单列 generatedAt。
+        "updatedAt": latest_data_t or scan_completed_at or generated_at,
+        "generatedAt": generated_at,
+        "dataAsOf": latest_data_t,
+        "scopeDataAsOf": scope_data_t,
+        "scanCompletedAt": scan_completed_at,
         "partial": not scan.get("done"),
         "scope": {"start": start, "end": end, "utc": False},
-        "scan": {k: scan.get(k) for k in ("started", "done", "scanned", "total", "failed")},
+        "scan": {k: scan.get(k) for k in ("started", "done", "scanned", "total", "failed",
+                                           "pass", "completedPass", "lastError")},
         "totals": totals_out,
         "daily": daily_list,
         "perModel": per_model,
@@ -8248,7 +8422,9 @@ def _usage_build_query(start, end):
 
 def _usage_query_cached(start, end):
     with _usage_lock:
-        key = (start, end, _usage["rowsRev"], _usage["priceRev"])
+        scan = _usage["scan"]
+        key = (start, end, _usage["rowsRev"], _usage["priceRev"], _usage["metaRev"],
+               scan.get("pass"), scan.get("completedPass"), scan.get("done"))
         hit = _usage_query_cache.get(key)
     if hit is not None and time.time() - hit[1] < 3.0:
         return hit[0]
@@ -8461,7 +8637,6 @@ def _usage_snapshot():
         "totals": totals,
         "pricing": {"usedModels": used_list},
     }
-
 # ---- 登录页 ----
 
 # 裸面板 URL 未通过验证时展示的页面:什么都不显示(纯黑空页)。
@@ -12769,10 +12944,14 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
         try:
             g = self._usage_q()
             start, end = self._usage_range(g)
+            refresh = g("refresh").lower() in ("1", "true", "yes")
             with _usage_lock:
                 cold = not _usage["scan"]["done"] and _usage["scan"]["scanned"] == 0
-            # 首次冷启动：短暂等待最近一批会话扫完，避免面板首屏全是 0
-            _usage_kick(wait_sec=6.0 if cold else 0.0, min_scanned=25)
+                # 手动刷新必须等点击之后的新轮次，不能拿旧缓存改个查询时间就报成功。
+                wait_pass = int(_usage["scan"].get("pass") or 0) + 1 if refresh else 0
+            # 首次冷启动等最近一批；手动刷新最多等 10 秒，超时仍返回并保留 partial 真态。
+            _usage_kick(wait_sec=10.0 if refresh else (6.0 if cold else 0.0),
+                        min_scanned=0 if refresh else 25, wait_pass=wait_pass)
             self._send_json(200, _usage_query_cached(start, end))
         except _UsageError as e:
             self._send_json(502, {"ok": False, "error": str(e)[:300]})
@@ -14154,6 +14333,8 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
                     return
                 self._relay_ws()
             else:
+                if self.command == "GET" and _business_http_path(self.path):
+                    _business_touch()
                 self._proxy(extra_set_cookie=extra_cookie)
             return
         if self._gate_ok():
@@ -14170,6 +14351,8 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
                     return
                 self._relay_ws()
             else:
+                if self.command == "GET" and _business_http_path(self.path):
+                    _business_touch()
                 self._proxy()
             return
         # 未通过验证:裸 URL 不展示任何内容(连 2FA 页都不给)。
