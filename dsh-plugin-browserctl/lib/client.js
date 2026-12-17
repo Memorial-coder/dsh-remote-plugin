@@ -33,7 +33,7 @@ var import_dsh_client_ui_primitives6 = require("@deepseek-ai/dsh-client-ui-primi
 var NS = "browserctl";
 var IS_TEST = /-test$/.test(NS);
 var STYLE_ID = NS + "/styles";
-var VERSION = true ? "1.1.12" : "dev";
+var VERSION = true ? "1.1.13" : "dev";
 var ABOUT_LINKS = {
   website: "https://remote.ymzcc.com/dsh-remote/",
   github: "https://github.com/Memorial-coder/dsh-remote-plugin",
@@ -4363,16 +4363,57 @@ function PushCard({ t, reloadToken }) {
 var import_react13 = require("react");
 var import_dsh_client_ui_primitives2 = require("@deepseek-ai/dsh-client-ui-primitives");
 var import_jsx_runtime13 = require("react/jsx-runtime");
+var PHASE_KEY = {
+  stopping: "updPhaseStop",
+  downloading: "updPhaseDownload",
+  unpacking: "updPhaseVerify",
+  copying: "updPhaseCopy"
+};
 function UpdateApplyButton({ t, latest, variant, onApplied }) {
   const [state, setState] = (0, import_react13.useState)("idle");
   const [errMsg, setErrMsg] = (0, import_react13.useState)("");
+  const [prog, setProg] = (0, import_react13.useState)(null);
+  const pollRef = (0, import_react13.useRef)(null);
+  const stopPoll = () => {
+    if (pollRef.current) {
+      clearInterval(pollRef.current);
+      pollRef.current = null;
+    }
+  };
+  (0, import_react13.useEffect)(() => () => stopPoll(), []);
+  async function pollTick() {
+    try {
+      const r = await fetch(API_P + "/browserctl/api/update-apply/status", { cache: "no-store" });
+      const j = await r.json().catch(() => null);
+      if (j && j.ok) setProg({ phase: j.phase || "", pct: typeof j.pct === "number" ? j.pct : -1 });
+    } catch (e) {
+    }
+  }
+  (0, import_react13.useEffect)(() => {
+    let alive = true;
+    fetch(API_P + "/browserctl/api/update-apply/status", { cache: "no-store" }).then((r) => r.json().catch(() => null)).then((j) => {
+      if (!alive || !j || !j.ok || !j.applying) return;
+      setState("loading");
+      setProg({ phase: j.phase || "downloading", pct: typeof j.pct === "number" ? j.pct : -1 });
+      if (!pollRef.current) pollRef.current = setInterval(pollTick, 600);
+    }).catch(() => {
+    });
+    return () => {
+      alive = false;
+    };
+  }, []);
   async function apply2() {
     if (state === "loading") return;
     setState("loading");
     setErrMsg("");
+    setProg({ phase: "stopping", pct: 2 });
+    stopPoll();
+    pollRef.current = setInterval(pollTick, 600);
     try {
       const r = await fetch(API_P + "/browserctl/api/update-apply", { method: "POST", cache: "no-store" });
       const j = await r.json().catch(() => ({}));
+      stopPoll();
+      setProg(null);
       if (j && j.ok) {
         setState("done");
         if (onApplied) onApplied(j);
@@ -4381,10 +4422,14 @@ function UpdateApplyButton({ t, latest, variant, onApplied }) {
         setErrMsg(j && j.error || "HTTP " + r.status);
       }
     } catch (e) {
+      stopPoll();
+      setProg(null);
       setState("error");
       setErrMsg(String(e && e.message || e));
     }
   }
+  const pctText = prog && typeof prog.pct === "number" && prog.pct >= 0 ? prog.pct + "%" : "";
+  const phaseText = prog ? t(PHASE_KEY[prog.phase] || "updPhaseDownload") : "";
   const btn = /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(import_dsh_client_ui_primitives2.Tooltip, { label: state === "done" ? t("updateApplyDone").replace("{v}", latest) : t("updateApplyTip"), children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
     Button,
     {
@@ -4395,17 +4440,34 @@ function UpdateApplyButton({ t, latest, variant, onApplied }) {
       children: state === "loading" ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(import_jsx_runtime13.Fragment, { children: [
         /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
         " ",
-        t("updateApplying")
+        phaseText || t("updateApplying"),
+        pctText ? " " + pctText : ""
       ] }) : state === "done" ? t("updateApplyDone").replace("{v}", latest) : t("updateApplyBtn").replace("{v}", latest)
     }
   ) });
+  const bar = state === "loading" && prog ? /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { marginTop: 6, width: "100%" }, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { style: { height: 6, borderRadius: 3, background: "var(--dsw-alias-fill-secondary,#2a2d33)", overflow: "hidden" }, children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { style: {
+      height: "100%",
+      borderRadius: 3,
+      width: (prog.pct >= 0 ? Math.max(2, Math.min(100, prog.pct)) : 34) + "%",
+      background: "var(--dsw-alias-accent-primary,var(--dshb-accent,#4c8bf5))",
+      transition: "width .25s linear"
+    } }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { marginTop: 4, fontSize: 11, color: "var(--dsw-alias-label-tertiary,#8b8f98)", textAlign: "center" }, children: [
+      phaseText,
+      pctText ? " \xB7 " + pctText : ""
+    ] })
+  ] }) : null;
   if (state === "error" && errMsg) {
     return /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { className: "dshBrowserCtlUpdateErrWrap", children: [
       btn,
       /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "dshBrowserCtlAboutUpdateErr", children: errMsg })
     ] });
   }
-  return btn;
+  return /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { style: { display: "inline-block", minWidth: 200, textAlign: "center" }, children: [
+    btn,
+    bar
+  ] });
 }
 
 // src/client/cards/about.jsx
@@ -5923,6 +5985,7 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   const ctlReady = !!(ctl && ctl.forwarder && ctl.tunnelOk);
   const ctlBuilding = !!(ctl && ctl.forwarder && !ctl.tunnelOk);
   const ctlDown = !!(ctl && !ctl.forwarder);
+  const qrLive = !ctl || ctlFwd && ctl.tunnelOk;
   const showStart = ctl ? !ctlReady && !ctlBuilding : !data;
   const showStop = ctl ? ctlFwd : !!data;
   const showRebuild = !!(ctl && ctlFwd && !ctlReady || startErr && !busy || error && (!ctl || ctlFwd));
@@ -6163,7 +6226,7 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
               },
               id
             )) }),
-            pairSeg === "temp" ? data && data.svg ? cfgMode === "official" && !acctMe ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "dshBrowserCtlQrBox", style: { height: 128, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 10 }, children: [
+            pairSeg === "temp" ? data && data.svg && qrLive ? cfgMode === "official" && !acctMe ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "dshBrowserCtlQrBox", style: { height: 128, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 10 }, children: [
               /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { style: { color: "#666", fontSize: 12, padding: "0 14px", textAlign: "center" }, children: t("loginRequiredDesc") }),
               /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { variant: "primary", size: "sm", onClick: () => setAccountOpen(true), children: t("loginOfficialAccount") })
             ] }) : /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { children: [
@@ -6202,6 +6265,22 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
                 /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
                 t("statusTunnelStartingNow")
               ] })
+            ) : ctl && !qrLive ? (
+              // 实时状态说闸机不在/隧道断:如实说原因,不再「加载中…」装没事
+              ctl.tunnelPending ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("span", { className: "dshBrowserCtlQrLoading", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+                t("statusTunnelStartingNow")
+              ] }) : /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { style: {
+                color: "var(--dsw-alias-state-error-primary,#e5655c)",
+                fontSize: 11,
+                padding: "0 12px",
+                textAlign: "left",
+                whiteSpace: "pre-wrap",
+                overflowY: "auto",
+                maxHeight: 120,
+                lineHeight: 1.5,
+                display: "block"
+              }, children: ctl.tunnelError || t("qrGateDown") })
             ) : startErr ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("span", { style: {
               color: "var(--dsw-alias-state-error-primary,#e5655c)",
               fontSize: 11,
@@ -6245,7 +6324,7 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
                 }
               ) })
             ),
-            pairSeg === "temp" && data && !(cfgMode === "official" && !acctMe) && /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "dshBrowserCtlUrlRow", children: [
+            pairSeg === "temp" && data && qrLive && !(cfgMode === "official" && !acctMe) && /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "dshBrowserCtlUrlRow", children: [
               /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { className: "dshBrowserCtlUrl", title: data.url, children: data.url }),
               /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { variant: "ghost", size: "sm", onClick: () => {
                 navigator.clipboard?.writeText(data.url).then(() => setCopied(true)).catch(() => {
@@ -6872,6 +6951,7 @@ var zh_default = {
     pairSegTemp: "\u4E34\u65F6\u7801",
     pairSettingsTitle: "\u914D\u5BF9\u8BBE\u7F6E\uFF08\u6B21\u6570 / \u6362\u7801\uFF09",
     pairExpired: '\u914D\u5BF9\u5DF2\u8FC7\u671F,\u70B9"\u5237\u65B0\u4E8C\u7EF4\u7801"\u91CD\u65B0\u751F\u6210',
+    qrGateDown: "\u95F8\u673A\u672A\u8FD0\u884C\uFF1A\u70B9\u4E0B\u65B9\u300C\u5F00\u59CB\u63A7\u5236\u300D\u542F\u52A8\u96A7\u9053\u540E\u624D\u80FD\u626B\u7801\u914D\u5BF9",
     pairLeft: "\u5269\u4F59",
     pairOnce: "\u4E00\u6B21\u6027\u914D\u5BF9\u94FE\u63A5",
     pairStatic: "\u5F15\u5BFC\u94FE\u63A5(24 \u5C0F\u65F6\u6709\u6548)",
@@ -7067,6 +7147,10 @@ var zh_default = {
     updateApplyDone: "\u5DF2\u66F4\u65B0\u5230 v{v}\uFF0C\u91CD\u542F DSH \u540E\u751F\u6548",
     updateApplyTip: "\u81EA\u52A8\u4E0B\u8F7D\u5B98\u65B9 zip \u8986\u76D6\u5F53\u524D\u63D2\u4EF6\u76EE\u5F55\uFF08\u4F1A\u5148\u505C\u6B62\u96A7\u9053\uFF09\uFF0C\u91CD\u542F DSH \u5373\u5B8C\u6210\u66F4\u65B0\uFF1B\u4EC5\u9002\u7528\u4E8E\u89E3\u538B\u76EE\u5F55\u5B89\u88C5",
     updateApplying: "\u6B63\u5728\u66F4\u65B0\uFF08\u4E0B\u8F7D\u5E76\u8986\u76D6\uFF0C\u52FF\u5173\u95ED\u9762\u677F\uFF09\u2026",
+    updPhaseStop: "\u6B63\u5728\u505C\u96A7\u9053\u2026",
+    updPhaseDownload: "\u6B63\u5728\u4E0B\u8F7D\u66F4\u65B0\u5305\u2026",
+    updPhaseVerify: "\u6B63\u5728\u89E3\u5305\u6821\u9A8C\u2026",
+    updPhaseCopy: "\u6B63\u5728\u8986\u76D6\u6587\u4EF6\u2026",
     updateCheck: "\u68C0\u67E5\u66F4\u65B0",
     updateChecking: "\u68C0\u67E5\u4E2D\u2026",
     updateCur: "\u5F53\u524D\u7248\u672C",
@@ -7315,6 +7399,7 @@ var en_default = {
     pairSegTemp: "Temporary",
     pairSettingsTitle: "Pairing options (uses / rotate)",
     pairExpired: "Pairing expired \u2014 refresh to generate a new one",
+    qrGateDown: 'Gate is not running: click "Start" below \u2014 the pairing QR stays hidden until the tunnel is up.',
     pairLeft: "expires in",
     pairOnce: "One-time pairing link",
     pairStatic: "Bootstrap link (valid for 24 hours)",
@@ -7510,6 +7595,10 @@ var en_default = {
     updateApplyDone: "Updated to v{v}; restart DSH to apply",
     updateApplyTip: "Downloads the official zip and overwrites this plugin folder (the tunnel stops first). Restart DSH to finish; works for extracted-folder installs only",
     updateApplying: "Updating (downloading & overwriting)\u2026",
+    updPhaseStop: "Stopping tunnel\u2026",
+    updPhaseDownload: "Downloading update\u2026",
+    updPhaseVerify: "Unpacking & verifying\u2026",
+    updPhaseCopy: "Copying files\u2026",
     updateCheck: "Check for updates",
     updateChecking: "Checking\u2026",
     updateCur: "Current version",

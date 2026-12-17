@@ -476,6 +476,12 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   const ctlReady = !!(ctl && ctl.forwarder && ctl.tunnelOk)
   const ctlBuilding = !!(ctl && ctl.forwarder && !ctl.tunnelOk)
   const ctlDown = !!(ctl && !ctl.forwarder)
+  // 防呆(2026-12-17 用户反馈「闸机没运行却还显示二维码」):二维码是开面板/换码时
+  // 铸出的快照,面板开着期间闸机死掉没有任何机制回收它——旧二维码继续挂着,而
+  // App 配对卡/状态横幅按实时探测报「闸机未运行」,两处自相矛盾。现在二维码显示
+  // 也挂到 useCtlStatus 实时判据:ctl 已知「闸机端口不通或隧道断」时旧码一律让位
+  // (自愈中转圈,死透显示原因+「开始控制」);首拍未到(ctl===null)保持原样防闪烁。
+  const qrLive = !ctl || (ctlFwd && ctl.tunnelOk)
   // P-07:隧道建立中(forwarder 已起、tunnel 未就绪)不再给「开始控制」,
   // 只保留「停止控制」作为取消,避免开始/停止同时出现让人重复点或误停。
   const showStart = ctl ? (!ctlReady && !ctlBuilding) : !data
@@ -755,7 +761,7 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
                     ))}
                   </div>
                   {pairSeg === 'temp' ? (
-                    data && data.svg ? (
+                    data && data.svg && qrLive ? (
                       cfgMode === 'official' && !acctMe ? (
                         <div className="dshBrowserCtlQrBox" style={{ height: 128, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
                           <span style={{ color: '#666', fontSize: 12, padding: '0 14px', textAlign: 'center' }}>
@@ -804,6 +810,22 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
                             <span className="dshBrowserCtlSpinner" aria-hidden="true" />
                             {t('statusTunnelStartingNow')}
                           </span>
+                        ) : ctl && !qrLive ? (
+                          // 实时状态说闸机不在/隧道断:如实说原因,不再「加载中…」装没事
+                          ctl.tunnelPending ? (
+                            <span className="dshBrowserCtlQrLoading">
+                              <span className="dshBrowserCtlSpinner" aria-hidden="true" />
+                              {t('statusTunnelStartingNow')}
+                            </span>
+                          ) : (
+                            <span style={{
+                              color: 'var(--dsw-alias-state-error-primary,#e5655c)', fontSize: 11,
+                              padding: '0 12px', textAlign: 'left', whiteSpace: 'pre-wrap',
+                              overflowY: 'auto', maxHeight: 120, lineHeight: 1.5, display: 'block',
+                            }}>
+                              {ctl.tunnelError || t('qrGateDown')}
+                            </span>
+                          )
                         ) : startErr ? (
                           <span style={{
                             color: 'var(--dsw-alias-state-error-primary,#e5655c)', fontSize: 11,
@@ -845,7 +867,7 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
                       />
                     </div>
                   )}
-                  {pairSeg === 'temp' && data && !(cfgMode === 'official' && !acctMe) && (
+                  {pairSeg === 'temp' && data && qrLive && !(cfgMode === 'official' && !acctMe) && (
                     <div className="dshBrowserCtlUrlRow">
                       <div className="dshBrowserCtlUrl" title={data.url}>{data.url}</div>
                       <Button variant="ghost" size="sm" onClick={() => {

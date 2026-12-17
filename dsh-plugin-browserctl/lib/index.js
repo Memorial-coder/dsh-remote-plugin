@@ -4624,7 +4624,7 @@ function adminHeaders() {
   }
   return {};
 }
-var VERSION = true ? "1.1.12" : "dev";
+var VERSION = true ? "1.1.13" : "dev";
 var OFFICIAL_API_BASE = "https://remote.ymzcc.com/dsh-remote";
 var OAUTH_CLIENT_ID = "dsh-plugin-desktop";
 var PLUGIN_VERSION_API = OFFICIAL_API_BASE + "/api/plugin/version";
@@ -6815,6 +6815,7 @@ async function copyTreeInto(srcDir, dstDir, result) {
 // src/host/routes/plugin.js
 var updateCheckCache = null;
 var updateApplying = false;
+var applyProgress = { phase: "idle", pct: 0, done: 0, total: 0, error: "", at: 0 };
 var sysinfo = async (req, res, url) => {
   try {
     const r = await fetch("http://127.0.0.1:" + gatePort() + "/browserctl-gate/sysinfo", {
@@ -6961,6 +6962,7 @@ var updateApply = async (req, res, url) => {
     sendJson(res, 409, { ok: false, error: "\u5DF2\u6709\u4E00\u6B21\u66F4\u65B0\u5728\u8FDB\u884C\u4E2D,\u8BF7\u7A0D\u5019" });
     return;
   }
+  applyProgress = { phase: "idle", pct: 0, done: 0, total: 0, error: "", at: Date.now() };
   if (/-test$/.test(name)) {
     sendJson(res, 403, { ok: false, error: "\u6D4B\u8BD5\u526F\u672C\u4E0D\u652F\u6301\u4E00\u952E\u81EA\u66F4\u65B0:\u8986\u76D6\u5DE5\u4F5C\u533A\u4F1A\u4E22\u5F00\u53D1\u6001,\u8BF7\u7528\u53D1\u5E03\u5DE5\u5177\u540C\u6B65\u6B63\u5F0F\u7248" });
     return;
@@ -6985,22 +6987,36 @@ var updateApply = async (req, res, url) => {
     return;
   }
   updateApplying = true;
+  applyProgress = { phase: "stopping", pct: 2, done: 0, total: 0, error: "", at: Date.now() };
+  const fail = (code, obj) => {
+    applyProgress = {
+      phase: "error",
+      pct: applyProgress.pct,
+      done: applyProgress.done,
+      total: applyProgress.total,
+      error: String(obj.error || ""),
+      at: Date.now()
+    };
+    sendJson(res, code, obj);
+  };
   try {
     const rel = await fetchLatestRelease();
     if (!rel) {
-      sendJson(res, 200, { ok: false, error: "\u65E0\u6CD5\u83B7\u53D6\u6700\u65B0\u7248\u672C(\u5B98\u7F51\u4E0E GitHub \u5747\u5931\u8D25)" });
+      fail(200, { ok: false, error: "\u65E0\u6CD5\u83B7\u53D6\u6700\u65B0\u7248\u672C(\u5B98\u7F51\u4E0E GitHub \u5747\u5931\u8D25)" });
       return;
     }
     if (cmpVersion(rel.latest, VERSION) <= 0) {
+      applyProgress = { phase: "idle", pct: 0, done: 0, total: 0, error: "", at: Date.now() };
       sendJson(res, 200, { ok: true, upToDate: true, current: VERSION, latest: rel.latest });
       return;
     }
     if (!rel.downloadUrl || !/\.zip(?:\?|$)/i.test(rel.downloadUrl)) {
-      sendJson(res, 200, { ok: false, error: "\u66F4\u65B0\u6E90\u6CA1\u6709\u53EF\u7528\u7684 zip \u76F4\u94FE" });
+      fail(200, { ok: false, error: "\u66F4\u65B0\u6E90\u6CA1\u6709\u53EF\u7528\u7684 zip \u76F4\u94FE" });
       return;
     }
     await runBrowserctlAsync(["stop"], 3e4);
     await new Promise((r) => setTimeout(r, 1500));
+    applyProgress.phase = "downloading";
     const tmpDir = path7.join(os2.tmpdir(), "dshremote-update-" + Date.now());
     mkdirSync2(tmpDir, { recursive: true });
     const zipPath = path7.join(tmpDir, "update.zip");
@@ -7011,22 +7027,34 @@ var updateApply = async (req, res, url) => {
       try {
         const r = await fetch(rel.downloadUrl, { signal: ctrl.signal, cache: "no-store" });
         if (!r.ok) throw new Error("HTTP " + r.status);
-        buf = Buffer.from(await r.arrayBuffer());
+        const dlTotal = Number(r.headers.get("content-length")) || rel.zipSize || 0;
+        applyProgress.total = dlTotal;
+        const chunks = [];
+        let dlDone = 0;
+        for await (const chunk of r.body) {
+          chunks.push(chunk);
+          dlDone += chunk.length;
+          applyProgress.done = dlDone;
+          applyProgress.pct = dlTotal > 0 ? Math.min(95, 5 + Math.floor(dlDone * 90 / dlTotal)) : 50;
+        }
+        buf = Buffer.concat(chunks);
+        applyProgress.pct = 96;
       } finally {
         clearTimeout(timer);
       }
     } catch (e) {
-      sendJson(res, 200, { ok: false, error: "\u4E0B\u8F7D\u5B89\u88C5\u5305\u5931\u8D25:" + String(e && e.message || e) });
+      fail(200, { ok: false, error: "\u4E0B\u8F7D\u5B89\u88C5\u5305\u5931\u8D25:" + String(e && e.message || e) });
       return;
     }
     if (rel.zipSize && buf.length !== rel.zipSize) {
-      sendJson(res, 200, { ok: false, error: "\u5B89\u88C5\u5305\u5927\u5C0F\u6821\u9A8C\u4E0D\u7B26(\u671F\u671B " + rel.zipSize + " \u5B57\u8282,\u5B9E\u5F97 " + buf.length + " \u5B57\u8282),\u5DF2\u653E\u5F03" });
+      fail(200, { ok: false, error: "\u5B89\u88C5\u5305\u5927\u5C0F\u6821\u9A8C\u4E0D\u7B26(\u671F\u671B " + rel.zipSize + " \u5B57\u8282,\u5B9E\u5F97 " + buf.length + " \u5B57\u8282),\u5DF2\u653E\u5F03" });
       return;
     }
     writeFileSync2(zipPath, buf);
+    applyProgress.phase = "unpacking";
     const py = resolvePython();
     if (py.missing) {
-      sendJson(res, 200, { ok: false, error: PY_NOT_FOUND });
+      fail(200, { ok: false, error: PY_NOT_FOUND });
       return;
     }
     const extDir = path7.join(tmpDir, "pkg");
@@ -7035,12 +7063,12 @@ var updateApply = async (req, res, url) => {
     writeFileSync2(scriptPath, EXTRACT_PY, "utf8");
     const xr = await runProcessAsync(py.cmd, [...py.pre, scriptPath, zipPath, extDir], 6e4);
     if (xr.status !== 0 || xr.out.indexOf("EXTRACTED") === -1) {
-      sendJson(res, 200, { ok: false, error: "\u89E3\u5305\u5931\u8D25,\u4E34\u65F6\u76EE\u5F55\u5DF2\u4FDD\u7559\u4F9B\u624B\u52A8\u5904\u7406:" + tmpDir, detail: xr.out.slice(-400) });
+      fail(200, { ok: false, error: "\u89E3\u5305\u5931\u8D25,\u4E34\u65F6\u76EE\u5F55\u5DF2\u4FDD\u7559\u4F9B\u624B\u52A8\u5904\u7406:" + tmpDir, detail: xr.out.slice(-400) });
       return;
     }
     const pkgRoot = findPackageRoot(extDir, 0);
     if (!pkgRoot) {
-      sendJson(res, 200, { ok: false, error: "\u5B89\u88C5\u5305\u91CC\u627E\u4E0D\u5230\u63D2\u4EF6\u5305\u6839(package.json + browserctl.py),\u5DF2\u4E2D\u6B62" });
+      fail(200, { ok: false, error: "\u5B89\u88C5\u5305\u91CC\u627E\u4E0D\u5230\u63D2\u4EF6\u5305\u6839(package.json + browserctl.py),\u5DF2\u4E2D\u6B62" });
       return;
     }
     let pkgVer = "";
@@ -7049,27 +7077,37 @@ var updateApply = async (req, res, url) => {
     } catch {
     }
     if (pkgVer !== rel.latest) {
-      sendJson(res, 200, { ok: false, error: "\u5305\u5185\u7248\u672C(" + (pkgVer || "\u672A\u77E5") + ")\u4E0E\u76EE\u6807\u7248\u672C(" + rel.latest + ")\u4E0D\u4E00\u81F4,\u5DF2\u4E2D\u6B62" });
+      fail(200, { ok: false, error: "\u5305\u5185\u7248\u672C(" + (pkgVer || "\u672A\u77E5") + ")\u4E0E\u76EE\u6807\u7248\u672C(" + rel.latest + ")\u4E0D\u4E00\u81F4,\u5DF2\u4E2D\u6B62" });
       return;
     }
     for (const f of ["lib/index.js", "lib/client.js", "browserctl.py", "cordis.patch.yml"]) {
       if (!existsSync6(path7.join(pkgRoot, f))) {
-        sendJson(res, 200, { ok: false, error: "\u5B89\u88C5\u5305\u7F3A\u5173\u952E\u6587\u4EF6 " + f + ",\u5DF2\u4E2D\u6B62" });
+        fail(200, { ok: false, error: "\u5B89\u88C5\u5305\u7F3A\u5173\u952E\u6587\u4EF6 " + f + ",\u5DF2\u4E2D\u6B62" });
         return;
       }
     }
     const result = { copied: 0, skipped: [], errors: [] };
+    applyProgress.phase = "copying";
+    applyProgress.pct = 98;
     await copyTreeInto(pkgRoot, PKG_ROOT, result);
     const fatal = result.errors.filter((e) => !/^frpc\.exe$/i.test(e.file));
     rmSync3(tmpDir, { recursive: true, force: true });
     if (fatal.length) {
-      sendJson(res, 200, {
+      fail(200, {
         ok: false,
         error: "\u90E8\u5206\u6587\u4EF6\u8986\u76D6\u5931\u8D25(\u88AB\u5360\u7528):" + fatal.map((e) => e.file).join(", ") + "\u3002\u8BF7\u5173\u95ED\u5360\u7528\u7A0B\u5E8F\u540E\u91CD\u8BD5",
         copied: result.copied
       });
       return;
     }
+    applyProgress = {
+      phase: "done",
+      pct: 100,
+      done: applyProgress.done,
+      total: applyProgress.total,
+      error: "",
+      at: Date.now()
+    };
     sendJson(res, 200, {
       ok: true,
       updatedVersion: rel.latest,
@@ -7078,9 +7116,15 @@ var updateApply = async (req, res, url) => {
       ...result.errors.length ? { warning: "frpc.exe \u88AB\u5360\u7528\u672A\u66F4\u65B0(\u65E7\u7248\u53EF\u7EE7\u7EED\u7528,\u91CD\u542F DSH \u540E\u53EF\u518D\u8BD5)" } : {},
       restartRequired: true
     });
+  } catch (e) {
+    fail(500, { ok: false, error: "\u81EA\u66F4\u65B0\u5931\u8D25:" + (e && e.message || String(e)) });
   } finally {
     updateApplying = false;
   }
+};
+var updateApplyStatus = async (req, res, url) => {
+  sendJson(res, 200, { ok: true, applying: updateApplying, ...applyProgress });
+  return;
 };
 var ticketExportDiag = async (req, res, url) => {
   if ((req.method || "GET") !== "GET") {
@@ -7345,6 +7389,7 @@ var ROUTES5 = {
   "/browserctl/api/config": config,
   "/browserctl/api/update-check": updateCheck,
   "/browserctl/api/update-apply": updateApply,
+  "/browserctl/api/update-apply/status": updateApplyStatus,
   "/browserctl/api/ticket/export-diag": ticketExportDiag,
   "/browserctl/api/ticket/reveal": ticketReveal
 };

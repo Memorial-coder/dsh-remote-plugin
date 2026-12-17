@@ -42,6 +42,10 @@ import {
 let updateCheckCache = null
 
 let updateApplying = false  // 原 src/index.js L229,随 /update-apply 路由迁入
+// 一键自更新的进度快照(2026-12-17 用户反馈「更新看不见进度」):POST 仍是唯一
+// 结果来源,这里只喂面板轮询的百分比/阶段;GET /update-apply/status 原样回读。
+// phase: idle|stopping|downloading|unpacking|copying|done|error;pct 0-100(-1=未知)。
+let applyProgress = { phase: 'idle', pct: 0, done: 0, total: 0, error: '', at: 0 }
 
 const sysinfo = async (req, res, url) => {
           // 遥测:闸机要求会话验证,host 代理带管理令牌;闸机侧自带 10s 缓存
@@ -209,6 +213,8 @@ const updateApply = async (req, res, url) => {
             sendJson(res, 409, { ok: false, error: '已有一次更新在进行中,请稍候' })
             return
           }
+          // 入口先归零:上次任务的进度快照不再外泄(409 分支不能动它——那是正在跑的任务)
+          applyProgress = { phase: 'idle', pct: 0, done: 0, total: 0, error: '', at: Date.now() }
           if (/-test$/.test(name)) {
             sendJson(res, 403, { ok: false, error: '测试副本不支持一键自更新:覆盖工作区会丢开发态,请用发布工具同步正式版' })
             return
@@ -231,23 +237,33 @@ const updateApply = async (req, res, url) => {
             return
           }
           updateApplying = true
+          // 进度阶段 0=停隧道,下载 5-95,解包 96,覆盖 98,完成 100
+          applyProgress = { phase: 'stopping', pct: 2, done: 0, total: 0, error: '', at: Date.now() }
+          // 失败出口统一收口:既回 JSON 也把进度快照标成 error,面板轮询能看到终态
+          const fail = (code, obj) => {
+            applyProgress = { phase: 'error', pct: applyProgress.pct, done: applyProgress.done,
+                              total: applyProgress.total, error: String(obj.error || ''), at: Date.now() }
+            sendJson(res, code, obj)
+          }
           try {
             const rel = await fetchLatestRelease()
             if (!rel) {
-              sendJson(res, 200, { ok: false, error: '无法获取最新版本(官网与 GitHub 均失败)' })
+              fail(200, { ok: false, error: '无法获取最新版本(官网与 GitHub 均失败)' })
               return
             }
             if (cmpVersion(rel.latest, VERSION) <= 0) {
+              applyProgress = { phase: 'idle', pct: 0, done: 0, total: 0, error: '', at: Date.now() }
               sendJson(res, 200, { ok: true, upToDate: true, current: VERSION, latest: rel.latest })
               return
             }
             if (!rel.downloadUrl || !/\.zip(?:\?|$)/i.test(rel.downloadUrl)) {
-              sendJson(res, 200, { ok: false, error: '更新源没有可用的 zip 直链' })
+              fail(200, { ok: false, error: '更新源没有可用的 zip 直链' })
               return
             }
             // ① 停隧道:释放 frpc.exe / browserctl.py 的文件锁(不覆盖运行中的 exe)
-            await runBrowserctlAsync(['stop'], 30000)
-            await new Promise((r) => setTimeout(r, 1500)) // 等 fwd/frpc 进程完全退出
+          await runBrowserctlAsync(['stop'], 30000)
+          await new Promise((r) => setTimeout(r, 1500)) // 等 fwd/frpc 进程完全退出
+          applyProgress.phase = 'downloading'
             // ② 下载(内存缓冲 6~7MB;大小与官网登记值不符即弃)
             const tmpDir = path.join(os.tmpdir(), 'dshremote-update-' + Date.now())
             mkdirSync(tmpDir, { recursive: true })
@@ -259,68 +275,88 @@ const updateApply = async (req, res, url) => {
               try {
                 const r = await fetch(rel.downloadUrl, { signal: ctrl.signal, cache: 'no-store' })
                 if (!r.ok) throw new Error('HTTP ' + r.status)
-                buf = Buffer.from(await r.arrayBuffer())
+                // 进度(2026-12-17):分块读流喂 applyProgress,面板轮询实时画百分比。
+                // total 取 Content-Length,缺席时退官网登记的 zipSize;两者都没有按未知处理。
+                const dlTotal = Number(r.headers.get('content-length')) || rel.zipSize || 0
+                applyProgress.total = dlTotal
+                const chunks = []
+                let dlDone = 0
+                for await (const chunk of r.body) {
+                  chunks.push(chunk)
+                  dlDone += chunk.length
+                  applyProgress.done = dlDone
+                  applyProgress.pct = dlTotal > 0
+                    ? Math.min(95, 5 + Math.floor((dlDone * 90) / dlTotal))
+                    : 50
+                }
+                buf = Buffer.concat(chunks)
+                applyProgress.pct = 96
               } finally {
                 clearTimeout(timer)
               }
             } catch (e) {
-              sendJson(res, 200, { ok: false, error: '下载安装包失败:' + String((e && e.message) || e) })
+              fail(200, { ok: false, error: '下载安装包失败:' + String((e && e.message) || e) })
               return
             }
             if (rel.zipSize && buf.length !== rel.zipSize) {
-              sendJson(res, 200, { ok: false, error: '安装包大小校验不符(期望 ' + rel.zipSize + ' 字节,实得 ' + buf.length + ' 字节),已放弃' })
+              fail(200, { ok: false, error: '安装包大小校验不符(期望 ' + rel.zipSize + ' 字节,实得 ' + buf.length + ' 字节),已放弃' })
               return
             }
             writeFileSync(zipPath, buf)
+            applyProgress.phase = 'unpacking'
             // ③ Python 安全解包(随包解释器,零 npm 依赖)
             const py = resolvePython()
             if (py.missing) {
-              sendJson(res, 200, { ok: false, error: PY_NOT_FOUND })
+              fail(200, { ok: false, error: PY_NOT_FOUND })
               return
             }
             const extDir = path.join(tmpDir, 'pkg')
             mkdirSync(extDir, { recursive: true })
             const scriptPath = path.join(tmpDir, '_extract.py')
             writeFileSync(scriptPath, EXTRACT_PY, 'utf8')
-            const xr = await runProcessAsync(py.cmd, [...py.pre, scriptPath, zipPath, extDir], 60000)
-            if (xr.status !== 0 || xr.out.indexOf('EXTRACTED') === -1) {
-              sendJson(res, 200, { ok: false, error: '解包失败,临时目录已保留供手动处理:' + tmpDir, detail: xr.out.slice(-400) })
-              return
-            }
+          const xr = await runProcessAsync(py.cmd, [...py.pre, scriptPath, zipPath, extDir], 60000)
+          if (xr.status !== 0 || xr.out.indexOf('EXTRACTED') === -1) {
+            fail(200, { ok: false, error: '解包失败,临时目录已保留供手动处理:' + tmpDir, detail: xr.out.slice(-400) })
+            return
+          }
             // ④ 校验包根:版本必须与目标一致,关键文件必须在
-            const pkgRoot = findPackageRoot(extDir, 0)
-            if (!pkgRoot) {
-              sendJson(res, 200, { ok: false, error: '安装包里找不到插件包根(package.json + browserctl.py),已中止' })
-              return
-            }
+          const pkgRoot = findPackageRoot(extDir, 0)
+          if (!pkgRoot) {
+            fail(200, { ok: false, error: '安装包里找不到插件包根(package.json + browserctl.py),已中止' })
+            return
+          }
             let pkgVer = ''
             try {
               pkgVer = String(JSON.parse(readFileSync(path.join(pkgRoot, 'package.json'), 'utf8')).version || '')
             } catch {}
-            if (pkgVer !== rel.latest) {
-              sendJson(res, 200, { ok: false, error: '包内版本(' + (pkgVer || '未知') + ')与目标版本(' + rel.latest + ')不一致,已中止' })
+          if (pkgVer !== rel.latest) {
+            fail(200, { ok: false, error: '包内版本(' + (pkgVer || '未知') + ')与目标版本(' + rel.latest + ')不一致,已中止' })
+            return
+          }
+          for (const f of ['lib/index.js', 'lib/client.js', 'browserctl.py', 'cordis.patch.yml']) {
+            if (!existsSync(path.join(pkgRoot, f))) {
+              fail(200, { ok: false, error: '安装包缺关键文件 ' + f + ',已中止' })
               return
             }
-            for (const f of ['lib/index.js', 'lib/client.js', 'browserctl.py', 'cordis.patch.yml']) {
-              if (!existsSync(path.join(pkgRoot, f))) {
-                sendJson(res, 200, { ok: false, error: '安装包缺关键文件 ' + f + ',已中止' })
-                return
-              }
-            }
+          }
             // ⑤ 覆盖(运行态白名单绝不覆盖;锁定文件重试后仍失败则如实上报)
-            const result = { copied: 0, skipped: [], errors: [] }
-            await copyTreeInto(pkgRoot, PKG_ROOT, result)
+          const result = { copied: 0, skipped: [], errors: [] }
+          applyProgress.phase = 'copying'
+          applyProgress.pct = 98
+          await copyTreeInto(pkgRoot, PKG_ROOT, result)
             const fatal = result.errors.filter((e) => !/^frpc\.exe$/i.test(e.file))
             rmSync(tmpDir, { recursive: true, force: true })
-            if (fatal.length) {
-              sendJson(res, 200, {
-                ok: false,
-                error: '部分文件覆盖失败(被占用):' + fatal.map((e) => e.file).join(', ') + '。请关闭占用程序后重试',
-                copied: result.copied,
-              })
-              return
-            }
-            sendJson(res, 200, {
+          if (fatal.length) {
+            fail(200, {
+              ok: false,
+              error: '部分文件覆盖失败(被占用):' + fatal.map((e) => e.file).join(', ') + '。请关闭占用程序后重试',
+              copied: result.copied,
+            })
+            return
+          }
+          applyProgress = { phase: 'done', pct: 100, done: applyProgress.done,
+                            total: applyProgress.total, error: '', at: Date.now() }
+          sendJson(res, 200, {
               ok: true,
               updatedVersion: rel.latest,
               filesCopied: result.copied,
@@ -328,9 +364,20 @@ const updateApply = async (req, res, url) => {
               ...(result.errors.length ? { warning: 'frpc.exe 被占用未更新(旧版可继续用,重启 DSH 后可再试)' } : {}),
               restartRequired: true,
             })
+          } catch (e) {
+            // 补外层 catch(对齐工作区 2026-12-04):任一步抛错也必须回 JSON,否则请求
+            // 悬挂到客户端超时;进度快照同步标 error,面板轮询能看到终态。
+            fail(500, { ok: false, error: '自更新失败:' + ((e && e.message) || String(e)) })
           } finally {
             updateApplying = false
           }
+}
+
+const updateApplyStatus = async (req, res, url) => {
+          // 一键自更新进度轮询(只读,不进 CSRF 清单):POST 启动后面板每 600ms 拉一拍
+          // 画百分比;applying=true 表示任务在跑(面板关了再开可据此续上进度)。
+          sendJson(res, 200, { ok: true, applying: updateApplying, ...applyProgress })
+          return
 }
 
         // ---- 工单反馈:提交/附件走网页版,本机只保留「导出诊断日志」----
@@ -588,6 +635,7 @@ export const ROUTES = {
   '/browserctl/api/config': config,
   '/browserctl/api/update-check': updateCheck,
   '/browserctl/api/update-apply': updateApply,
+  '/browserctl/api/update-apply/status': updateApplyStatus,
   '/browserctl/api/ticket/export-diag': ticketExportDiag,
   '/browserctl/api/ticket/reveal': ticketReveal,
 }
