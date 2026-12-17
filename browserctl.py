@@ -3616,6 +3616,35 @@ MAX_WS_PER_DEV = max(2, MAX_WS_CONCURRENT // 2)
 MAX_SSE_PER_DEV = max(4, MAX_SSE_CONCURRENT // 2)
 _ws_per_dev = {}    # dev -> 当前 WS 数
 _sse_per_dev = {}   # dev -> 当前 SSE 数
+
+# 端口租约休眠使用独立的业务时间，绝不复用 _sessions.ts（push-poll 会刷新它）。
+_business_last_at = 0.0
+_business_busy_until = 0.0
+
+
+def _business_touch():
+    global _business_last_at, _business_busy_until
+    now = time.time()
+    _business_last_at = now
+    # 有业务数据后再给 30 分钟保护窗，避免长任务短暂静默被误休眠。
+    _business_busy_until = max(_business_busy_until, now + 1800)
+
+
+def _business_snapshot():
+    return int(_business_last_at * 1000), int(_business_busy_until * 1000)
+
+
+def _business_http_path(path):
+    p = (path or "").split("?", 1)[0].lower()
+    if not p or p.startswith(("/assets/", "/plugins/", "/icons/", "/static/")):
+        return False
+    if p.endswith((".js", ".css", ".png", ".jpg", ".jpeg", ".gif", ".svg", ".ico", ".woff2")):
+        return False
+    if "remote.mux" in p or p.endswith("/events"):
+        return False
+    return True
+
+
 # 设备签名强制（enforce_dev_sig）的启用门槛：活跃设备里有公钥的比例。
 # 取值理由：留 5% 余量给「刚要升级但还没拿到密钥」的设备，同时不低于 90%
 # ——低于 90% 时打开开关，被锁在门外的人会明显多到需要回滚。
