@@ -3936,10 +3936,14 @@ def totp_replay_hit(code):
         return code in _used_codes
 
 
-def totp_uri(secret_b32, account="DeepSeekPanel"):
-    safe_issuer = "DshRemote"
+def totp_uri(secret_b32, account=""):
+    """验证器扫码命名(2026-12-17)：主题=DSH remote panel（与官网账号 2FA 的 DSH remote 区分），
+    副标题=绑定账号邮箱(调用方传 secrets.server_email，缺省 panel)。label 两段 URL 编码。"""
+    from urllib.parse import quote as _q
+    safe_issuer = _q("DSH remote panel", safe="")
+    acc = _q(account or "panel", safe="")
     return ("otpauth://totp/%s:%s?secret=%s&issuer=%s&algorithm=SHA1&digits=6&period=30"
-            % (safe_issuer, account, secret_b32, safe_issuer))
+            % (safe_issuer, acc, secret_b32, safe_issuer))
 
 
 # ---- 闸机会话 Cookie(HMAC 签名,形如 DSH 的 v1.body.sig) ----
@@ -17641,6 +17645,14 @@ def cmd_push(action=None, system=None):
              len(_notifs)))
 
 
+def _totp_account_hint():
+    """CLI 打印扫码 URI 的副标题：绑定账号邮箱；读不到就退回 panel。"""
+    try:
+        return (load_secrets().get("server_email") or "").strip()
+    except Exception:
+        return ""
+
+
 def main():
     ap = argparse.ArgumentParser(description="DSH 远程助手 - DeepSeek 助手 Web 穿透")
     ap.add_argument("command", choices=["detect", "mint", "fwd", "start", "status",
@@ -17724,12 +17736,12 @@ def main():
         elif args.totp_action == "uri":
             if not st.get("totp_secret"):
                 raise SystemExit("尚无 2FA 密钥;先 enable")
-            print(totp_uri(st["totp_secret"]))
+            print(totp_uri(st["totp_secret"], _totp_account_hint()))
             print("base32 密钥: %s" % st["totp_secret"])
         else:
             print("2FA 状态:", "已启用" if st.get("totp_enabled") else "未启用")
             if st.get("totp_secret"):
-                print(totp_uri(st["totp_secret"]))
+                print(totp_uri(st["totp_secret"], _totp_account_hint()))
 
 
 if __name__ == "__main__":

@@ -5813,7 +5813,16 @@ function readDevices() {
   }
 }
 function totpUri(secret) {
-  return "otpauth://totp/DshRemote:DeepSeekPanel?secret=" + secret + "&issuer=DshRemote&algorithm=SHA1&digits=6&period=30";
+  // 验证器命名(2026-12-17)：主题=DSH remote panel 区别于官网账号 2FA 的 DSH remote，
+  // 副标题=绑定账号邮箱(secrets.server_email)；label 两段 URL 编码（@ → %40）。
+  const issuer = "DSH remote panel";
+  let account = "panel";
+  try {
+    const email = String(readSecrets().server_email || "").trim();
+    if (email) account = email;
+  } catch {}
+  const label = encodeURIComponent(issuer) + ":" + encodeURIComponent(account);
+  return "otpauth://totp/" + label + "?secret=" + secret + "&issuer=" + encodeURIComponent(issuer) + "&algorithm=SHA1&digits=6&period=30";
 }
 
 // src/host/routes/lifecycle.js
