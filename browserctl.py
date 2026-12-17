@@ -3428,6 +3428,232 @@ else start();
 })();"""
 _FILE_DL_TAG = b'<script>' + _FILE_DL_JS.encode('utf-8') + b'</script>'
 
+# ---- 远程 URL 通用适配（2026-12-17）----
+# 唯一源是 shared/remote-url-adapter.js，由 docs/tools/embed_remote_url_adapter.py 同步。
+# 在第三方 client 插件执行前，把根相对 URL 接到当前 /p/<id>/ 面板前缀。
+_REMOTE_URL_ADAPTER_JS = r"""
+(function () {
+  if (window.__bcRemoteUrlV1) return;
+  window.__bcRemoteUrlV1 = 1;
+
+  var ATTRS = { src: 1, href: 1, poster: 1, data: 1, action: 1, formaction: 1 };
+  function text(value) {
+    if (typeof value === "string") return value;
+    if (value instanceof URL) return value.href;
+    return value && value.url ? String(value.url) : String(value || "");
+  }
+  function panelBase() {
+    var match = String(location.pathname).match(/^((?:\/[^/]+)?\/p\/[^/]+\/)/);
+    return match ? match[1] : "/";
+  }
+  function localBase() {
+    var match = String(location.pathname).match(/^((?:\/[^/]+)?\/p\/[^/]+\/browserctl-gate\/local\/[0-9]{1,5}\/)/);
+    return match ? match[1] : "";
+  }
+  function loopback(hostname) {
+    var h = String(hostname || "").toLowerCase();
+    return h === "127.0.0.1" || h === "localhost" || h === "::1" || h === "[::1]";
+  }
+  function rootRelative(raw) {
+    return raw.charAt(0) === "/" && raw.charAt(1) !== "/";
+  }
+  function absoluteRemote(raw) {
+    return /^(?:https?|wss?):\/\//i.test(raw);
+  }
+  function validPanelBase(value) {
+    return /^\/(?:[^/]+\/)?p\/[^/]+\/$/.test(value) ? value : "";
+  }
+  function rewrite(value, navigation) {
+    var raw = text(value);
+    if (!raw || /^(?:data|blob|javascript|mailto|tel):/i.test(raw)) return value;
+    var url;
+    try { url = new URL(raw, location.href); } catch (e) { return value; }
+    var base = validPanelBase(panelBase());
+    if (!base) return value;
+
+    if (loopback(url.hostname)) {
+      // 本机端口必须经电脑端授权后单独开放；URL 兼容层不替页面静默增权。
+      return value;
+    }
+    var sameOrigin = url.origin === location.origin
+      || ((url.protocol === "ws:" || url.protocol === "wss:") && url.host === location.host);
+    if (!sameOrigin || (!rootRelative(raw) && !absoluteRemote(raw))) return value;
+    if (url.pathname.indexOf("/dsh-remote/") === 0 && url.pathname.indexOf(base) !== 0) return value;
+
+    var currentLocal = localBase();
+    var targetBase = currentLocal || base;
+    if (url.pathname.indexOf(targetBase) === 0) {
+      if (currentLocal && !url.searchParams.has("__bc_panel")) {
+        url.searchParams.set("__bc_panel", base);
+        return rootRelative(raw) ? url.pathname + url.search + url.hash : url.href;
+      }
+      return value;
+    }
+    url.pathname = targetBase.slice(0, -1) + url.pathname;
+    if (currentLocal) url.searchParams.set("__bc_panel", base);
+    return rootRelative(raw) ? url.pathname + url.search + url.hash : url.href;
+  }
+  function rewriteRequest(input) {
+    if (input instanceof Request) {
+      var changed = rewrite(input.url, false);
+      return changed === input.url ? input : new Request(changed, input);
+    }
+    return rewrite(input, false);
+  }
+  function wrapConstructor(name, webSocket) {
+    var Native = window[name];
+    if (typeof Native !== "function") return;
+    var Wrapped = function (url) {
+      var changed = rewrite(url, false);
+      if (webSocket && changed !== url) {
+        changed = String(changed).replace(/^http:/, "ws:").replace(/^https:/, "wss:");
+      }
+      var args = Array.prototype.slice.call(arguments);
+      args[0] = changed;
+      return new (Function.prototype.bind.apply(Native, [null].concat(args)))();
+    };
+    Wrapped.prototype = Native.prototype;
+    Object.getOwnPropertyNames(Native).forEach(function (key) {
+      if (key === "prototype" || key === "length" || key === "name") return;
+      try { Object.defineProperty(Wrapped, key, Object.getOwnPropertyDescriptor(Native, key)); } catch (e) {}
+    });
+    window[name] = Wrapped;
+  }
+
+  var nativeFetch = window.fetch;
+  if (nativeFetch) {
+    window.fetch = function (input) {
+      var args = Array.prototype.slice.call(arguments);
+      args[0] = rewriteRequest(args[0]);
+      return nativeFetch.apply(this, args);
+    };
+  }
+  var xhrOpen = XMLHttpRequest.prototype.open;
+  XMLHttpRequest.prototype.open = function (method, url) {
+    arguments[1] = rewrite(url, false);
+    return xhrOpen.apply(this, arguments);
+  };
+  if (navigator.sendBeacon) {
+    var beacon = navigator.sendBeacon;
+    navigator.sendBeacon = function (url) {
+      arguments[0] = rewrite(url, false);
+      return beacon.apply(this, arguments);
+    };
+  }
+  wrapConstructor("WebSocket", true);
+  wrapConstructor("EventSource", false);
+  wrapConstructor("Worker", false);
+  wrapConstructor("SharedWorker", false);
+
+  var setAttribute = Element.prototype.setAttribute;
+  Element.prototype.setAttribute = function (name, value) {
+    var key = String(name).toLowerCase();
+    if (ATTRS[key]) {
+      arguments[1] = rewrite(value, false);
+    }
+    return setAttribute.apply(this, arguments);
+  };
+  var setAttributeNS = Element.prototype.setAttributeNS;
+  Element.prototype.setAttributeNS = function (space, name, value) {
+    var key = String(name).toLowerCase();
+    if (ATTRS[key]) {
+      arguments[2] = rewrite(value, false);
+    }
+    return setAttributeNS.apply(this, arguments);
+  };
+  var properties = [
+    [window.HTMLScriptElement, "src"], [window.HTMLImageElement, "src"],
+    [window.HTMLAnchorElement, "href"], [window.HTMLLinkElement, "href"],
+    [window.HTMLFormElement, "action"], [window.HTMLIFrameElement, "src"],
+    [window.HTMLSourceElement, "src"], [window.HTMLVideoElement, "poster"],
+    [window.HTMLInputElement, "src"], [window.HTMLObjectElement, "data"]
+  ];
+  properties.forEach(function (entry) {
+    var Ctor = entry[0], key = entry[1];
+    if (!Ctor) return;
+    var desc = Object.getOwnPropertyDescriptor(Ctor.prototype, key);
+    if (!desc || !desc.get || !desc.set || desc.configurable === false) return;
+    Object.defineProperty(Ctor.prototype, key, {
+      configurable: true,
+      enumerable: desc.enumerable,
+      get: function () { return desc.get.call(this); },
+      set: function (value) {
+        desc.set.call(this, rewrite(value, false));
+      }
+    });
+  });
+
+  function closestAnchor(node) {
+    while (node && node !== document) {
+      if (node instanceof HTMLAnchorElement) return node;
+      node = node.parentNode;
+    }
+    return null;
+  }
+  document.addEventListener("click", function (event) {
+    if (!event.isTrusted) return;
+    var anchor = closestAnchor(event.target);
+    if (!anchor) return;
+    var before = anchor.getAttribute("href");
+    var after = rewrite(before, true);
+    if (after !== before) anchor.setAttribute("href", after);
+  }, true);
+  var open = window.open;
+  if (open) {
+    window.open = function (url) {
+      arguments[0] = rewrite(url, false);
+      return open.apply(this, arguments);
+    };
+  }
+  ["pushState", "replaceState"].forEach(function (key) {
+    var original = history[key];
+    history[key] = function (state, title, url) {
+      if (arguments.length >= 3) arguments[2] = rewrite(url, false);
+      return original.apply(this, arguments);
+    };
+  });
+
+  function scan(root) {
+    if (!root || !root.querySelectorAll) return;
+    var selector = "[src],[href],[poster],[data],[action]";
+    var nodes = [];
+    if (root.matches && root.matches(selector)) nodes.push(root);
+    Array.prototype.push.apply(nodes, root.querySelectorAll(selector));
+    for (var i = 0; i < nodes.length; i++) {
+      var node = nodes[i];
+      for (var j = 0; j < node.attributes.length; j++) {
+        var attr = node.attributes[j];
+        var key = attr.name.toLowerCase();
+        if (!ATTRS[key]) continue;
+        var changed = rewrite(attr.value, false);
+        if (changed !== attr.value) node.setAttribute(key, changed);
+      }
+    }
+  }
+  try {
+    new MutationObserver(function (records) {
+      records.forEach(function (record) {
+        Array.prototype.forEach.call(record.addedNodes || [], function (node) {
+          if (node.nodeType === 1) scan(node);
+        });
+      });
+    }).observe(document.documentElement, { childList: true, subtree: true });
+  } catch (e) {}
+  try {
+    var upload = window.__DSH_FILE_UPLOAD__;
+    if (upload && typeof upload.fetch === "function") {
+      var nativeUpload = upload.fetch;
+      upload.fetch = function (input) {
+        arguments[0] = rewriteRequest(arguments[0]);
+        return nativeUpload.apply(this, arguments);
+      };
+    }
+  } catch (e) {}
+  window.__bcRemoteUrl = { rewrite: rewrite, panelBase: panelBase, localBase: localBase };
+})();
+"""
+_REMOTE_URL_ADAPTER_TAG = b'<script>' + _REMOTE_URL_ADAPTER_JS.encode('utf-8') + b'</script>'
+
 # ---- WebSocket 票据保鲜（2026-12-03）----
 # 现象：手机 App 后台超过 3 分钟回来，面板一直「重新连接中」，只有整页重载能好。
 # 根因：bc-ws 票据只有 180s，而 Chromium 不处理 WebSocket 握手响应里的
@@ -14204,9 +14430,9 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
             # button[data-phase],keeper 注入后 stuck() 恒 False,是零请求 no-op,无副作用。
             if is_app:
                 # App:不注工具条(原生导航),但注主机状态面板(顶栏「状态」按钮触发)
-                tags = _SYS_PANEL_TAG + _FILE_DL_TAG + _WS_TICKET_KEEPER_TAG + _BOOT_DL_HINT_TAG
+                tags = _REMOTE_URL_ADAPTER_TAG + _SYS_PANEL_TAG + _FILE_DL_TAG + _WS_TICKET_KEEPER_TAG + _BOOT_DL_HINT_TAG
             else:
-                tags = _MOBILE_TOOLBAR_TAG + _FILE_DL_TAG + _WS_TICKET_KEEPER_TAG + _BOOT_DL_HINT_TAG
+                tags = _REMOTE_URL_ADAPTER_TAG + _MOBILE_TOOLBAR_TAG + _FILE_DL_TAG + _WS_TICKET_KEEPER_TAG + _BOOT_DL_HINT_TAG
         else:
             # L2 批次4(2026-11-16):App WebView 绝不能有 PWA SW——sw.js 在 App 里没有
             # 设备密钥,fetch handler 把页面请求(主框架导航/<img> 等)无签名透传,且透传
@@ -14226,6 +14452,7 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
                 b'navigator.serviceWorker.register("sw.js")}catch(e){}</script>'
             )
             tags = (
+                _REMOTE_URL_ADAPTER_TAG +
                 b'<meta name="apple-mobile-web-app-capable" content="yes">'
                 b'<meta name="mobile-web-app-capable" content="yes">'
                 b'<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">'
