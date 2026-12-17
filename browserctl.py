@@ -10517,6 +10517,8 @@ class GateHandler(BaseHTTPRequestHandler):
                         del buf[:off + ln]
                         if opcode == 0x9 and fin:  # PING → 立即代答 PONG
                             _send_remote(_ws_pong_for_dsh(frame[off:off + ln]))
+                        if opcode in (0x0, 0x1, 0x2):
+                            _business_touch()
                         # 压缩桥:完整 text/binary 帧 + 对客户端注入过协商 → 现场压缩
                         # (分片/控制帧/已在压缩的帧一律原样透传,不压缩永远合法)
                         fw = frame
@@ -10564,6 +10566,8 @@ class GateHandler(BaseHTTPRequestHandler):
                         if h is None:
                             break
                         fin, rsv1, opcode, mask_key, off, ln = h
+                        if opcode in (0x0, 0x1, 0x2):
+                            _business_touch()
                         payload = bytes(buf[off:off + ln])
                         del buf[:off + ln]
                         if mask_key:
@@ -15225,12 +15229,113 @@ def _webpair_poll_tick():
         _aux_warn("webpair", "webpair 轮询失败: " + repr(e))
 
 
+def _apply_lease_command(data):
+    """应用服务端 sleep/wake 指令；序号和实例都必须匹配当前闸机。"""
+    global _heartbeat_next
+    try:
+        cmd = data.get("command") if isinstance(data, dict) else None
+        if not isinstance(cmd, dict):
+            return
+        typ = str(cmd.get("type") or "")
+        seq = int(cmd.get("generation") or 0)
+        if seq <= 0:
+            return
+        if str(cmd.get("targetInst") or "") != _gate_inst_id():
+            return
+        st = read_state()
+        if str(st.get("inst_id") or "") != _gate_inst_id():
+            return
+        if seq < int(st.get("lease_seq") or 0):
+            # 旧 sleep/wake 响应晚于新指令到达时直接丢弃，禁止状态倒退。
+            return
+        mode = str(st.get("tunnel_mode") or "active")
+        if typ == "sleep":
+            if mode in ("stopping", "sleeping") and int(st.get("lease_seq") or 0) == seq:
+                return
+            update_state(lambda s: {**s, "tunnel_mode": "stopping", "lease_seq": seq})
+            _heartbeat_next = 0.0
+        elif typ == "wake":
+            new_port = int(cmd.get("remotePort") or 0)
+            if new_port <= 0:
+                return
+            if mode == "active" and int(st.get("lease_seq") or 0) == seq and st.get("tunnel_ok"):
+                return
+            update_state(lambda s: {**s, "tunnel_mode": "waking", "lease_seq": seq,
+                                    "remote_port": new_port})
+            wake_tunnel_for_lease(new_port, seq)
+            _heartbeat_next = 0.0
+        elif typ == "active":
+            if int(st.get("lease_seq") or 0) == seq and st.get("tunnel_ok"):
+                update_state(lambda s: {**s, "tunnel_mode": "active"})
+    except Exception as e:
+        _aux_warn("lease", "端口租约指令处理失败: " + repr(e))
+
+
+def _gate_lease_heartbeat_tick(st, now, port, secret, mode):
+    """stopping/sleeping/waking 控制心跳；不带设备计量，不触发自动重绑。"""
+    global _heartbeat_acc, _heartbeat_next, _heartbeat_last
+    if now < _heartbeat_next:
+        return
+    # 网络失败也至少等待 10 秒，禁止休眠心跳每 2 秒打满服务器。
+    _heartbeat_next = now + 10
+    seq = int(st.get("lease_seq") or 0)
+    if mode == "stopping":
+        stop_tunnel_for_sleep(seq)
+        st = read_state()
+        mode = str(st.get("tunnel_mode") or mode)
+    business_at, busy_until = _business_snapshot()
+    payload = json.dumps({
+        "port": port if mode in ("stopping", "waking") else 0,
+        "secret": secret,
+        "leaseV1": 1,
+        "activeSeconds": 0,
+        "devices": [],
+        "inst": _gate_inst_id(),
+        "hostname": _gate_hostname(),
+        "sleeping": True,
+        "leaseSeq": seq,
+        "sleepStopped": seq if mode == "sleeping" else 0,
+        "awakeReady": seq if mode == "waking" and st.get("tunnel_ok") else 0,
+        "businessAt": business_at,
+        "busyUntil": busy_until,
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        "https://%s/dsh-remote/api/gate/heartbeat" % public_host(),
+        data=payload,
+        headers={"Content-Type": "application/json", "User-Agent": "browserctl-heartbeat/1"},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=8) as r:
+        data = json.loads(r.read().decode("utf-8") or "{}")
+    _heartbeat_acc = 0.0
+    _heartbeat_last = now
+    _heartbeat_next = now + 60
+    try:
+        hb_every = int(data.get("hbEvery") or 0)
+    except Exception:
+        hb_every = 0
+    if 5 <= hb_every <= 300:
+        _heartbeat_next = now + hb_every
+    _gate_announce_tick(data.get("announce") if isinstance(data, dict) else None)
+    _webpair_sync_tick(data if isinstance(data, dict) else {})
+    _apply_lease_command(data)
+
+
 def _gate_heartbeat_tick():
     global _heartbeat_acc, _heartbeat_next, _heartbeat_last
     try:
         st = read_state()
         port = int(st.get("remote_port") or 0)
         secret = st.get("link_secret")
+        mode = str(st.get("tunnel_mode") or "active")
+        if mode in ("stopping", "sleeping", "waking"):
+            if not secret:
+                return
+            try:
+                _gate_lease_heartbeat_tick(st, time.time(), port, secret, mode)
+            except Exception as e:
+                _aux_warn("lease-heartbeat", "休眠心跳失败(保持原状态): " + repr(e))
+            return
         # 未配对 / 自建(selfhost)模式没有服务器签发的端口+密钥 → 跳过
         if port <= 0 or not secret:
             _heartbeat_acc = 0.0
@@ -15273,6 +15378,10 @@ def _gate_heartbeat_tick():
             # 服务端据此维护「我的电脑」列表并按 inst 下发待同意申请/已同意账号表。
             "inst": _gate_inst_id(),
             "hostname": _gate_hostname(),
+            "leaseV1": 1,
+            "businessAt": _business_snapshot()[0],
+            "busyUntil": _business_snapshot()[1],
+            "awakeReady": int(st.get("lease_seq") or 0) if st.get("tunnel_ok") else 0,
         }).encode("utf-8")
         req = urllib.request.Request(
             "https://%s/dsh-remote/api/gate/heartbeat" % public_host(),
@@ -15298,6 +15407,7 @@ def _gate_heartbeat_tick():
             hb_every = 0
         if 5 <= hb_every <= 300:
             _heartbeat_next = now + hb_every
+        _apply_lease_command(_hb_data)
     except Exception as e:
         _aux_warn("heartbeat", "服务器心跳失败(连败时服务器侧扣时长会停摆): " + repr(e))
 
@@ -15646,6 +15756,9 @@ def cmd_watch():
                 have = _last_success_port(_frpc_log_tail(max(0, _frpc_log_size() - 65536)))
                 if have and want and have != want:
                     need.append("frpc")
+            if str(st.get("tunnel_mode") or "active") in ("stopping", "sleeping"):
+                # 休眠是有意状态，不是 frpc 故障；fwd 仍可正常修复。
+                need = [x for x in need if x != "frpc"]
             if not need:
                 failures = 0  # 一切正常,复位退避
                 # fwd_pid 丢了/过期但端口确实由本副本闸机监听 → 顺手修正记录。
@@ -15696,7 +15809,7 @@ def cmd_watch():
                         # 闸机换端口后,旧 frpc 的 localPort 仍指向旧端口(可能已被
                         # 别的副本占用)→ 公网流量会送到别人面板。必须按新 FWD_PORT
                         # 重建 frpc 配置并重启,不能只管拉起新闸机。
-                        if FWD_PORT != fwd_port_before:
+                        if FWD_PORT != fwd_port_before and str(read_state().get("tunnel_mode") or "active") not in ("stopping", "sleeping"):
                             try:
                                 ensure_tunnel(int(read_state().get("remote_port") or REMOTE_PORT))
                             except SystemExit as e:
@@ -16110,7 +16223,72 @@ def _tunnel_failure_text(log_text, server_host, server_port, remote_port):
     return "\n".join(lines)
 
 
-def ensure_tunnel(remote_port=REMOTE_PORT):
+def stop_tunnel_for_sleep(seq):
+    """只停止 frpc，保留 fwd/watchdog 与全部配对状态；确认不了死亡就不回执。"""
+    with _ctl_release(_ctl_lock()):
+        st = read_state()
+        if int(st.get("lease_seq") or 0) != int(seq):
+            return False
+        pid = int(st.get("frpc_pid") or 0)
+        old_port = int(st.get("remote_port") or 0)
+        if pid:
+            if not _frpc_is_ours(pid):
+                return False
+            if _pid_alive(pid) is True:
+                _run_hidden(["taskkill", "/PID", str(pid), "/T", "/F"],
+                            capture_output=True, text=True, errors="replace", timeout=15)
+            for _ in range(40):
+                tri = _pid_alive(pid)
+                if tri is False:
+                    break
+                if tri is None:
+                    return False
+                time.sleep(0.15)
+            if _pid_alive(pid) is not False:
+                return False
+        def _mark_stopped(s):
+            if int(s.get("lease_seq") or 0) != int(seq):
+                return s
+            out = dict(s)
+            if int(out.get("frpc_pid") or 0) == pid:
+                out.pop("frpc_pid", None)
+            out["tunnel_mode"] = "sleeping"
+            out["tunnel_ok"] = False
+            out["tunnel_error"] = "端口池休眠"
+            return out
+        update_state(_mark_stopped)
+        _mark_tunnel(False, "端口池休眠", old_port)
+        # _mark_tunnel 的字段级合并不得把 sleeping 覆盖掉。
+        update_state(lambda s: {**s, "tunnel_mode": "sleeping"})
+        return True
+
+
+def wake_tunnel_for_lease(new_port, seq):
+    """UID 唤醒：同时更新 state/secrets 的新端口，再重建 frpc。"""
+    with _ctl_release(_ctl_lock()):
+        st = read_state()
+        if int(st.get("lease_seq") or 0) != int(seq):
+            return False
+        update_state(lambda s: {**s, "tunnel_mode": "waking", "remote_port": int(new_port)})
+        sec = load_secrets()
+        sec["frp_remote_port"] = int(new_port)
+        if not _atomic_json_write(SECRETS_FILE, sec):
+            return False
+        result = ensure_tunnel(int(new_port), wake_seq=int(seq))
+        if not result:
+            return False
+        update_state(lambda s: {**s, "tunnel_mode": "active", "remote_port": int(result)})
+        return int(result)
+
+
+def ensure_tunnel(remote_port=REMOTE_PORT, wake_seq=None):
+    _mode_st = read_state()
+    _mode = str(_mode_st.get("tunnel_mode") or "active")
+    if _mode in ("stopping", "sleeping") and wake_seq is None:
+        print("[提示] 端口租约处于休眠状态，看门狗不重拉 frpc", flush=True)
+        return int(remote_port or 0)
+    if wake_seq is not None and int(_mode_st.get("lease_seq") or 0) != int(wake_seq):
+        return False
     sec = load_secrets()
     if not sec.get("frp_token"):
         if sec.get("server_mode") == "official":
@@ -16221,7 +16399,7 @@ def ensure_tunnel(remote_port=REMOTE_PORT):
     # kb/06 #58 托管纪律:看门狗回环租约活着 = frpc 有活着的托管者。沙箱/提权环境
     # tasklist 判不了 frpc(红线 #4:把活 frpc 判成死 → 重复拉起抢同一个 proxy,
     # 后一份永久 "proxy already exists"),此时绝不重复拉起,交给看门狗 5s 巡检接管。
-    if _watchdog_lease_alive(state) is True and not (pid and _pid_alive(pid) is True):
+    if wake_seq is None and _watchdog_lease_alive(state) is True and not (pid and _pid_alive(pid) is True):
         print("[提示] 看门狗正在托管 frpc(回环租约验证),本调用不重复拉起", flush=True)
         return
     if pid and _pid_alive(pid) is True:
@@ -16269,6 +16447,12 @@ def ensure_tunnel(remote_port=REMOTE_PORT):
         raise SystemExit("未找到 frpc.exe: %s" % FRPC)
     offset = _frpc_log_size()
     _mark_tunnel(False, "frpc 正在启动,等待端口注册到 frps…", remote_port)
+    # spawn 前再查一次，覆盖休眠指令与隧道重建的并发窗口。
+    _pre_spawn = read_state()
+    if str(_pre_spawn.get("tunnel_mode") or "active") in ("stopping", "sleeping") and wake_seq is None:
+        return int(remote_port or 0)
+    if wake_seq is not None and int(_pre_spawn.get("lease_seq") or 0) != int(wake_seq):
+        return False
     p = spawn_detached([str(FRPC), "-c", str(toml)], FRPC_LOG)
     # 关键:新 frpc 的 pid 必须**立刻**落盘,不能等下面 sleep(1s) 之后再写。
     # 否则这 1 秒里 state 里还是旧(已死)pid,看门狗巡检读到就以为 frpc 死了、又拉一份
