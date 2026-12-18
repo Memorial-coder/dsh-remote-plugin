@@ -249,7 +249,11 @@ OFFICIAL_FRP_HOST = os.environ.get("BROWSERCTL_FRP_HOST") or "remote.ymzcc.com"
 OFFICIAL_FRP_PORT = 17000
 # 启动后等 frpc 真正把远端端口注册到 frps 的最长时间(秒)。只有等到
 # "start proxy success" 才算隧道通了 —— 进程起来 ≠ 隧道可用(见 ensure_tunnel)。
-FRPC_READY_TIMEOUT = 15
+# F9(防呆排查 2026-12-18):15s→45s 与 fwd 探活窗口(BC_FWD_PROBE_SEC)对齐。
+# 冷启动 frpc 注册实测可达 ~31s,15s 窗口会造成「开始控制先报失败、十几秒后
+# 又自动变好」的假失败;真失败(网络不通/token 失效)的代价只是多等 30s 才报错,
+# 且失败文案按日志关键词翻译的路径不受影响。
+FRPC_READY_TIMEOUT = 45
 
 SERVER_CONF = os.environ.get("BC_SERVER_CONF") or "/www/conf.d/remote.conf"
 SERVER_INDEX = os.environ.get("BC_SERVER_INDEX") or "/www/sites/default/index"
@@ -451,7 +455,8 @@ GATE_SEMANTICS = {
           "action": "检查地址是否正确", "why": "路径不存在"},
     405: {"retry": False, "backoff": "none", "terminal": True,
           "action": "该端点不接受当前请求方法，换正确的方法/入口",
-          "why": "方法不被允许（method not allowed；2026-12-15 补登记存量调用点）"},
+          "why": "方法不被允许（method not allowed；2026-12-15 补登记，"
+                 "调用点 9577 行 method-not-allowed 一直未登记致自测红）"},
     400: {"retry": False, "backoff": "none", "terminal": True,
           "action": "按提示修正请求后重试（通常是参数缺失/格式不对）",
           "why": "请求本身不合法，重试同样的请求不会有不同结果"},
@@ -714,7 +719,6 @@ DSH_PROCESS_NAMES = ("dsh next.exe", "deepseek harness.exe")
 
 # 探测异常节流:同一波失败 60s 只记一次日志(探测在反代热路径上会反复跑,不节流会刷屏)
 _dsh_probe_last_err = [0.0]
-
 
 # ---------------- DSH 端口探测 ----------------
 
@@ -3430,7 +3434,8 @@ _FILE_DL_TAG = b'<script>' + _FILE_DL_JS.encode('utf-8') + b'</script>'
 
 # ---- 远程 URL 通用适配（2026-12-17）----
 # 唯一源是 shared/remote-url-adapter.js，由 docs/tools/embed_remote_url_adapter.py 同步。
-# 在第三方 client 插件执行前，把根相对 URL 接到当前 /p/<id>/ 面板前缀。
+# 在第三方 client 插件执行前，把根相对 URL 接到当前 /p/<id>/ 面板前缀；
+# 显式点击的 127.0.0.1/localhost 导航统一落到闸机的隔离本机预览端点。
 _REMOTE_URL_ADAPTER_JS = r"""
 (function () {
   if (window.__bcRemoteUrlV1) return;
@@ -3808,7 +3813,6 @@ _BOOT_DL_HINT_JS = r"""
 """
 _BOOT_DL_HINT_TAG = b'<script>' + _BOOT_DL_HINT_JS.encode('utf-8') + b'</script>'
 
-
 # 会话有效期(C2):默认 30 天;运行时以 _gate_max_age() 为准(插件面板可配 1-365 天)。
 # 保留常量作为兜底默认值,勿在请求路径里直接引用。
 GATE_MAX_AGE = COOKIE_LIFETIME_DAYS * 86400
@@ -3909,7 +3913,9 @@ SIG_READY_MIN_ACTIVE = 2
 # 进程启动时刻：给 /livez 算 uptime（存活探针只需「还活着多久」，不读盘不联网）。
 # 放在模块级而不是 gate_serve() 里，是为了让 import 本文件的诊断脚本也能读。
 _GATE_STARTED_AT = time.time()
-MAX_HEADER_BYTES = 64 * 1024
+# A2(防呆排查 2026-12-18)移除死常量 MAX_HEADER_BYTES:全仓零消费方,真正的
+# 请求头防护来自 Python 标准库(http.server 默认 _max_line=65536/_max_headers=100)。
+# 留着它会误导维护者以为「改这里能调头上限」。
 MAX_JSON_BODY_BYTES = 1024 * 1024          # JSON 端点请求体上限(verify/kick/blacklist 都是小对象,1MB 足够)
 MAX_PROXY_BODY_BYTES = 256 * 1024 * 1024  # 反代透传上限(APK 上传走专用端点独立限 200MB,不占这里)
 
@@ -3999,7 +4005,7 @@ def _tunnel_ready_or_reason():
         # kb/06 #58:只有「确认已死」才拦出码;None(沙箱 tasklist 被拒)不拦——
         # 误拦会让沙箱环境永远出不了码,而隧道实际是通的(下面还有端口实证兜底)。
         if pid and _pid_alive(pid) is False:
-            return False, "隧道进程已退出(frpc pid=%s),请点一次「开始控制」重建" % pid
+            return False, "隧道进程已退出(frpc pid=%s),请点一次「重建隧道」重建" % pid
         # 端口必须对得上:claim-port 换端口后,旧 frpc 注册的还是旧端口,state.tunnel_ok
         # 却可能还是 True —— 这种"假就绪"出码后必然 502(2026-11-06 实测)。
         running = _last_success_port(_frpc_log_tail(max(0, _frpc_log_size() - 65536)))
@@ -4019,7 +4025,7 @@ def _tunnel_ready_or_reason():
                 erp = elp = 0
             if erp and erp != int(port):
                 return False, ("隧道生效指纹与声明端口不一致(实际生效 %d,声明 %d)——\n"
-                               "状态快照已过期,请点一次「开始控制」重建隧道"
+                               "状态快照已过期,请点一次「重建隧道」"
                                % (erp, int(port)))
             if elp and elp != int(FWD_PORT):
                 return False, ("隧道实际转发到 %d,而当前闸机在 %d——\n"
@@ -4028,7 +4034,7 @@ def _tunnel_ready_or_reason():
         return True, ""
     pid = st.get("frpc_pid")
     if pid and _pid_alive(pid) is False:
-        return False, "隧道进程已退出(frpc pid=%s),请点一次「开始控制」重建" % pid
+        return False, "隧道进程已退出(frpc pid=%s),请点一次「重建隧道」重建" % pid
     return True, ""
 
 
@@ -4077,8 +4083,6 @@ def _pair_fail_payload(why):
     return {"ok": False, "error": why,
             "tunnel": {"ok": False, "error": why, "port": port,
                        "pending": _tunnel_pending_now()}}
-
-
 # ---- 上游连接池(DSH keep-alive) ----
 # 每请求新建连接实测 1-16ms(本机含 TCP 握手),复用 0-1ms;公网整链(含 TLS+frp 隧道流)
 # 新建中位 ~400ms vs 复用 ~85ms —— 这是"二次打开面板 1.9s"的主要构成。
@@ -4586,8 +4590,6 @@ def _local_port_text_type(content_type):
     if "text/css" in value:
         return "css"
     return ""
-
-
 # ---- TOTP (RFC 6238, SHA1/30s/6位, ±1 窗口) ----
 
 def totp_code(secret_b32, offset=0):
@@ -4655,12 +4657,46 @@ def _b64u(b):
     return base64.urlsafe_b64encode(b).decode().rstrip("=")
 
 
-def gate_mint_cookie(link_secret, dev_id, ip, ua):
+def gate_mint_cookie(link_secret, dev_id, ip, ua, max_age=None, temp=False):
     now_ms = int(time.time() * 1000)
-    payload = {"v": 1, "dev": dev_id, "iat": now_ms, "exp": now_ms + _gate_max_age() * 1000}
+    try:
+        lifetime = _gate_max_age() if max_age is None else max(1, int(max_age))
+    except (TypeError, ValueError):
+        lifetime = _gate_max_age()
+    payload = {"v": 1, "dev": dev_id, "iat": now_ms, "exp": now_ms + lifetime * 1000}
+    if temp:
+        # 临时会话必须在签名 payload 内自证身份：仅看 Set-Cookie 的 Max-Age
+        # 无法约束离线保存/手工回放的 cookie（R-61）。续期逻辑只认这个标记。
+        payload["temp"] = True
     body = _b64u(json.dumps(payload, separators=(",", ":")).encode())
     sig = _b64u(hmac.new(link_secret.encode(), body.encode(), hashlib.sha256).digest())
     return "v1.%s.%s" % (body, sig)
+
+
+def gate_cookie_is_temporary(raw, link_secret):
+    """签名有效且未过期的 bc-gate 是否为临时会话。
+
+    任何解析/签名错误都返回 False；调用方仍须先走正常会话鉴权，本函数只负责
+    给续期与权限裁剪提供会话类型，不能单独当作鉴权原语。
+    """
+    if not raw:
+        return False
+    parts = raw.split(".")
+    if len(parts) != 3 or parts[0] != "v1":
+        return False
+    body, sig = parts[1], parts[2]
+    expect = _b64u(hmac.new(link_secret.encode(), body.encode(), hashlib.sha256).digest())
+    if not hmac.compare_digest(sig, expect):
+        return False
+    try:
+        pad = "=" * (-len(body) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(body + pad))
+    except Exception:
+        return False
+    now_ms = int(time.time() * 1000)
+    if payload.get("v") != 1 or payload.get("exp", 0) <= now_ms:
+        return False
+    return payload.get("temp") is True
 
 
 def gate_check_cookie(raw, link_secret):
@@ -4785,24 +4821,48 @@ def brute_check(ip):
 
 def brute_fail(ip):
     with _gate_lock:
+        now = time.time()
         rec = _fail_counts.get(ip)
         if rec is None:
             if len(_fail_counts) >= FAIL_TABLE_MAX:
-                _prune_tables_locked(time.time())
+                _prune_tables_locked(now)
                 if len(_fail_counts) >= FAIL_TABLE_MAX:
                     return  # 表满:丢弃(冻结中的真实攻击者仍在表里)
-            rec = [0, 0.0]
+            rec = [0, 0.0, now]
             _fail_counts[ip] = rec
         _fail_counts.move_to_end(ip)
+        # 第三槽=最后一次失败时间。R-44：旧实现只回收 count==0 的条目，
+        # 任何失败过的键都会永久占位，攻击者可先占一个永久通行证再灌满全表。
+        if len(rec) < 3:
+            rec.append(now)
+        rec[2] = now
         rec[0] += 1
         if rec[0] >= FAIL_LIMIT:
-            rec[1] = time.time() + LOCK_SECONDS
+            rec[1] = now + LOCK_SECONDS
             rec[0] = 0
 
 
 def brute_clear(ip):
     with _gate_lock:
         _fail_counts.pop(ip, None)
+
+
+def brute_snapshot(ip):
+    """/verify 的用户可见状态(防呆排查 F4,2026-12-18):冻结剩余秒/剩余可试次数/
+    表满标记。修复「冻结黑洞」(无剩余次数、无倒计时、无出路)与「表满 fail-closed
+    文案撒谎」(新用户与攻击者共用一句「错误次数过多」)两个交互问题。"""
+    with _gate_lock:
+        now = time.time()
+        _prune_tables_locked(now)
+        rec = _fail_counts.get(ip)
+        if rec and rec[1] > now:
+            return {"locked_left": int(rec[1] - now) + 1, "fail_left": 0,
+                    "table_full": False}
+        if rec is None and len(_fail_counts) >= FAIL_TABLE_MAX:
+            return {"locked_left": 0, "fail_left": 0, "table_full": True}
+        return {"locked_left": 0,
+                "fail_left": max(FAIL_LIMIT - int((rec or [0])[0]), 0),
+                "table_full": False}
 
 
 # ---- 全局防爆破熔断(2026-11-08 审计 P1-2③,配合防火墙把 16000-16999 收口) ----
@@ -5182,8 +5242,6 @@ def bootstrap_consume(nonce, exp, uses):
         used = rec["used"]
     _dump_bootstrap()
     return True, used, limit
-
-
 # ---- 在线设备会话:落盘给插件读取 + 定向/全部踢下线 ----
 
 SESSIONS_FILE = HERE / "browserctl_sessions.json"
@@ -5301,8 +5359,14 @@ _DL_MIME = {
 # 已配对设备虽属半信任，但绝不能由这个端点按名字点名拉走 —— 一律 404。
 _DL_DENY_BASENAMES = {
     "keystore.properties", ".secret", ".git-credentials", ".htpasswd", ".npmrc",
+    # R-2：浏览器/系统凭据库的文件名并不都带密钥扩展名，不能只按
+    # browserctl_*/.pem/.key 家族过滤。覆盖 Chrome/Edge/Firefox/Windows 常见落点。
+    "cookies", "login data", "web data", "cookies.sqlite", "credentials",
+    "history", "history.sqlite", "places.sqlite", "formhistory.sqlite",
+    "logins.json", "key4.db", "cert9.db",
 }
-_DL_DENY_EXTS = {".jks", ".keystore", ".p12", ".pfx", ".pem", ".key", ".env"}
+_DL_DENY_EXTS = {".jks", ".keystore", ".p12", ".pfx", ".pem", ".key", ".env",
+                 ".sqlite", ".sqlite3"}
 _DL_DENY_STEMS = {"id_rsa", "id_ed25519", "id_ecdsa"}
 # 「取文件」目录列表上限(2026-11-27):单次最多返回的条目数,超出带 truncated 标记,
 # 防超大目录(node_modules 等)把闸机线程和手机渲染一起拖死。
@@ -5648,6 +5712,12 @@ def _walk_named_files(root, name, budget=None, skip=None):
             for d in dirnames:
                 if d in _DL_PRUNE_DIRS or d.startswith("."):
                     continue
+                # R-2：Python 的 junction.is_symlink()/DirEntry.is_symlink() 均为 False，
+                # os.walk(followlinks=False) 实际仍会跟入 junction。必须在目录层
+                # 显式剔除 reparse point，不能只依赖 followlinks 参数。
+                full_dir = os.path.join(dirpath, d)
+                if _walk_reparse_dir(full_dir):
+                    continue
                 if skip:
                     full = os.path.join(dirpath, d).lower()
                     if any(full == s or full.startswith(s + os.sep) for s in skip):
@@ -5657,7 +5727,7 @@ def _walk_named_files(root, name, budget=None, skip=None):
             if target in (f.lower() for f in filenames):
                 p = Path(dirpath) / name
                 try:
-                    if p.is_file() and not _download_denied(p):
+                    if p.is_file() and not _download_denied(p) and not _path_in_denied_roots(p.resolve()):
                         hits.append(p)
                 except OSError:
                     pass
@@ -5667,6 +5737,18 @@ def _walk_named_files(root, name, budget=None, skip=None):
     except OSError:
         pass
     return hits
+
+
+def _walk_reparse_dir(path):
+    """目录是否为 junction/symlink/reparse point（任何异常按 reparse 处理）。"""
+    try:
+        if os.path.isjunction(path) or os.path.islink(path):
+            return True
+        st = os.lstat(path)
+        return bool(getattr(st, "st_file_attributes", 0) & 0x400)  # FILE_ATTRIBUTE_REPARSE_POINT
+    except (OSError, ValueError, AttributeError):
+        # 判不出来时 fail-closed：宁可少列一个目录，也不把链接带进敏感根。
+        return True
 
 
 def _dl_search_roots():
@@ -5775,10 +5857,18 @@ def _path_in_denied_roots(p):
     .dsh 只放行 attachments 附件库)、AppData(浏览器 Cookie/应用令牌)、
     Windows 与 Program Files(系统与已装软件)。命中返回 True = 拒绝。"""
     try:
-        s = str(p).lower()
+        raw = str(p).lower()
         home = str(Path.home()).lower()
     except Exception:
         return True
+    # R-1：UNC/设备路径不会命中任何 C:\ 前缀，却是 Windows 真实可读的
+    # 绝对路径（\\127.0.0.1\c$\...、\\?\C:\...、\\?\UNC\...）。
+    # 一律拒绝 UNC；盘符扩展前缀先剥掉再进入同一套敏感根判定。
+    if raw.startswith("\\\\"):
+        return True
+    if raw.startswith("\\\\?\\"):
+        raw = raw[4:]
+    s = os.path.normpath(raw).lower()
     if not s.endswith(os.sep) and home.endswith(os.sep):
         home = home.rstrip(os.sep)
     if s == home or s.startswith(home + os.sep):
@@ -6560,7 +6650,6 @@ def _dev_sig_verify(handler, path):
         return (401, {"ok": False, "error": "签名重放被拒绝"})
     return None
 
-
 def _load_devices():
     """启动时恢复设备档案:一律先置为离线,并结算上次运行残留的在线时长。
 
@@ -6816,8 +6905,15 @@ EVENT_THROTTLE_SUMMARY = 10  # 窗口内汇总条数阈值(达到才补一条「
 _EVENT_AGE_MAX = 14 * 86400.0     # 年龄保留上限(秒)
 _EVENT_BYTES_MAX = 512 * 1024     # 字节保留上限(序列化后)
 _EVENT_DEDUP_SEC = 600.0          # 环内内容去重窗口(与推送去重 #47 同口径 10 分钟)
+# 防呆排查 2026-12-18:error 类事件改用 90s 短去重窗。10 分钟同文案去重曾把 12-17
+# 生产崩溃窗的 NameError×58 行(fwd.log 全量可查)压成 4 条事件,告警可见性失真;
+# 完全豁免又会让请求级错误风暴刷爆事件环——90s 折中:持续故障每 90s 至少可见一条。
+_EVENT_DEDUP_SEC_ERROR = 90.0
 _EVENT_DEDUP_MAX = 2048           # 去重表上限(防膨胀;超限整体重置,只多记一条的代价)
 _event_dedup = {}                 # fp -> 最近落盘 ts(进程内;重启后首条会再落一次,可接受)
+# 状态型事件(sk)按「状态变迁」去重:同键同文案=重复(静默),同键换文案=演进(必记必推)。
+# 修排查 I2:断→恢→断 的同文案再入曾被内容去重吞掉,手机/面板停在「已恢复」而实际已断。
+_sk_last_state = {}               # sk -> 最近一次落盘文案(进程内)
 _event_seq = [0]                  # 单调 seq,首次使用时从盘上续
 _event_seq_loaded = [False]
 
@@ -6886,6 +6982,11 @@ _RISK_PENDING_MAX = 64
 # 闸机侧转发限频:同 IP 10 分钟最多 2 次转发(扫描器反复触发时保护服务器与邮件通道)。
 _RISK_FWD_RATE = {}
 _RISK_FWD_RATE_LOCK = threading.Lock()
+# R-51：滑动窗内的独立 IP 熵上限。除了「同 IP 最多 2 次」，还必须限制
+# 「独立 IP 数」，否则伪造/代理池每换一键就得到全新配额。32 个独立 IP 即
+# 最多 64 次转发/10 分钟；正常家庭/小规模使用远低于这个量级。
+_RISK_FWD_MAX_IPS = 32
+_RISK_FWD_WINDOW_SEC = 600.0
 
 
 def _risk_prune_locked(now):
@@ -6923,18 +7024,26 @@ def _risk_take_pending(ip):
 
 
 def _risk_forward_ok(ip):
-    """闸机侧转发限频:同 IP 10 分钟最多 2 次。True=允许转发。异常放行(fail-open)。"""
+    """同 IP 10 分钟最多 2 次 + 窗口内最多 32 个独立 IP。
+
+    表满时逐条清过期，不再 >512 全清（旧实现会同时重置所有在窗预算）。
+    新独立 IP 超过熵上限即拒绝转发；既有 IP 仍按自己的 2 次预算判定。
+    """
     try:
         now = time.time()
         with _RISK_FWD_RATE_LOCK:
+            # 先逐条清理过期键，保留仍在窗口内的独立 IP 与各自计数。
+            for k in [k for k, v in _RISK_FWD_RATE.items()
+                      if now - float(v[0]) >= _RISK_FWD_WINDOW_SEC]:
+                _RISK_FWD_RATE.pop(k, None)
             win = _RISK_FWD_RATE.get(ip)
-            if win and now - float(win[0]) < 600.0:
+            if win and now - float(win[0]) < _RISK_FWD_WINDOW_SEC:
                 if int(win[1]) >= 2:
                     return False
                 win[1] = int(win[1]) + 1
                 return True
-            if len(_RISK_FWD_RATE) > 512:
-                _RISK_FWD_RATE.clear()
+            if len(_RISK_FWD_RATE) >= _RISK_FWD_MAX_IPS:
+                return False
             _RISK_FWD_RATE[ip] = [now, 1]
             return True
     except Exception:
@@ -6977,10 +7086,20 @@ def _append_event(typ, msg, cat=None, state_key=None):
     safe_msg = _redact_text(msg)[:200]
     fp = _event_fingerprint(typ, safe_msg)
     now_i = int(now)
-    if fp:
+    if state_key:
+        # 状态型事件:按「同键状态是否变化」判定,绕过内容去重(修 I2,见 _sk_last_state 注)。
+        sk = str(state_key)[:24]
         with _events_lock:
+            changed = _sk_last_state.get(sk) != safe_msg
+            _sk_last_state[sk] = safe_msg
+        if not changed:
+            return   # 同键同状态重复:与内容去重同口径,环与推送一起静默
+    elif fp:
+        with _events_lock:
+            # error 类用短窗(见 _EVENT_DEDUP_SEC_ERROR 注);其余 10 分钟。
+            win = _EVENT_DEDUP_SEC_ERROR if typ == "error" else _EVENT_DEDUP_SEC
             last_ts = _event_dedup.get(fp)
-            if last_ts is not None and now - last_ts < _EVENT_DEDUP_SEC:
+            if last_ts is not None and now - last_ts < win:
                 dup = True
             else:
                 _event_dedup[fp] = now
@@ -7021,8 +7140,10 @@ def _append_event(typ, msg, cat=None, state_key=None):
         if st.get("push_system"):
             title = SYSTEM_EVENT_TITLES.get(typ)
             if title and typ != "verify":
+                # 状态变迁事件绕过 seen_key 窗口(「状态变化」本身就是去重判据;推送侧
+                # sk 同键覆盖合并兜住风暴);普通事件维持 10 分钟内容去重。
                 _notify_once("system", title, safe_msg, cat=NOTIF_CAT_SECURITY,
-                             seen_key="%s|%s" % (typ, safe_msg),
+                             seen_key=None if state_key else "%s|%s" % (typ, safe_msg),
                              state_key=str(state_key) if state_key else None)
     except Exception:
         pass
@@ -9405,6 +9526,36 @@ RISK_WARN_HTML = (
     "})();</script></body></html>"
 )
 
+# F6(防呆排查 2026-12-18):主人自己的「重新配对」引导页。旧版主人(cookie 过期/
+# 换浏览器/换网络裸开)也吃「全程留档/移交相关部门」威慑文案,而页内出路(官网
+# 「连接」入口)在 webpair 默认关时走不通,真正恢复动作(回电脑重扫长期码/输一次
+# 动态码)只字未提。现在:档案内已知 IP(近 14 天见过的设备网络)看本页,陌生人
+# 仍看 RISK_WARN_HTML 威慑页;告警链路(#72)不变——主人静默,陌生人才登记转发。
+RISK_REPAIR_HTML = (
+    "<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>"
+    "<meta name='viewport' content='width=device-width,initial-scale=1'>"
+    "<meta name='robots' content='noindex,nofollow'>"
+    "<title>需要重新配对</title><style>"
+    "body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#000;"
+    "color:#e8eaed;font-family:system-ui,-apple-system,'Segoe UI','Microsoft YaHei',sans-serif}"
+    ".card{max-width:460px;width:calc(100% - 32px);box-sizing:border-box;background:#101013;border:1px solid #2a2c33;"
+    "border-radius:14px;padding:28px 24px;text-align:center}"
+    "h1{font-size:18px;margin:0 0 14px}"
+    "p{font-size:13px;color:#9aa3af;line-height:1.8;margin:8px 0;text-align:left}"
+    ".ok{color:#7bd88f;font-weight:600;text-align:center}"
+    ".fine{font-size:11px;color:#5c636e;margin-top:14px;text-align:center}"
+    "</style></head><body><div class='card'>"
+    "<h1 class='ok'>连接已失效，请重新配对</h1>"
+    "<p>这台设备到本电脑的授权已过期或被撤销（30 天未使用、清了浏览器数据、换了浏览器，"
+    "或刚在电脑端点过「全部踢下线」都会这样）。这不是故障，也不是安全事件——只是这条链接的门票到期了。</p>"
+    "<p>恢复方式（任选其一）：</p>"
+    "<p>1. 回到电脑端助手面板，重新生成配对二维码，用手机扫一下即可；</p>"
+    "<p>2. 如果打开面板时出现「输一次动态码即可恢复」的输入框，直接输入手机验证器上的 "
+    "6 位动态码，无需重新扫码。</p>"
+    "<p class='fine'>DSH 远程助手 · 设备所有者的自有链接</p>"
+    "</div></body></html>"
+)
+
 # ---- App 下载页 HTML 模板(JS 动态加载版本信息) ----
 _APP_DOWNLOAD_PAGE_TEMPLATE = r"""<!doctype html>
 <html lang="zh-CN">
@@ -9594,7 +9745,12 @@ function bind(code,dev){var _q=code?('?code='+encodeURIComponent(code)):'';
   if(dev)_q+=(_q?'&':'?')+'dev='+encodeURIComponent(dev);
   return fetch(gate+'dev-bind'+_q,{cache:'no-store'}).then(function(r){
   return r.text().then(function(t){var j;try{j=JSON.parse(t)}catch(e){
-    throw new Error('dev-bind 返回非 JSON (HTTP '+r.status+' @'+gate+') 内容:'+((t||'(空)').slice(0,120)));}
+    /* F7(防呆排查 2026-12-18):横幅给人话+出路,原始返回体挂 e.detail 进诊断
+       面板(「复制诊断信息」仍带全量技术细节,开发者排查不受影响)。 */
+    var _e=new Error('设备凭证安装失败：服务返回了异常内容（HTTP '+r.status+'）。'
+      +'请点「清除凭证并重试」再试一次；若反复出现，请点「复制诊断信息」发给开发者。');
+    _e.detail='dev-bind HTTP '+r.status+' @'+gate+' 内容:'+((t||'(空)').slice(0,120));
+    throw _e;}
     if(!j||!j.ok){var e2=new Error((j&&j.error)||('设备凭证获取失败 (HTTP '+r.status+')'));e2.needCode=!!(j&&j.need_code);throw e2;}return j;});});}
 function genkeys(){return new Promise(function(res,rej){var ch=new MessageChannel();
   var to=setTimeout(function(){rej(new Error('genkeys 超时（Service Worker 没有回应）'))},8000);
@@ -9639,7 +9795,7 @@ function installKeys(j){
         if(!np)throw e;return attempt(np);});});};
     if(pub)return run(pub);
     return genkeys().then(pubAfterGen).then(function(np){
-      if(!np)throw new Error('无法生成设备密钥（浏览器存储被禁用?）');
+      if(!np)throw new Error('无法生成设备密钥。常见原因：浏览器处于无痕/隐私模式，或禁用了站点数据——请换普通窗口重试。');
       return attempt(np);});
   });
 }
@@ -9732,7 +9888,9 @@ navigator.serviceWorker.register(root+'sw.js',{scope:root,updateViaCache:'none'}
      setTimeout(function(){location.replace(location.href)},300);
      return;
    }
-   fail('设置失败:'+((e&&e.message)||e));
+   var _em=(e&&e.message)||String(e||'');
+   fail(_em);
+   if(e&&e.detail){D.err=(e.detail+'\n'+_em);render()}
    hint.textContent='可先点「清除凭证并重试」清掉本机旧凭证再装一次；仍不行请点「复制诊断信息」发给开发者。';
  });
 
@@ -9900,6 +10058,22 @@ var __BC_P=(function(){
     go.disabled=false;go.textContent='验证并进入';
     render();
   }
+  var lockTimer=null;
+  function startLock(sec){
+    /* 冻结倒计时(F4,防呆排查 2026-12-18):禁用输入与按钮,到点自动解锁。
+       修「冻结黑洞」:此前无剩余次数提示、无倒计时、输入框还能白点。 */
+    try{input.disabled=true}catch(e){}
+    var left=Math.max(1,sec|0);
+    if(lockTimer)clearInterval(lockTimer);
+    function tick(){
+      msg.textContent='已冻结，请等待 '+left+' 秒后重试；若手机时间不准请先校时';
+      if(left<=0){clearInterval(lockTimer);lockTimer=null;
+        try{input.disabled=false}catch(e){}
+        msg.textContent='';render();return}
+      left--;
+    }
+    tick();lockTimer=setInterval(tick,1000);
+  }
   function submit(raw){
     if(busy)return;
     const v=(raw||'').replace(/\D/g,'').slice(0,6);
@@ -9922,7 +10096,14 @@ var __BC_P=(function(){
     if(location.search.indexOf('demo')>=0){setTimeout(()=>onOk(),400);return}
     fetch(__BC_P+'/browserctl-gate/verify',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code})})
       .then(r=>r.json())
-      .then(j=>{if(j.ok){onOk();return}fail(j.error||'验证失败')})
+      .then(j=>{
+        if(j.ok){onOk();return}
+        if((j.locked_left|0)>0){fail(j.error||'已冻结');startLock(j.locked_left|0);return}
+        var t=j.error||'验证失败';
+        var fl=j.fail_left|0;
+        if(fl>0)t+='（还可尝试 '+fl+' 次）';
+        if(fl>0&&fl<=2)t+='；若手机时间不准请先校时';
+        fail(t)})
       .catch(()=>fail('网络错误,请重试'));
   }
   function onOk(){
@@ -10292,7 +10473,12 @@ class GateHandler(BaseHTTPRequestHandler):
             secret = st.get("link_secret")
             if not secret:
                 return
-            rem = gate_cookie_remaining_sec(self._gate_cookie_raw(), secret)
+            raw = self._gate_cookie_raw()
+            # R-61：临时会话不得借任何一次成功请求滑动续期为 30 天。
+            # 其 1 小时寿命已签进 payload；到期后必须重新扫码。
+            if gate_cookie_is_temporary(raw, secret):
+                return
+            rem = gate_cookie_remaining_sec(raw, secret)
             if rem is None or rem >= GATE_COOKIE_RENEW_AHEAD_SEC:
                 return
             cookie = gate_mint_cookie(secret, dev, self._client_ip(),
@@ -10430,6 +10616,15 @@ class GateHandler(BaseHTTPRequestHandler):
         if app_ua:
             self._send(403, DENIED_HTML)
             return
+        # 做实 2FA(G10,2026-12-18):claim 后未过动态码的会话是「第二步没做完」,
+        # 不是未授权——直接回动态码页(与 claim 响应同款),不走风控恐吓页/引导页,
+        # 也不删 cookie(会话本身有效,验完码即用)。App 通道保持上方 403 原生错误页。
+        if getattr(self, "_gate_need_verify", False):
+            self._gate_need_verify = False
+            self._send(200, GATE_HTML, "text/html; charset=utf-8",
+                       headers=[("Referrer-Policy", "no-referrer"),
+                                ("X-Robots-Tag", "noindex, nofollow")])
+            return
         from urllib.parse import urlsplit as _us
         path = _us(self.path).path
         purpose = "%s %s" % (self.headers.get("Sec-Purpose") or "",
@@ -10452,6 +10647,12 @@ class GateHandler(BaseHTTPRequestHandler):
         warn_headers = [("X-Robots-Tag", "noindex, nofollow")]
         if headers:
             warn_headers = headers + warn_headers
+        # F6(防呆排查 2026-12-18):主人自己(档案内已知 IP)看「重新配对」引导页,
+        # 陌生人保留威慑页。旧版主人也吃恐吓文案,且页内出路在 webpair 默认关时
+        # 走不通;告警链路(#72)不变——主人静默,陌生人才登记转发。
+        if device_ip_known_recent(ip):
+            self._send(200, RISK_REPAIR_HTML, headers=warn_headers)
+            return
         self._send(200, RISK_WARN_HTML, headers=warn_headers)
 
     def _gate_risk_report(self):
@@ -10752,9 +10953,17 @@ class GateHandler(BaseHTTPRequestHandler):
         if ban:
             _append_event("ban", "黑名单阻止 IP=%s dev=%s reason=%s" % (ip, dev, ban))
             return False
+        # 做实 2FA(G10,防呆排查 2026-12-18):claim/webpair 铸的会话必须过 /verify
+        # 才放行面板。此前 kb/31 §31.3#4 记录的「不输动态码直连面板也能进」就堵在
+        # 这里。verified 键缺省按 True:闸机重启恢复的历史会话与旧版本持久化会话
+        # (做实上线前铸的)不被集体踢出重验。
+        with _gate_lock:
+            _sess_verified = bool((_sessions.get(dev) or {}).get("verified", True))
+        if not _sess_verified:
+            self._gate_need_verify = True
+            return False
         self._stage_gate_cookie_renewal(dev)
         return True
-
     # ---- WebSocket 原始中继 ----
 
     # 防呆 B(2026-11-28):WS 槽饱和自愈状态。用类属性而非模块级全局——
@@ -10763,9 +10972,16 @@ class GateHandler(BaseHTTPRequestHandler):
     # serve.py 的 housekeeping(_ws_saturation_tick,每 2s)。
     _ws_saturated_since = 0.0   # 首次观测到 WS 槽打满的墙钟;0=当前未打满
     _ws_selfheal_at = 0.0       # 上次饱和自愈触发时刻(1 小时冷却用)
+    _ws_gentle_at = 0.0         # F8:上次「温和回收」时刻(无效则下一窗口升级重启)
+    _ws_conns = set()           # F8:在册 WS 连接(handler),温和回收时强制断开
 
     def _relay_ws(self):
         global _ws_active
+        # R-57/R-58：临时会话不得借 WebSocket 打开 CDP/终端等 owner 级通道。
+        # HTTP 反代里的同一判定覆盖不到 upgrade，必须在泵启动之前单独拦截。
+        if self._temp_dsh_denied(None):
+            self._send_json(403, {"ok": False, "error": "临时会话不允许此操作，请使用长期配对或本机管理员"})
+            return
         # WebSocket 升级后这条连接承载的是 WS 帧,中继结束必须物理断开,
         # 不能回到 keep-alive 请求循环(否则下一轮会把 WS 帧当 HTTP 请求行解析)。
         self.close_connection = True
@@ -10798,12 +11014,14 @@ class GateHandler(BaseHTTPRequestHandler):
             _ws_active += 1
             if _dev:
                 _ws_per_dev[_dev] = _ws_per_dev.get(_dev, 0) + 1
+            GateHandler._ws_conns.add(self)   # F8:在册,供温和自愈强制回收
             GateHandler._ws_saturated_since = 0.0  # 防呆 B:占到槽=未打满,清零计时
         try:
             self._relay_ws_inner()
         finally:
             with _gate_lock:
                 _ws_active -= 1
+                GateHandler._ws_conns.discard(self)   # F8:出册
                 if _dev:
                     _n = _ws_per_dev.get(_dev, 0) - 1
                     if _n > 0:
@@ -11253,10 +11471,6 @@ class GateHandler(BaseHTTPRequestHandler):
         if not inm or inm == "*":
             return False
         gz = self._accepts_gzip()
-        # App(separated)请求的短路窗口放长到 300s(2026-12-16,用户拍板):App 侧 cc=no-cache
-        # 每开都带 If-None-Match 重验,验证义务与浏览器等价;超 60s 的重进此前必须走全链路
-        # (先让 DSH 全量生成才能比对 ETag),实测 hdr 恒 ~250ms。放宽只是放宽「内容陈旧上界」
-        # (启动图/Peer 类变化最多 5 分钟才被发现),换回每开 ~100ms;浏览器维持 60s 不动。
         ttl = self.HTML_304_TTL_APP if self._root_cache_separated() else self.HTML_304_TTL
         with GateHandler._html_304_lock:
             ent = GateHandler._html_304_cache.get(self._panel_ua_variant())
@@ -11281,6 +11495,25 @@ class GateHandler(BaseHTTPRequestHandler):
             GateHandler._html_304_cache[self._panel_ua_variant()] = {
                 "etag": etag, "gz": bool(gz), "t": time.time()}
 
+    @staticmethod
+    def _upstream_err_hint(e):
+        """502 页人话化(F7,防呆排查 2026-12-18):底层 OSError 翻成用户能懂的短语,
+        原始异常仍进 fwd.log/事件环,不丢排查信息。"""
+        try:
+            s = str(e)
+        except Exception:
+            return "连接异常"
+        low = s.lower()
+        if "refused" in low or "[errno 111]" in low:
+            return "助手未在本机运行或端口未就绪"
+        if "timed out" in low or "timeout" in low:
+            return "连接超时"
+        if "no such host" in low or "getaddrinfo" in low:
+            return "地址解析失败"
+        if "reset" in low or "broken pipe" in low:
+            return "连接被中断"
+        return "连接异常"
+
     def _proxy(self, extra_set_cookie=None):
         """反代 DSH：计时并记录逐请求日志（New API 风格使用详情）。"""
         self._resp_status = 0
@@ -11294,7 +11527,70 @@ class GateHandler(BaseHTTPRequestHandler):
             except Exception:
                 pass
 
+    def _temp_dsh_denied(self, body):
+        """临时会话的 DSH owner 级能力黑名单（R-57/R-58/R-63）。
+
+        长期配对继续沿用「面板等价权限」的既有产品语义；这里只裁剪带签名
+        temp 标记的 1 小时会话。URL 与 client-request 方法名两条通道同时覆盖，
+        畸形/未知方法体 fail-closed，避免用非 JSON/嵌套 envelope 绕过。
+        """
+        try:
+            secret = gate_state().get("link_secret")
+            if not gate_cookie_is_temporary(self._gate_cookie_raw(), secret):
+                return False
+            from urllib.parse import urlsplit
+            path = urlsplit(self.path or "/").path.lower()
+            is_api = path.endswith("/api") or "/api/" in path
+            denied_prefixes = (
+                "/api/file", "/inspector/devtools/cdp", "/api/terminal",
+                "/api/plugin-manager", "/api/plugin_manager", "/api/settings",
+                "/api/credentials", "/open-in-app/open",
+            )
+            if any(path.startswith(p) or p in path for p in denied_prefixes):
+                return True
+            if body is None:
+                return False
+            try:
+                obj = json.loads(body) if isinstance(body, (bytes, bytearray)) else body
+            except Exception:
+                return is_api  # 临时会话的 API 畸形 body 一律 fail-closed
+            if not isinstance(obj, dict):
+                return is_api
+            candidates = []
+            for key in ("method", "action", "endpoint"):
+                if obj.get(key):
+                    candidates.append(str(obj.get(key)))
+            for key in ("request", "_request", "params", "payload"):
+                sub = obj.get(key)
+                if isinstance(sub, dict):
+                    for sk in ("method", "action", "endpoint"):
+                        if sub.get(sk):
+                            candidates.append(str(sub.get(sk)))
+            denied_methods = (
+                "terminal/", "plugin-manager", "plugin_manager", "pluginmanager",
+                "settings/mutate", "settings/replace", "credentials/",
+                "workspace/delete", "workspace/archivesession", "session/delete",
+                "open-in-app/open", "workspace.desktopfiles.open", "workspace/desktopfiles.open", "workspace/desktopfiles/open",
+            )
+            for method in candidates:
+                norm = method.strip().lower()
+                if any(norm.startswith(p) for p in denied_methods):
+                    return True
+            # 有 API body 但找不到方法名：不允许临时会话探到任意 RPC。
+            return is_api and not candidates
+        except Exception:
+            # 判定本身出错时只拦临时会话，不影响长期会话与正常面板。
+            try:
+                secret = gate_state().get("link_secret")
+                return gate_cookie_is_temporary(self._gate_cookie_raw(), secret)
+            except Exception:
+                return False
+
     def _proxy_inner(self, extra_set_cookie=None):
+        # URL 级高危面先行拦截（CDP/文件读/插件/终端/设置等），不能落在 304 后。
+        if self._temp_dsh_denied(None):
+            self._send_json(403, {"ok": False, "error": "临时会话不允许此操作，请使用长期配对或本机管理员"})
+            return
         # 面板根 / 304 早退:60s 内同变体 If-None-Match 命中直接 304,
         # 省掉 DSH 全量生成(实测 0.45s/次)。kb/06 第 15 条:发送阶段客户端断开
         # (BrokenPipe 等)必须就地吞掉,否则线程静默死亡 → 公网 502 无日志。
@@ -11331,6 +11627,10 @@ class GateHandler(BaseHTTPRequestHandler):
                 self._send(413, "<h1>413 Payload Too Large</h1>")
                 return
             body = self.rfile.read(n)
+        # RPC envelope 级拦截（terminal/create、plugin-manager、settings/mutate 等）。
+        if body is not None and self._temp_dsh_denied(body):
+            self._send_json(403, {"ok": False, "error": "临时会话不允许此操作，请使用长期配对或本机管理员"})
+            return
         # 静态资源压缩缓存命中:内容寻址 URL + 客户端收 gzip + 本次不带 Set-Cookie。
         # 命中即回,不再碰 DSH 上游(省一次上游往返 + gzip 重压)。
         if self.command == "GET" and not extra_set_cookie \
@@ -11437,7 +11737,9 @@ class GateHandler(BaseHTTPRequestHandler):
                 conn.request(self.command, self.path, body=body, headers=fwd_headers)
             except (OSError, http.client.HTTPException) as e2:
                 _upstream_release(port, conn, reusable=False)
-                self._send(502, "<h1>502</h1><p>上游错误: %s</p>" % e2)
+                self._send(502, "<h1>502</h1><p>助手服务暂时无法访问（%s），请稍后重试；"
+                                "若持续出现，请在电脑端确认 DeepSeek 助手已启动。</p>"
+                                % self._upstream_err_hint(e2))
                 return
         try:
             resp = conn.getresponse()
@@ -11455,7 +11757,9 @@ class GateHandler(BaseHTTPRequestHandler):
                 resp = conn.getresponse()
             except (OSError, http.client.HTTPException) as e2:
                 _upstream_release(port, conn, reusable=False)
-                self._send(502, "<h1>502</h1><p>上游错误: %s</p>" % e2)
+                self._send(502, "<h1>502</h1><p>助手服务暂时无法访问（%s），请稍后重试；"
+                                "若持续出现，请在电脑端确认 DeepSeek 助手已启动。</p>"
+                                % self._upstream_err_hint(e2))
                 return
         streaming = False
         resp_headers = []
@@ -11703,7 +12007,6 @@ class GateHandler(BaseHTTPRequestHandler):
                             _sse_per_dev.pop(_sse_dev, None)  # 归零即删，防字典无界增长
             # 上游连接:响应体已完整消费才能回池;客户端中途断开(未排干)一律关闭
             _upstream_release(port, conn, reusable=not streaming or stream_drained)
-
     # ---- 本机管理员授权的回环 HTTP 只读预览 ----
 
     def _gate_local_fail(self, code, message, kind):
@@ -11860,7 +12163,6 @@ class GateHandler(BaseHTTPRequestHandler):
                 except Exception:
                     pass
             self._gate_local_release()
-
     # ---- 闸机端点 ----
 
     PAIR_PAGE = """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
@@ -12084,14 +12386,19 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
                         "kind": "app" if self._is_app_ua() else "web",
                         # 配对 grant 是管理员当面生成的一次性授权,允许首次登记公钥
                         "_fresh_pair": True,
+                        # 做实 2FA(G10,防呆排查 2026-12-18):claim 铸的会话在动态码
+                        # 通过前不给面板权限(2FA 开启时);关闭时免动态码=已验证。
+                        "verified": not bool(st.get("totp_enabled")),
+                        "temp": bool(session_only),
                         "since": now, "ts": now}
                 with _gate_lock:
                     _sess_snapshot = dict(_sessions.get(dev) or {})
                 _device_ensure(dev, _sess_snapshot)
                 _dump_sessions()
-                bc = gate_mint_cookie(secret, dev, ip, ua)
                 max_age = (TEMP_APP_COOKIE_HOURS * 3600 if session_only
                            else _gate_max_age())
+                bc = gate_mint_cookie(secret, dev, ip, ua,
+                                      max_age=max_age, temp=session_only)
                 headers.append(("Set-Cookie",
                                 "%s=%s; Max-Age=%d; Path=/; HttpOnly; SameSite=Lax%s"
                                 % (GATE_COOKIE, bc, max_age, self._cookie_secure())))
@@ -12158,8 +12465,13 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
                     _rl_headers.append(("X-Gate-Build", _gb))
             except Exception:
                 pass
-            self._send_json(429, {"ok": False, "error": "尝试过于频繁,请稍后再试"},
-                            headers=_rl_headers)
+            # 修 F7(防呆排查 2026-12-18):手机浏览器曾直接渲染裸 JSON——改人话
+            # HTML 页;App 仍按 X-Gate-Claim-Err 头分档,不读 body。
+            self._send(429, self.PAIR_PAGE % (
+                "尝试过于频繁",
+                "这个配对入口的尝试次数太多了(每分钟最多 30 次)。请等一分钟后再扫,"
+                "或回电脑端重新生成二维码。", ""),
+                headers=_rl_headers)
             return
         # 解析 ?g=
         from urllib.parse import urlsplit, parse_qs
@@ -12209,7 +12521,9 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
                     (query.get("kind") or [""])[0], _devid_q):
                 return
             self._claim_deny(403, "expired_or_used", "配对链接已失效",
-                             "链接是一次性的,有效期内只能使用一次。请在电脑端重新生成配对二维码。")
+                             "链接是一次性的,有效期内只能使用一次。"
+                             "电脑端屏幕上通常已自动换出新二维码——请直接扫描屏幕上当前显示的那张;"
+                             "若电脑端已不在配对页,请回电脑重新生成。")
             return
         if kind == "long_pair":
             # 手机 App 长期配对:用户在本机 DSH 面板上主动授权 → 直接登记设备会话
@@ -12246,9 +12560,10 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
         # remote_port(都在本方法已有变量里,不新增 PAIR_PAGE 的 %s 占位符)。
         # 2026-12-04:inst_q 的 HTML 转义已统一到 _claim_deny 出口,此处不再重复转义
         # (避免双重转义把 inst 显示成 &amp; 形态);拼串改 + 连接,字面 % 不再炸 % 格式化。
-        self._claim_deny(403, "wrong_instance", "不是这台电脑的配对码",
-                         "这张码属于端口 " + str(inst_q) + " 的电脑，请回到那台电脑重新生成。"
-                         "本机端口是 " + str(own) + "，不会接受这张码。")
+        self._claim_deny(403, "wrong_instance", "不是这台电脑面板的配对码",
+                         "这张码属于端口 " + str(inst_q) + " 的助手面板,本机面板端口是 " + str(own)
+                         + "。若两个面板在同一台电脑上(装了两个助手副本),请切换到另一个"
+                         "面板窗口重新生成二维码;若在另一台电脑,请回到那台电脑操作。")
         return True
 
     def _claim_app_sig_ok(self):
@@ -12347,13 +12662,13 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
                              (self.headers.get("User-Agent") or "")[:36]))
         except BaseException:
             pass
-        # P-01:第三个 %s 是 PAIR_PAGE 预留的动作槽(过期/已用/错实例共用)。
-        # 主按钮回官网重新登录;次按钮复制本页标题+说明。clipboard 不可用或被拒时
-        # 降级 document.execCommand('copy'),纯本地实现,不依赖任何外部资源。
+        # P-01(修 F5,防呆排查 2026-12-18):第三个 %s 是 PAIR_PAGE 预留的动作槽。
+        # 旧版所有拒绝码共用「打开官网重新登录」主按钮——对过期/已用/错实例完全
+        # 无效(正文让回电脑,按钮却去官网,互相拆台);现在动作槽只留「复制这段说明」,
+        # 每个码的下一步指引由各自 detail 文案承担(过期→扫屏幕上新码、错实例→
+        # 切到另一个面板)。clipboard 不可用或被拒时降级 execCommand,纯本地实现。
         actions = (
             '<div class="actions">'
-            '<a class="btn btn-primary" href="https://remote.ymzcc.com/"'
-            ' target="_blank" rel="noopener">打开官网重新登录</a>'
             '<button type="button" class="btn btn-secondary" id="pairCopyBtn"'
             ' onclick="pairCopyNotice()">复制这段说明</button>'
             '</div>'
@@ -12474,6 +12789,8 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
                               # 本次会话来自管理员当面扫码授权:只允许这种会话做
                               # 「首次登记公钥」;服务端伪造 cookie 恢复的会话没有此标记。
                               "_fresh_pair": True,
+                              # 长期配对=管理员当面授权,免 2FA(矩阵 long_pair_bypass_2fa)
+                              "verified": True,
                               "since": now, "ts": now}
         # 2026-11-15(第 35 条):显式重扫配对 = 管理员当面重新授权,把该设备移出
         # "已踢名单"。否则确定性 dev 映射(同一 devid 永远映射同一个 dev)会让被踢
@@ -12881,7 +13198,6 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
         _append_event("gate404", "未匹配闸机路由 %s %s" % (self.command, path[:120]))
         self._send_json(404, {"ok": False,
                               "error": "闸机无此接口(版本较旧或请求走错隧道)"})
-
     # ---- 同账号网页一键配对（webpair） ----
     # 契约：docs/notes/同账号网页一键配对-设计.md
     #
@@ -13039,7 +13355,11 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
         now = time.time()
         with _gate_lock:
             _sessions[dev] = {"ip": ip, "ua": ua, "name": name, "kind": "web",
-                              "webpair": True, "since": now, "ts": now}
+                              "webpair": True,
+                              # 做实 2FA(G10,防呆排查 2026-12-18):与 claim 同口径,
+                              # 2FA 开启时需过动态码才放行面板
+                              "verified": not bool(gate_state().get("totp_enabled")),
+                              "since": now, "ts": now}
             _sess_snapshot = dict(_sessions.get(dev) or {})
         st = gate_state()
         secret = st.get("link_secret")
@@ -14058,6 +14378,8 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
             _sessions[dev] = {"ip": ip, "ua": ua, "name": name, "kind": kind,
                               # 动态码=第二因子,等同管理员当面授权,允许首次登记公钥
                               "_fresh_pair": True,
+                              # 做实 2FA(G10):动态码已通过
+                              "verified": True,
                               "since": time.time(), "ts": time.time()}
         _device_ensure(dev, _sessions[dev])
         _dump_sessions()
@@ -14260,9 +14582,12 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
                 if not _rd["ready"] and not _force:
                     self._send_json(409, {
                         "ok": False,
+                        # F7(防呆排查 2026-12-18):API 参数(?force=1)不再写进用户
+                        # 文案——面板有「仍要开启(我已确认风险)」按钮兜住 force 语义。
                         "error": "活跃设备里仍有 %d 台没有设备密钥（%d/%d，需 ≥%d%%）；"
                                  "此时开启强制会让它们全部被拦在引导页。"
-                                 "确认要开请带 ?force=1。"
+                                 "确认所有常用设备都已升级并完成绑定后，"
+                                 "请在面板「强制签名」卡片使用「仍要开启(我已确认风险)」按钮。"
                                  % (_rd["remaining"], _rd["recent_with_key"],
                                     _rd["recent_total"], int(SIG_READY_RATIO * 100)),
                         "readiness": _rd,
@@ -14534,7 +14859,19 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
                                   "error": "验证尝试过多,已临时关闭,请约 15 分钟后再试"})
             return
         if not brute_check(ip):
-            self._send_json(429, {"ok": False, "error": "错误次数过多,已冻结 15 分钟"})
+            # 防呆排查 F4(2026-12-18):区分「自己输错被冻」与「表满连坐」,并给
+            # 倒计时数据(前端显示)。此前三种成因共用一句文案且无任何出路提示。
+            snap = brute_snapshot(ip)
+            if snap.get("table_full"):
+                self._send_json(429, {"ok": False,
+                                      "error": "安全防护已临时收紧(服务器正在被试探),请约 15 分钟后再试",
+                                      "reason": "table_full"})
+            else:
+                left = int(snap.get("locked_left") or 0)
+                self._send_json(429, {"ok": False,
+                                      "error": "错误次数过多,已冻结 %d 分钟,到点自动解锁"
+                                               % max(1, (left + 59) // 60),
+                                      "locked_left": left, "reason": "ip_locked"})
             return
         data = self._read_json_body()
         if data is None:
@@ -14552,7 +14889,19 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
         if not totp_verify(secret, code):
             brute_fail(ip)
             verify_global_fail_bump()  # 全局熔断计数:跨 IP 汇总(见防爆破区常量)
-            self._send_json(401, {"ok": False, "error": "动态码错误"})
+            # 防呆排查 F4:带剩余次数;接近冻结时提示校时(TOTP ±30s 窗口,时钟漂移
+            # 的正常用户会「每次都输对还是错」连错到冻结,此前无任何提示)。
+            snap = brute_snapshot(ip)
+            hint = ""
+            if snap.get("locked_left"):
+                hint = "，已触发冻结"
+            elif snap.get("fail_left"):
+                hint = "，还可尝试 %d 次" % snap["fail_left"]
+                if snap["fail_left"] <= 2:
+                    hint += "；若手机时间不准请先校时"
+            self._send_json(401, {"ok": False, "error": "动态码错误" + hint,
+                                  "fail_left": int(snap.get("fail_left") or 0),
+                                  "locked_left": int(snap.get("locked_left") or 0)})
             return
         brute_clear(ip)
         # 时长余额拦截(阶段4):余额用尽时阻止新设备验证。
@@ -14578,6 +14927,8 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
                               "name": name, "kind": kind,
                               # 动态码验证=管理员当面授权,允许首次登记公钥
                               "_fresh_pair": True,
+                              # 做实 2FA(G10,防呆排查 2026-12-18):验码通过才放行面板
+                              "verified": True,
                               "since": time.time(), "ts": time.time()}
         with _gate_lock:
             _sess_snapshot = dict(_sessions.get(dev) or {})
@@ -14848,6 +15199,12 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
         if not self._gate_ok():
             self._send_json(401, {"ok": False, "error": "未通过验证"})
             return
+        # R-62：全部踢下线会清空全部会话、撤销全部设备密钥并轮换共享
+        # DSH cookie，不能只凭一张远程配对会话就开放。必须同时持有本机
+        # 管理令牌；普通配对设备/临时会话一律 403，且不得产生任何副作用。
+        if not self._is_admin_call():
+            self._send_json(403, {"ok": False, "error": "仅本机管理员可全部踢下线"})
+            return
         st = gate_state()
         st["gate_kick_seq"] = (st.get("gate_kick_seq") or 0) + 1
         global _kick_seq_seen
@@ -14943,7 +15300,6 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
         _write_blacklist(new_rows)
         _append_event("ban", "移出黑名单 IP=%s" % ip)
         self._send_json(200, {"ok": True, "blacklist": _read_blacklist()})
-
     # ---- PWA(面板「添加到主屏幕」) ----
 
     def _is_panel_root(self):
@@ -15144,7 +15500,10 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
                 pass
             if not self._responded:
                 try:
-                    self._send(500, "<h1>500</h1><p>闸机内部错误,详见本地 browserctl_fwd.log。</p>")
+                    # F7(防呆排查 2026-12-18):远程手机用户不可能去看电脑上的日志
+                    # 文件——页面给人话+出路,细节留给本地日志与事件环。
+                    self._send(500, "<h1>500</h1><p>助手面板内部错误，请稍后重试；"
+                                    "若持续出现，请在电脑端重启一次「浏览器控制」。</p>")
                 except BaseException:
                     pass
 
@@ -15244,8 +15603,6 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
     do_PATCH = _handle
     do_HEAD = _handle
     do_OPTIONS = _handle
-
-
 def _bc_apply_fwd_port():
     """子进程(fwd/watch)从环境变量继承闸机端口,父进程 start 时选好再 spawn。"""
     p = os.environ.get("BC_FWD_PORT")
@@ -15678,9 +16035,39 @@ def _ws_saturation_tick():
         if last and now - last < WS_SELFHEAL_COOLDOWN:
             return   # 冷却期内静默:5 分钟饱和阈值 + 1 小时冷却,天然限频
         GateHandler._ws_selfheal_at = now
+        # 温和档(F8,防呆排查 2026-12-18):先强制回收全部在册 WS socket——卡死的
+        # 泵线程随 socket 关闭走到 finally 释放槽位,正常客户端断开后自动重连(几秒),
+        # 避免「一人触发、全站闪断 ~8s」的最大杀伤档。回收后计时清零重新观察;
+        # 若 5 分钟后仍连续打满(真死锁,回收无效)→ 升级进程重启(下方原路径)。
+        _gentle_recent = GateHandler._ws_gentle_at and \
+            (now - GateHandler._ws_gentle_at) < (WS_SATURATION_HEAL_AFTER + 60)
+        if not _gentle_recent:
+            GateHandler._ws_gentle_at = now
+            _n = 0
+            for _h in list(GateHandler._ws_conns):
+                _s = getattr(_h, "connection", None)
+                if _s is not None:
+                    try:
+                        _s.shutdown(socket.SHUT_RDWR)
+                    except Exception:
+                        pass
+                    try:
+                        _s.close()
+                        _n += 1
+                    except Exception:
+                        pass
+                try:
+                    _h.close_connection = True
+                except Exception:
+                    pass
+            GateHandler._ws_saturated_since = 0.0   # 回收后重新计时观察
+            _append_event("gate", "WS 槽连续打满≥5min,温和自愈:强制回收 %d 条 WS 连接(无效则下一窗口重启)"
+                          % _n)
+            print("[gate] WS 槽温和自愈:强制回收 %d 条 WS 连接" % _n, flush=True)
+            return
         GateHandler._ws_saturated_since = 0.0   # 清零防退出前的重复记事件
-        _append_event("gate", "WS 槽连续打满≥5min,疑似卡死,自动重启闸机自愈")
-        print("[gate] WS 槽连续打满≥5min,疑似卡死,自动重启闸机自愈", flush=True)
+        _append_event("gate", "WS 槽连续打满≥5min,温和回收无效,自动重启闸机自愈")
+        print("[gate] WS 槽连续打满≥5min,温和回收无效,自动重启闸机自愈", flush=True)
         threading.Timer(0.5, lambda: os._exit(0)).start()
     except Exception:
         pass
@@ -16310,8 +16697,6 @@ def _risk_forward_server(report):
             r.read()
     except Exception:
         pass
-
-
 def cmd_watch():
     _bc_apply_fwd_port()
     """看门狗:巡检闸机与 frpc,死了就拉起。由 start 以分离进程常驻。
@@ -16505,7 +16890,6 @@ def ensure_watchdog():
         return
     # pid 无法验证(None)但租约字段存在且探活失败 → 看门狗真死,继续拉;
     # 租约字段不存在且 pid None(两边都判不了)→ 拉一份是安全的(首启/全新环境)。
-    p = spawn_detached([sys.executable, str(Path(__file__).resolve()), "watch"], HERE / "browserctl_watch.log")
     p = spawn_detached([sys.executable, str(Path(__file__).resolve()), "watch"], HERE / "browserctl_watch.log")
     # 关键:把新看门狗 pid 立即写回 state。否则 state 里是旧(已死)pid,
     # 下次 ensure_watchdog 又以为没有看门狗 → 反复拉副本。
@@ -17778,8 +18162,6 @@ def ensure_forwarder():
     print("本地转发器已启动(pid=%d)" % p.pid)
     # 字段级写:只落 fwd_pid(kb/06 第 24 条),不回写旧快照
     update_state(lambda s: {**s, "fwd_pid": p.pid})
-
-
 # ---------------- 服务器端 ----------------
 
 def _ssh(auto_trust=False):
@@ -18320,6 +18702,14 @@ def read_state():
     return {}
 
 
+def _totp_account_hint():
+    """CLI 打印扫码 URI 的副标题：绑定账号邮箱；读不到就退回 panel。"""
+    try:
+        return (load_secrets().get("server_email") or "").strip()
+    except Exception:
+        return ""
+
+
 def _write_json_file_atomic(path, payload):
     """原子写(tmp + os.replace),失败时退化为直接覆盖写。
 
@@ -18595,8 +18985,22 @@ def cmd_start(force=False):
         _clean_elevated_leftovers()   # 提权残留先自动用管理员权限清掉,再挑端口/起闸机
         _rotate_logs()   # 日志 14 天滚动(句柄此刻无主才能改名;失败静默,下次 start 再滚)
         _select_fwd_port()   # 3080 被占就顺延,并把结果传给 fwd/watch
-        port = detect_port()
-        print("DSH Web 端口: %d" % port)
+        # 防呆排查 2026-12-18(#70 结构遗留):探测失败不再拦截启动。detect_port 原本
+        # 在 ensure_forwarder 之前裸 SystemExit,DSH 没开/更新中/再换 401 页特征时
+        # fwd/frpc/看门狗一个都不起——#52「看门狗是唯一能自愈的组件」的修复哲学在
+        # 这条路径被探测防呆挡住。现在:照常拉起闸机+隧道+看门狗,dsh_port 不写回
+        # (保留旧值),反代按请求重新探测,DSH 一就绪自动恢复;出码门禁照旧拦截。
+        port = 0
+        try:
+            port = detect_port()
+            print("DSH Web 端口: %d" % port)
+        except SystemExit as e:
+            _startup_diag_record("detect_port", code="dsh_not_found",
+                                 message="未探测到 DSH Web 端口",
+                                 hint="确认 DeepSeek 助手已启动;闸机与隧道仍会拉起,"
+                                      "DSH 就绪后面板自动恢复,无需再点开始控制")
+            print("[警告] 未探测到 DSH Web 端口,闸机照常启动等 DSH 自愈: %s"
+                  % (str(e) or "探测失败").splitlines()[0][:240], flush=True)
         fwd_err = None
         try:
             ensure_forwarder()
@@ -18632,9 +19036,11 @@ def cmd_start(force=False):
         # 字段级写:只更新 dsh_port 与 DSH cookie 四个键(kb/06 第 24 条)。
         # 原整份快照回写会把 start 期间看门狗/插件并发写的 frpc_pid/tunnel_ok
         # 覆盖回旧值,是「隧道间歇未建立」的竞态来源之一。
-        st = update_state(lambda s: {**s, "dsh_port": port,
-                                     "cookie_name": name, "cookie_value": value,
-                                     "cookie_expires": payload["expiresAt"]})
+        _start_patch = {"cookie_name": name, "cookie_value": value,
+                        "cookie_expires": payload["expiresAt"]}
+        if port:   # 探测失败时保留旧 dsh_port,不写 0(反代按请求重新探测)
+            _start_patch["dsh_port"] = port
+        st = update_state(lambda s: {**s, **_start_patch})
         # 全部组件拉起后再登记 owner：冒烟失败就不该占住所有权。
         # 端口取实际 fwd 端口（_select_fwd_port 可能顺延），它是「谁在服务」的显式事实。
         # pid 用 state 里的 fwd_pid（长期存活的闸机进程），**不是当前 CLI 进程**。
@@ -18884,14 +19290,6 @@ def cmd_push(action=None, system=None):
           % ("开启" if st.get("push_enabled") else "关闭",
              "开启" if st.get("push_system") else "关闭",
              len(_notifs)))
-
-
-def _totp_account_hint():
-    """CLI 打印扫码 URI 的副标题：绑定账号邮箱；读不到就退回 panel。"""
-    try:
-        return (load_secrets().get("server_email") or "").strip()
-    except Exception:
-        return ""
 
 
 def main():

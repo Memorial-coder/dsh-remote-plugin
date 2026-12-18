@@ -338,6 +338,7 @@
     "statusTunnelBuilding": "Tunnel is starting — the QR appears automatically in a few seconds (no need to click Start again)",
     "statusTunnelStarting": "Tunnel starting; refresh the QR in a few seconds",
     "statusTunnelStartingNow": "Tunnel is starting — the QR appears automatically in a few seconds",
+ "statusTunnelStuck": "Tunnel failed to auto-establish — manual fix required, click Rebuild tunnel",
     "tunnelRebuild": "Rebuild tunnel",
     "tunnelRebuilding": "Rebuilding tunnel…",
     "stopCtl": "Stop control",

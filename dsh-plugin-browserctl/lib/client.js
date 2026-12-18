@@ -6166,7 +6166,7 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
           className: "dshBrowserCtlStatus",
           "data-ok": busy === "start" || busy === "rebuild" || retrying && !ctlDown || ctlBuilding && ctl.tunnelPending ? "wait" : (ctl ? ctlReady : !!data) ? "true" : "false",
           children: [
-            busy === "start" ? t("starting") : busy === "rebuild" ? t("tunnelRebuilding") : ctl ? ctlReady ? t("statusReady") : ctlBuilding ? t("statusTunnelStartingNow") : t("statusNoSecret") : retrying ? t("statusTunnelBuilding") : error ? t("statusNoSecret") : data ? t("statusReady") : t("statusLoading"),
+            busy === "start" ? t("starting") : busy === "rebuild" ? t("tunnelRebuilding") : ctl ? ctlReady ? t("statusReady") : ctlBuilding ? ctl.tunnelPending ? t("statusTunnelStartingNow") : t("statusTunnelStuck") : t("statusNoSecret") : retrying ? t("statusTunnelBuilding") : error ? t("statusNoSecret") : data ? t("statusReady") : t("statusLoading"),
             (ctl ? ctlBuilding && !ctl.tunnelPending ? ctl.tunnelError || "" : "" : error && busy !== "start" && !retrying ? error : "") ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { title: ctl ? ctl.tunnelError || "" : error, style: { opacity: 0.8, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, children: ctl ? ctl.tunnelError || "" : error }) : null
           ]
         }
@@ -6364,7 +6364,7 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
               " ",
               t("starting")
             ] }) : t("startCtl") }),
-            showRebuild && !ctlBuilding && !avLikely && /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { variant: "primary", size: "sm", disabled: gating, onClick: rebuildChain, children: busy === "rebuild" ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(import_jsx_runtime19.Fragment, { children: [
+            showRebuild && (!ctlBuilding || !ctl.tunnelPending) && /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { variant: avLikely ? "secondary" : "primary", size: "sm", disabled: gating, onClick: rebuildChain, children: busy === "rebuild" ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(import_jsx_runtime19.Fragment, { children: [
               /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
               " ",
               t("tunnelRebuilding")
@@ -7105,6 +7105,7 @@ var zh_default = {
     statusTunnelBuilding: "\u96A7\u9053\u6B63\u5728\u5EFA\u7ACB,\u51E0\u79D2\u540E\u81EA\u52A8\u51FA\u4E8C\u7EF4\u7801(\u65E0\u9700\u518D\u70B9\u300C\u5F00\u59CB\u63A7\u5236\u300D)",
     statusTunnelStarting: "\u96A7\u9053\u6B63\u5728\u5EFA\u7ACB,\u8BF7\u7A0D\u5019\u51E0\u79D2\u540E\u5237\u65B0\u4E8C\u7EF4\u7801",
     statusTunnelStartingNow: "\u96A7\u9053\u6B63\u5728\u5EFA\u7ACB,\u51E0\u79D2\u540E\u81EA\u52A8\u51FA\u4E8C\u7EF4\u7801",
+    statusTunnelStuck: "\u96A7\u9053\u672A\u80FD\u81EA\u52A8\u5EFA\u7ACB,\u9700\u8981\u624B\u52A8\u4FEE\u590D\u2014\u2014\u8BF7\u70B9\u300C\u91CD\u5EFA\u96A7\u9053\u300D",
     tunnelRebuild: "\u91CD\u5EFA\u96A7\u9053",
     tunnelRebuilding: "\u6B63\u5728\u91CD\u5EFA\u96A7\u9053\u2026",
     stopCtl: "\u505C\u6B62\u63A7\u5236",
@@ -7553,6 +7554,7 @@ var en_default = {
     statusTunnelBuilding: "Tunnel is starting \u2014 the QR appears automatically in a few seconds (no need to click Start again)",
     statusTunnelStarting: "Tunnel starting; refresh the QR in a few seconds",
     statusTunnelStartingNow: "Tunnel is starting \u2014 the QR appears automatically in a few seconds",
+    statusTunnelStuck: "Tunnel failed to auto-establish \u2014 manual fix required, click Rebuild tunnel",
     tunnelRebuild: "Rebuild tunnel",
     tunnelRebuilding: "Rebuilding tunnel\u2026",
     stopCtl: "Stop control",

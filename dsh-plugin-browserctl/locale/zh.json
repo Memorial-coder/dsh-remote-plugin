@@ -338,6 +338,7 @@
     "statusTunnelBuilding": "隧道正在建立,几秒后自动出二维码(无需再点「开始控制」)",
     "statusTunnelStarting": "隧道正在建立,请稍候几秒后刷新二维码",
     "statusTunnelStartingNow": "隧道正在建立,几秒后自动出二维码",
+ "statusTunnelStuck": "隧道未能自动建立,需要手动修复——请点「重建隧道」",
     "tunnelRebuild": "重建隧道",
     "tunnelRebuilding": "正在重建隧道…",
     "stopCtl": "停止控制",
