@@ -842,6 +842,233 @@ def mint_cookie(days=COOKIE_LIFETIME_DAYS):
     return name, value, payload
 
 
+# ---- Office 在线预览：复用 DSH 随附 LibreOffice Kit 转 PDF -----------------
+#
+# DSH 原生 documentpreview 对 Word/PowerPoint 先转 PDF；这里也对 XLS 用同法兜底。
+# XLSX 仍在统一预览页里走工作表表格，不经过本模块。
+# 这里不安装、不搜索系统 LibreOffice，而是调用当前 DSH 安装里的同一套引擎；
+# 引擎不可用时明确回 503，原有的 xlsx/docx 轻量解析端点仍可使用。
+
+_OFFICE_EXTS = {".doc", ".docx", ".ppt", ".pptx", ".xls", ".xlsx"}
+_OFFICE_MAX_INPUT = 50 * 1024 * 1024
+_OFFICE_MAX_OUTPUT = 100 * 1024 * 1024
+_OFFICE_CACHE_MAX_BYTES = 64 * 1024 * 1024
+_OFFICE_CACHE = OrderedDict()
+_OFFICE_CACHE_LOCK = threading.Lock()
+_OFFICE_CONVERT_SLOTS = threading.BoundedSemaphore(2)
+_OFFICE_RUNTIME = None
+_OFFICE_RUNTIME_LOCK = threading.Lock()
+
+_OFFICE_HELPER_JS = r"""
+import { createConverter } from __KIT_IMPORT__;
+
+const [inputPath, outputPath] = process.argv.slice(2);
+let converter = null;
+try {
+  converter = await createConverter({
+    timeoutMs: 120000,
+    maxInputBytes: 52428800,
+    maxOutputBytes: 104857600,
+    resolveEnginePackage(name) {
+      return __ENGINE_ROOT__ + '/node_modules/' + name + '/package.json';
+    },
+  });
+  const result = await converter.render({ inputPath, outputPath });
+  console.log(JSON.stringify({ ok: true, pageCount: result.pageCount || 0 }));
+} catch (error) {
+  console.error(JSON.stringify({ code: (error && error.code) || 'failed' }));
+  process.exitCode = 1;
+} finally {
+  if (converter) await converter.dispose();
+}
+"""
+
+
+class _OfficePreviewError(Exception):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
+def _office_dsh_exes():
+    """找当前 DSH 的 Electron 可执行文件，不读写 DSH 配置或凭据。"""
+    found = []
+
+    def add(value):
+        if not value:
+            return
+        try:
+            p = Path(value).expanduser()
+            if p.is_file() and str(p) not in found:
+                found.append(str(p))
+        except OSError:
+            pass
+
+    add(os.environ.get("DSH_NODE_EXECUTABLE"))
+    if os.name != "nt":
+        return found
+    # 闸机生产进程通常没有 DSH_NODE_EXECUTABLE。tasklist 只负责找 PID，
+    # 真正的完整路径用 Win32 QueryFullProcessImageNameW 取，避免写死安装目录。
+    try:
+        out = _run_hidden(["tasklist", "/FO", "CSV", "/NH"],
+                          capture_output=True, text=True, errors="replace",
+                          timeout=15).stdout
+        pids = []
+        for line in out.splitlines():
+            fields = line.split('","')
+            if len(fields) >= 2 and fields[0].strip('"').lower() in DSH_PROCESS_NAMES:
+                try:
+                    pids.append(int(fields[1]))
+                except ValueError:
+                    pass
+        if pids:
+            import ctypes
+            from ctypes import wintypes
+            k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            open_process = k32.OpenProcess
+            open_process.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+            open_process.restype = wintypes.HANDLE
+            query = k32.QueryFullProcessImageNameW
+            query.argtypes = [wintypes.HANDLE, wintypes.DWORD,
+                              wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)]
+            query.restype = wintypes.BOOL
+            close = k32.CloseHandle
+            close.argtypes = [wintypes.HANDLE]
+            close.restype = wintypes.BOOL
+            for pid in pids:
+                handle = open_process(0x1000, False, pid)  # QUERY_LIMITED_INFORMATION
+                if not handle:
+                    continue
+                try:
+                    size = wintypes.DWORD(32768)
+                    buf = ctypes.create_unicode_buffer(size.value)
+                    if query(handle, 0, buf, ctypes.byref(size)):
+                        add(buf.value)
+                finally:
+                    close(handle)
+    except Exception:
+        pass
+    return found
+
+
+def _office_runtime():
+    """返回 Electron + asar 内 Kit + asar.unpacked 引擎根；只缓存成功结果。"""
+    global _OFFICE_RUNTIME
+    with _OFFICE_RUNTIME_LOCK:
+        if _OFFICE_RUNTIME is not None:
+            return _OFFICE_RUNTIME
+        candidates = []
+        install = os.environ.get("DSH_INSTALL_DIR") or ""
+        if install:
+            ip = Path(install)
+            if ip.name.lower() == "app.asar":
+                candidates.append((None, ip))
+            else:
+                candidates.append((None, ip / "resources" / "app.asar"))
+        for exe in _office_dsh_exes():
+            ep = Path(exe)
+            candidates.append((ep, ep.parent / "resources" / "app.asar"))
+            candidates.append((ep, ep.parent.parent / "Resources" / "app.asar"))
+        for exe, asar in candidates:
+            try:
+                if not asar.is_file():
+                    continue
+                unpacked = Path(str(asar).replace(".asar", ".asar.unpacked", 1))
+                engine_scope = unpacked / "node_modules" / "@deepseek-ai"
+                if not engine_scope.is_dir():
+                    continue
+                engines = [p for p in engine_scope.glob("libreoffice-kit-*")
+                           if p.is_dir() and p.name != "libreoffice-kit-wasm"]
+                if not engines:
+                    continue
+                kit = asar / "node_modules" / "@deepseek-ai" / "libreoffice-kit" / "lib" / "index.js"
+                if exe is None:
+                    exes = _office_dsh_exes()
+                    if not exes:
+                        continue
+                    exe = Path(exes[0])
+                _OFFICE_RUNTIME = {"exe": str(exe), "kit": kit, "engine_root": unpacked}
+                return _OFFICE_RUNTIME
+            except OSError:
+                continue
+        raise _OfficePreviewError(
+            503, "当前 DSH 未携带可用的 Office 转换引擎，请下载后查看")
+
+
+def _office_cache_get(key):
+    with _OFFICE_CACHE_LOCK:
+        hit = _OFFICE_CACHE.get(key)
+        if hit is not None:
+            _OFFICE_CACHE.move_to_end(key)
+        return hit
+
+
+def _office_cache_put(key, data):
+    if len(data) > _OFFICE_CACHE_MAX_BYTES:
+        return
+    with _OFFICE_CACHE_LOCK:
+        _OFFICE_CACHE.pop(key, None)
+        _OFFICE_CACHE[key] = data
+        _OFFICE_CACHE.move_to_end(key)
+        while sum(len(v) for v in _OFFICE_CACHE.values()) > _OFFICE_CACHE_MAX_BYTES:
+            _OFFICE_CACHE.popitem(last=False)
+
+
+def _office_convert_pdf(target):
+    """源文件 → PDF bytes；只读源文件，临时目录退出即整体删除。"""
+    import tempfile
+    try:
+        before = target.stat()
+    except OSError:
+        raise _OfficePreviewError(404, "文件不存在或不可预览")
+    if before.st_size > _OFFICE_MAX_INPUT:
+        raise _OfficePreviewError(413, "Office 文件超过 50MB，不支持在线预览")
+    key = (str(target), before.st_mtime_ns, before.st_size)
+    cached = _office_cache_get(key)
+    if cached is not None:
+        return cached
+    if not _OFFICE_CONVERT_SLOTS.acquire(blocking=False):
+        raise _OfficePreviewError(503, "Office 转换队列正忙，请稍后重试")
+    try:
+        runtime = _office_runtime()
+        tmp_parent = HERE / "_dsh_tmp" / "office-preview"
+        tmp_parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(prefix="job-", dir=str(tmp_parent)) as td:
+            td = Path(td)
+            output = td / "preview.pdf"  # Kit 要求输出事先不存在（独占创建）
+            helper = td / "convert.mjs"
+            source = _OFFICE_HELPER_JS.replace(
+                "__KIT_IMPORT__", json.dumps(runtime["kit"].as_uri(), ensure_ascii=False))
+            source = source.replace(
+                "__ENGINE_ROOT__", json.dumps(str(runtime["engine_root"]), ensure_ascii=False))
+            with open(helper, "w", encoding="utf-8", newline="\n") as f:
+                f.write(source)
+            env = os.environ.copy()
+            env["ELECTRON_RUN_AS_NODE"] = "1"
+            try:
+                with open(td / "stdout.log", "wb") as out, open(td / "stderr.log", "wb") as err:
+                    proc = _run_hidden([runtime["exe"], str(helper), str(target), str(output)],
+                                       env=env, stdout=out, stderr=err, timeout=135)
+            except subprocess.TimeoutExpired:
+                raise _OfficePreviewError(504, "Office 转换超时，请稍后重试或下载后查看")
+            if proc.returncode != 0 or not output.is_file():
+                raise _OfficePreviewError(415, "Office 转换失败，文件可能损坏或格式不受支持")
+            if output.stat().st_size > _OFFICE_MAX_OUTPUT:
+                raise _OfficePreviewError(413, "转换后的 PDF 超过 100MB，不支持在线预览")
+            data = output.read_bytes()
+        try:
+            after = target.stat()
+            if (after.st_mtime_ns, after.st_size) != (before.st_mtime_ns, before.st_size):
+                raise _OfficePreviewError(409, "文件正在变化，请保存完成后重试")
+        except OSError:
+            raise _OfficePreviewError(404, "文件不存在或不可预览")
+        if not data.startswith(b"%PDF-"):
+            raise _OfficePreviewError(415, "Office 转换结果无效，请下载后查看")
+        _office_cache_put(key, data)
+        return data
+    finally:
+        _OFFICE_CONVERT_SLOTS.release()
 # ---------------- 本地闸机(TOTP 2FA + 反代) ----------------
 
 GATE_COOKIE = "bc-gate"
@@ -2842,12 +3069,12 @@ var BINARY_EXT={apk:1,aab:1,jar:1,zip:1,'7z':1,rar:1,gz:1,tgz:1,bz2:1,xz:1,tar:1
 function fileCat(name){
   var e=extOf(name);
   if(IMG_EXT[e]) return 'image';
-  if(e==='svg') return 'image';
+  if(e==='svg'||e==='ico') return 'image';
   if(e==='pdf') return 'pdf';
   if(e==='md'||e==='markdown') return 'md';
   if(e==='xlsx') return 'xlsx';
+  if(e==='doc'||e==='docx'||e==='ppt'||e==='pptx'||e==='xls') return 'office';
   if(e==='csv'||e==='tsv') return 'csv';
-  if(e==='docx') return 'docx';
   if(e==='html'||e==='htm') return 'html';
   if(BINARY_EXT[e]) return null;
   return 'text'; /* 未知扩展名按文本试:服务端嗅探二进制会 415 → 落「不支持」 */
@@ -3089,6 +3316,7 @@ function pvRoute(){
   var cat=dp.mode;
   if(cat==='image') pvImage();
   else if(cat==='pdf') pvPdf();
+  else if(cat==='office') pvOffice();
   else if(cat==='xlsx'||cat==='csv') pvTable();
   else if(cat==='docx') pvDocx();
   else if(cat==='html') pvHtml();
@@ -3113,6 +3341,10 @@ function pvImage(){
 }
 function pvPdf(){
   dpBody.innerHTML='<iframe class="dppdf" title="PDF" src="'+GBASE
+   +'browserctl-gate/files/pdfview?path='+encodeURIComponent(dp.it.path)+'"></iframe>';
+}
+function pvOffice(){
+  dpBody.innerHTML='<iframe class="dppdf" title="Office" src="'+GBASE
    +'browserctl-gate/files/pdfview?path='+encodeURIComponent(dp.it.path)+'"></iframe>';
 }
 function pvTable(){
@@ -4803,7 +5035,7 @@ def _prune_tables_locked(now):
     for code in [c for c, t in _used_codes.items() if now - t > REPLAY_WINDOW]:
         _used_codes.pop(code, None)
     for ip in [i for i, r in _fail_counts.items()
-               if r[1] <= now and now - max(r[1], 0) > FAIL_TABLE_IDLE and r[0] == 0]:
+               if r[1] <= now and now - (r[2] if len(r) > 2 else max(r[1], 0)) > FAIL_TABLE_IDLE]:
         _fail_counts.pop(ip, None)
 
 
@@ -5349,6 +5581,8 @@ _DL_MIME = {
     ".rar": "application/x-rar-compressed", ".gz": "application/gzip",
     ".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg",
     ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif",
+    ".bmp": "image/bmp", ".avif": "image/avif", ".ico": "image/x-icon",
+    ".svg": "image/svg+xml",
     ".txt": "text/plain; charset=utf-8", ".md": "text/plain; charset=utf-8",
     ".log": "text/plain; charset=utf-8", ".json": "application/json",
     ".csv": "text/csv", ".mp4": "video/mp4", ".mp3": "audio/mpeg",
@@ -5378,6 +5612,17 @@ _THUMB_CACHE_ORDER = []
 _THUMB_CACHE_MAX = 150
 _THUMB_LOCK = threading.Lock()
 _THUMB_EXTS = {".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp"}
+_PREVIEW_PAGE_EXTS = {
+    ".pdf", ".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp", ".avif", ".ico", ".svg",
+    ".doc", ".docx", ".ppt", ".pptx", ".xls", ".xlsx", ".csv", ".tsv",
+    ".html", ".htm", ".md", ".markdown", ".txt", ".log", ".json", ".xml",
+    ".yml", ".yaml", ".ini", ".cfg", ".conf", ".toml", ".properties",
+    ".py", ".js", ".mjs", ".cjs", ".ts", ".jsx", ".tsx", ".css", ".scss", ".less",
+    ".vue", ".svelte", ".java", ".kt", ".c", ".h", ".cpp", ".hpp", ".cc", ".cs",
+    ".go", ".rs", ".rb", ".php", ".pl", ".lua", ".sh", ".bash", ".zsh", ".bat",
+    ".cmd", ".ps1", ".sql", ".r", ".m", ".swift", ".dart", ".gradle", ".cmake",
+    ".mk", ".srt", ".vtt", ".ass", ".tex", ".bib", ".graphql", ".proto", ".tf",
+}
 
 
 # 限额口径对齐 native(documentpreview/src/config.ts:excel maxBytes=16MB、
@@ -5438,6 +5683,18 @@ table.grid{border-collapse:collapse;font-size:12px;line-height:1.5;min-width:100
 .grid th{position:sticky;top:0;background:#2a2b30;font-weight:600;z-index:1}
 .docx .para{margin:0 0 10px;font-size:13.5px;line-height:1.75;color:#e8e8ec;word-break:break-word}
 .docnote{margin:10px 2px;color:#9a9aa4;font-size:12px}
+/* —— HTML / Markdown（与原生预览相同的只读展示）—— */
+.htmlwrap{height:100%;display:flex;flex-direction:column}
+.htmlframe{display:block;width:100%;height:100%;min-height:0;flex:1 1 auto;border:0;background:#fff}
+.mdwrap{max-width:860px;margin:0 auto;padding:22px 20px 48px;color:#e8e8ec;font-size:14px;line-height:1.75;word-break:break-word}
+.mdwrap h1,.mdwrap h2,.mdwrap h3,.mdwrap h4{line-height:1.35;margin:1.2em 0 .55em}
+.mdwrap h1{font-size:25px}.mdwrap h2{font-size:21px}.mdwrap h3{font-size:18px}
+.mdwrap p{margin:.65em 0}.mdwrap a{color:#7cabf8;text-decoration:underline}
+.mdwrap code{padding:2px 5px;border-radius:5px;background:#2b2c32;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.92em}
+.mdwrap pre{overflow:auto;padding:13px;border-radius:10px;background:#202126;border:.5px solid rgba(255,255,255,.14)}
+.mdwrap pre code{padding:0;background:none}
+.mdwrap blockquote{margin:.8em 0;padding:2px 0 2px 13px;border-left:3px solid #4a5568;color:#b8b8c2}
+.mdwrap li{margin:.25em 0}.mdwrap hr{border:0;border-top:.5px solid rgba(255,255,255,.18);margin:20px 0}
 /* —— 布局模式（对齐 ZoomViewport.module.css）—— */
 .frame[data-zoom-mode="fit-width"] .surface{width:min(var(--zw),100%)}
 .frame[data-zoom-mode="fixed"] .surface{width:calc(var(--zw) * var(--zoom))}
@@ -5460,12 +5717,15 @@ const err = document.getElementById('err');
 const zv = document.getElementById('zv');
 const zmenu = document.getElementById('zmenu');
 const EXT = (PATH.split('.').pop() || '').toLowerCase();
-const IMG = ['png','jpg','jpeg','webp','gif','bmp','avif','svg'];
-/* 结构化文档走闸机 /files/doc(标准库解析,限额对齐原生 documentpreview);
- * xls/doc/ppt 等老格式闸机不解析,同样进 doc 分支拿 415 后给明确提示。 */
-const DOC = ['xlsx','docx','csv','tsv','xls','doc','ppt','pptx'];
+const IMG = ['png','jpg','jpeg','webp','gif','bmp','avif','svg','ico'];
+/* Office 与 DSH 原生一致先转 PDF；CSV/TSV 保留轻量表格预览。 */
+const OFFICE = ['doc','docx','ppt','pptx','xls'];
+const DOC = ['xlsx','csv','tsv'];
+const HTML = ['html','htm'];
+const MD = ['md','markdown'];
 const KIND = IMG.includes(EXT) ? 'image' : (EXT === 'pdf' ? 'pdf'
-  : (DOC.includes(EXT) ? 'doc' : 'text'));
+  : (OFFICE.includes(EXT) ? 'office' : (DOC.includes(EXT) ? 'doc'
+  : (HTML.includes(EXT) ? 'html' : (MD.includes(EXT) ? 'md' : 'text')))));
 const bridge = window.DshPreviewBridge || null;
 let zoom = 1, fitZoom = 1, mode = 'fit-width';
 let pdf = null, pdfPages = 0, rendered = new Set(), busy = new Set(), baseW = {};
@@ -5478,6 +5738,7 @@ function fail(m){ load.style.display='none'; err.style.display='flex'; err.textC
    → 闸机路由不匹配(file 端点精确匹配 /browserctl-gate/file) → 反代 DSH 吃 401
    → pdf.js 抛 Invalid PDF structure,弹层中间只剩一行报错(2026-12-07 实锤修复)。 */
 function bytesUrl(){ return new URL('../file', location).href + '?path=' + encodeURIComponent(PATH); }
+function officeUrl(){ return new URL('../files/officepdf', location).href + '?path=' + encodeURIComponent(PATH); }
 function textUrl(page){ return new URL('../files/text', location).href + '?path=' + encodeURIComponent(PATH) + '&page=' + page; }
 /* —— 缩放胶囊 —— */
 function stepped(z,d){ const step = d===-1 ? Math.ceil(z/DZ.step-1e-9)-1 : Math.floor(z/DZ.step+1e-9)+1;
@@ -5497,8 +5758,17 @@ zmenu.addEventListener('click',e=>{ const b=e.target.closest('button'); if(!b) r
 try {
   if (KIND === 'image') renderImage();
   else if (KIND === 'pdf') await renderPdf();
-  else if (KIND === 'doc') { document.getElementById('pill').style.display='none'; await renderDoc(); }
-  else await renderText();
+  else if (KIND === 'office') {
+    load.textContent='正在转换 Office 文档，首次可能需要一分钟…';
+    await renderPdf(officeUrl());
+  }
+  else if (KIND === 'doc' || KIND === 'html' || KIND === 'md') {
+    document.getElementById('pill').style.display='none';
+    if (KIND === 'doc') await renderDoc();
+    else if (KIND === 'html') await renderHtml();
+    else await renderMarkdown();
+  }
+  else { document.getElementById('pill').style.display='none'; await renderText(); }
 } catch (e) { fail('加载失败：' + (e && e.message || e)); }
 async function renderImage(){
   load.style.display='none';
@@ -5520,7 +5790,7 @@ async function renderText(){
     try {
       const r = await fetch(textUrl(page), {cache:'no-store'});
       const j = await r.json();
-      if (!j.ok) throw new Error(j.error || '读取失败');
+      if (!r.ok || !j.ok) throw new Error(j.error || ('读取失败(HTTP ' + r.status + ')'));
       if (j.binary) { fail('二进制文件不支持预览，请用下载'); return; }
       for (const line of (j.lines||[])) { textLines++;
         const row = document.createElement('div');
@@ -5606,7 +5876,74 @@ async function renderDoc(){
   }
   if (j.kind === 'docx') renderDocx(j); else renderSheet(j);
 }
-async function renderPdf(){
+async function fetchTextDocument(){
+  const r = await fetch(textUrl(1), {cache:'no-store'});
+  const j = await r.json();
+  if (!r.ok || !j.ok) throw new Error((j && j.error) || ('读取失败(HTTP ' + r.status + ')'));
+  if (j.binary) throw new Error('二进制文件不支持文本预览');
+  return j;
+}
+async function renderHtml(){
+  const j = await fetchTextDocument();
+  load.style.display='none';
+  const wrap = docEl('div','htmlwrap');
+  const frame = document.createElement('iframe');
+  frame.className = 'htmlframe'; frame.title = 'HTML 预览';
+  /* allow-scripts 但不给 allow-same-origin：脚本可运行，无法读取面板/父页面。 */
+  frame.setAttribute('sandbox','allow-scripts');
+  frame.srcdoc = (j.lines || []).join('\n');
+  wrap.appendChild(frame);
+  if (!j.eof) docNote(wrap, '文件较大，仅预览前 1000 行');
+  vp.appendChild(wrap);
+}
+function mdEsc(s){
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;')
+    .replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+function markdownHtml(src){
+  const lines = String(src).split('\n'), out = [];
+  let inCode = false, codeBuf = [], listMode = '';
+  function inline(s){
+    s = mdEsc(s);
+    s = s.replace(/`([^`]+)`/g,'<code>$1</code>');
+    s = s.replace(/\*\*([^*]+)\*\*/g,'<b>$1</b>');
+    s = s.replace(/(^|[^*])\*([^*\n]+)\*/g,'$1<i>$2</i>');
+    s = s.replace(/\[([^\]]+)\]\((https?:[^)\s]+)\)/g,'<a href="$2" target="_blank" rel="noopener">$1</a>');
+    return s;
+  }
+  function flushList(){ if(listMode){ out.push(listMode === 'ul' ? '</ul>' : '</ol>'); listMode=''; } }
+  for (const line of lines){
+    if (/^```/.test(line)){
+      if (inCode){ out.push('<pre><code>'+mdEsc(codeBuf.join('\n'))+'</code></pre>'); codeBuf=[]; inCode=false; }
+      else { flushList(); inCode=true; }
+      continue;
+    }
+    if (inCode){ codeBuf.push(line); continue; }
+    const h = line.match(/^(#{1,6})\s+(.*)$/);
+    if (h){ flushList(); out.push('<h'+h[1].length+'>'+inline(h[2])+'</h'+h[1].length+'>'); continue; }
+    if (/^\s*([-*_])\s*\1\s*\1[\s\-*_]*$/.test(line)){ flushList(); out.push('<hr>'); continue; }
+    const q = line.match(/^\s*>\s?(.*)$/);
+    if (q){ flushList(); out.push('<blockquote>'+inline(q[1])+'</blockquote>'); continue; }
+    const ul = line.match(/^\s*[-*+]\s+(.*)$/);
+    const ol = line.match(/^\s*\d+[.)]\s+(.*)$/);
+    if (ul){ if(listMode!=='ul'){ flushList(); out.push('<ul>'); listMode='ul'; } out.push('<li>'+inline(ul[1])+'</li>'); continue; }
+    if (ol){ if(listMode!=='ol'){ flushList(); out.push('<ol>'); listMode='ol'; } out.push('<li>'+inline(ol[1])+'</li>'); continue; }
+    if (!line.trim()){ flushList(); continue; }
+    flushList(); out.push('<p>'+inline(line)+'</p>');
+  }
+  if (inCode && codeBuf.length) out.push('<pre><code>'+mdEsc(codeBuf.join('\n'))+'</code></pre>');
+  flushList();
+  return out.join('');
+}
+async function renderMarkdown(){
+  const j = await fetchTextDocument();
+  load.style.display='none';
+  const wrap = docEl('div','mdwrap');
+  wrap.innerHTML = markdownHtml((j.lines || []).join('\n'));
+  vp.appendChild(wrap);
+  if (!j.eof) docNote(wrap, '文件较大，仅渲染前 1000 行');
+}
+async function renderPdf(sourceUrl){
   const base = new URL('.', location).href;
   const pdfjs = await import(base + 'pdfjs/pdf.min.mjs');
   /* 旧内核(Chromium<119,如华为 ArkWeb 114)的 Worker realm 没有页面 polyfill,
@@ -5623,8 +5960,12 @@ async function renderPdf(){
   } catch (e) {
     pdfjs.GlobalWorkerOptions.workerSrc = base + 'pdfjs/pdf.worker.min.mjs';
   }
-  const bufResp = await fetch(bytesUrl(), {cache:'no-store'});
-  if (!bufResp.ok) throw new Error('读取失败(HTTP ' + bufResp.status + ')');
+  const bufResp = await fetch(sourceUrl || bytesUrl(), {cache:'no-store'});
+  if (!bufResp.ok) {
+    let msg = '读取失败(HTTP ' + bufResp.status + ')';
+    try { const j = await bufResp.json(); if (j && j.error) msg = j.error; } catch (e) { /* PDF 字节 */ }
+    throw new Error(msg);
+  }
   const buf = await bufResp.arrayBuffer();
   pdf = await pdfjs.getDocument({data: buf}).promise;
   pdfPages = pdf.numPages; load.style.display='none';
@@ -6105,7 +6446,6 @@ def _device_close(key, at=None):
             d["online"] = False
             d["online_since"] = 0
             d["last_seen"] = when
-
 # ---- L1 设备密钥签名(批次3):服务器全沦陷也到不了闸机的最后防线 ----
 # 每台设备配对/验证时发一把 256-bit dev_key(只存本机闸机 + 设备两端,
 # 从不经过服务器);请求带 X-BC-Dev/Ts/Nonce/Sig 四头,闸机 HMAC-SHA256 验签。
@@ -6550,7 +6890,8 @@ def _dev_sig_verify(handler, path):
             and (handler.command or "GET").upper() == "GET"
             and (p.endswith("/file") or p.endswith("/files/text")
                  or p.endswith("/files/doc") or p.endswith("/files/thumb")
-                 or p.endswith("/files/pdfview") or "/files/pdfjs/" in p)):
+                 or p.endswith("/files/pdfview") or p.endswith("/files/officepdf")
+                 or "/files/pdfjs/" in p)):
         return None
     # WebSocket 握手无法加自定义头(fetch 不覆盖 ws://),签名层豁免;
     # _dispatch 在 _relay_ws 前会强制校验 bc-ws 短时票据(闸机本地 secret 签,
@@ -6649,7 +6990,6 @@ def _dev_sig_verify(handler, path):
     if not _sig_nonce_take(dev, nonce, now):
         return (401, {"ok": False, "error": "签名重放被拒绝"})
     return None
-
 def _load_devices():
     """启动时恢复设备档案:一律先置为离线,并结算上次运行残留的在线时长。
 
@@ -7983,7 +8323,6 @@ def _process_kicks():
         # 关键:踢完必须同步设备列表文件。否则面板仍显示"在线",而且闸机重启
         # 会把文件里的被踢设备原样恢复回来(踢下线形同虚设)。
         _dump_sessions()
-
 
 # ---- 闸机原生用量聚合（数据源 = DSH 本体 RPC，不依赖任何用量插件） ----
 # 背景：手机端「主机状态」面板的用量页原先经闸机反代调第三方用量插件的 HTTP 路由，
@@ -12214,7 +12553,7 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
 
     # 有副作用的端点:集中在这里做 CSRF 判定(路由入口一处,避免每个端点各写一遍)
     _CSRF_GUARDED = ("/notify", "/push-config", "/blacklist", "/blacklist/remove",
-                     "/kick", "/kick-all", "/verify", "/session-days",
+                     "/kick", "/kick-all", "/verify", "/session-days", "/computer-name",
                      "/sig-toggle", "/local-ports",
                      "/app/release-config", "/app/apk/upload", "/app/apk/delete")
 
@@ -12270,8 +12609,21 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
         # claim 可能被路由到另一台副本——那台没有这个 grant,旧逻辑只会回
         # "配对链接已失效"误导用户反复重扫。把生成机的 remote_port 写进 URL,
         # claim 侧就能明确回 wrong_instance(见 _gate_pair_claim)。
-        return ("https://%s/p/%d/browserctl-gate/pair/claim?g=%s&kind=%s&inst=%d"
-                % (public_host(), port, grant, kind, port))
+        # 电脑名(2026-12-18):出码 URL 带上 name=,App 扫码后设备列表直接显示
+        # 电脑名,不再全是「我的电脑」。优先面板设置的自定义名,缺省 Windows 主机名。
+        # 旧 App 不认识该参数会忽略;网页/闸机 claim 侧只读 g/kind/inst,同样无感。
+        try:
+            cname = str((st.get("settings") or {}).get("computer_name") or "").strip()
+        except Exception:
+            cname = ""
+        if not cname:
+            cname = _gate_hostname()
+        url = ("https://%s/p/%d/browserctl-gate/pair/claim?g=%s&kind=%s&inst=%d"
+               % (public_host(), port, grant, kind, port))
+        if cname:
+            from urllib.parse import quote
+            url += "&name=" + quote(cname, safe="")
+        return url
 
     def _gate_pair_create(self):
         if not self._is_admin_call():
@@ -13058,8 +13410,12 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
             # 远控端「取文件」xlsx/docx/csv/tsv 结构化预览(2026-12-02)
             self._gate_file_doc()
             return
+        if path.endswith("/files/officepdf"):
+            # 远控端「取文件」Office → PDF(复用 DSH LibreOffice Kit)
+            self._gate_office_pdf()
+            return
         if path.endswith("/files/pdfview"):
-            # 远控端「取文件」PDF 内嵌 viewer(pdf.js,2026-12-02)
+            # 远控端「取文件」统一预览页(PDF/Office/图片/HTML/Markdown/文本)
             self._gate_pdf_view()
             return
         m = re.search(r"/files/pdfjs/([A-Za-z0-9._-]+)$", path)
@@ -13098,6 +13454,10 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
         if path.endswith("/session-days"):
             # 会话有效期:GET 读(需会话),POST 改(仅本机管理员,CSRF 名单内)。
             self._gate_session_days()
+            return
+        if path.endswith("/computer-name"):
+            # 电脑名:GET 读(会话或管理员),POST 改(仅本机管理员,CSRF 名单内)。
+            self._gate_computer_name()
             return
         # ---- 消息推送 ----
         if path.endswith("/push-config"):
@@ -14081,8 +14441,8 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
                    headers=[("Cache-Control", "public, max-age=86400")])
 
     def _gate_pdf_view(self):
-        """取文件·PDF 内嵌 viewer:同源 iframe 文档,加载 pdf.js 渲染分页画布。
-        页内自带缩放胶囊(适应宽度/预设/±/双指),与外层预览壳同观感。"""
+        """取文件·统一预览页:PDF/Office/图片/HTML/Markdown/文本。
+        Office 经 files/officepdf 转 PDF 后复用 pdf.js;页内自带缩放胶囊。"""
         if not (self._gate_ok() or self._is_admin_call()):
             self._send_json(401, {"ok": False, "error": "未通过验证"})
             return
@@ -14091,13 +14451,37 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
             self._send_json(404, {"ok": False, "error": "文件不存在或不可预览"})
             return
         target = got[0]
-        if target.suffix.lower() != ".pdf":
-            self._send_json(415, {"ok": False, "error": "不是 PDF 文件"})
+        if target.suffix.lower() not in _PREVIEW_PAGE_EXTS:
+            self._send_json(415, {"ok": False, "error": "该类型不支持在线预览"})
             return
         path_json = json.dumps(str(target), ensure_ascii=False).replace("</", "<\\/")
         self._send(200, _PDFVIEW_HTML.replace("__PATH__", path_json),
                    "text/html; charset=utf-8",
                    headers=[("Cache-Control", "no-store")])
+
+    def _gate_office_pdf(self):
+        """Office → PDF 字节；鉴权与路径安全闸和原文件下载完全一致。"""
+        if not (self._gate_ok() or self._is_admin_call()):
+            self._send_json(401, {"ok": False, "error": "未通过验证"})
+            return
+        got = self._preview_target()
+        if got is None:
+            self._send_json(404, {"ok": False, "error": "文件不存在或不可预览"})
+            return
+        target, _size, _mtime = got
+        if target.suffix.lower() not in _OFFICE_EXTS:
+            self._send_json(415, {"ok": False, "error": "不是可转换的 Office 文件"})
+            return
+        try:
+            data = _office_convert_pdf(target)
+        except _OfficePreviewError as e:
+            self._send_json(e.status, {"ok": False, "error": e.message})
+            return
+        except Exception:
+            self._send_json(500, {"ok": False, "error": "Office 预览内部错误，请稍后重试"})
+            return
+        self._send(200, data, "application/pdf",
+                   headers=[("Cache-Control", "private, no-store")])
     # ---- 用量聚合端点（数据源 = DSH 本体 RPC，聚合引擎见 gate/usage.py）----
     # 与 files/list 同级同锁（_gate_ok 会话鉴权）；供手机端「主机状态 → 用量」页调用。
 
@@ -14280,6 +14664,49 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
             self._send_json(401, {"ok": False, "error": "未通过验证"})
             return
         self._send_json(200, {"ok": True, "session_days": _session_days()})
+
+    def _gate_computer_name(self):
+        """电脑名(2026-12-18):GET 读(会话或管理令牌),POST 改(仅本机管理员,?name=)。
+        空 name=恢复默认(用 Windows 主机名)。出码 URL 的 name 参数与 /sysinfo 的
+        name/hostname 字段都以它为最高优先;长度 ≤40,控制字符就地剥掉。"""
+        if self.command == "POST":
+            if not self._is_admin_call():
+                self._send_json(403, {"ok": False, "error": "仅限本机管理员调用"})
+                return
+            from urllib.parse import urlsplit, parse_qs
+            try:
+                q = parse_qs(urlsplit(self.path).query)
+                name = (q.get("name") or [""])[0].strip()
+            except Exception:
+                name = ""
+            name = "".join(ch for ch in name if ord(ch) >= 32)[:40]
+
+            def _set(s):
+                cfg = dict(s.get("settings") or {})
+                if name:
+                    cfg["computer_name"] = name
+                else:
+                    cfg.pop("computer_name", None)
+                s["settings"] = cfg
+                return s
+
+            update_state(_set)
+            _append_event("settings", "电脑名改为 %s" % (name if name else "(默认主机名)"))
+            self._send_json(200, {"ok": True, "computer_name": name,
+                                  "name": name or _gate_hostname(),
+                                  "hostname": _gate_hostname()})
+            return
+        if not (self._gate_ok() or self._is_admin_call()):
+            # 插件 host 服务端代理调用没有 bc-gate cookie,走管理令牌通道
+            self._send_json(401, {"ok": False, "error": "未通过验证"})
+            return
+        try:
+            custom = str((read_state().get("settings") or {}).get("computer_name") or "").strip()
+        except Exception:
+            custom = ""
+        self._send_json(200, {"ok": True, "computer_name": custom,
+                              "name": custom or _gate_hostname(),
+                              "hostname": _gate_hostname()})
 
     def _gate_bind_recover_code(self):
         """dev-bind 的动态码恢复通道。成功返回 True(会话已重建),失败已自行回包并返回 False。"""
@@ -14627,7 +15054,6 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
         self._send_json(200, {"ok": True, "enforce": _sig_enforced(),
                               "devices": len(_devices), "devices_with_key": n,
                               "devices_with_pubkey": npk, "device_list": device_list})
-
     # ---- App 发布管理 ----
 
     def _gate_app_version(self):
@@ -16141,6 +16567,16 @@ def _gate_sysinfo_data():
     out = dict(d)
     # 链路/闸机自况每次现算(失败静默,不影响硬件遥测部分):速率/累计字节/活跃会话实时
     out["link"] = _gate_link_info(now)
+    # 电脑名(2026-12-18):App 状态面板拿到后把「我的电脑」默认名升级成真名;
+    # 面板设置过自定义名则以它为准,否则 Windows 主机名。失败不影响遥测。
+    try:
+        _cn = str((read_state().get("settings") or {}).get("computer_name") or "").strip()
+    except Exception:
+        _cn = ""
+    out["hostname"] = _gate_hostname()
+    if _cn:
+        out["computer_name"] = _cn
+    out["name"] = _cn or _gate_hostname()
     return out
 
 
