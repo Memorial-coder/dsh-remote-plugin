@@ -15,6 +15,7 @@ import { PairLongSegment } from './cards/app-pair.jsx'
 import { IosGuideCard } from './cards/ios-guide.jsx'
 import { TotpCard } from './cards/totp.jsx'
 import { SessionDaysCard } from './cards/session.jsx'
+import { ComputerNameCard } from './cards/computer-name.jsx'
 import { SigEnforceCard } from './cards/sig-enforce.jsx'
 import { WebpairBody } from './cards/webpair.jsx'
 import { SysinfoCard } from './cards/sysinfo.jsx'
@@ -1022,6 +1023,7 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
             <>
               <TotpCard t={t} reloadToken={reloadToken} onRefresh={() => setReloadToken(x => x + 1)} disabled={gating} />
               <SessionDaysCard t={t} disabled={gating} />
+              <ComputerNameCard t={t} disabled={gating} />
               <SigEnforceCard t={t} reloadToken={reloadToken} />
               {/* 网页一键配对已整体迁到连接页第三分段（2026-12-03 用户反馈：审批是
                   连接动作，不该藏在安全页）——申请卡随「连接 → 网页配对」走 */}
