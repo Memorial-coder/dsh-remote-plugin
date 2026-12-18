@@ -677,7 +677,9 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
               ? (ctlReady
                 ? t('statusReady')
                 : ctlBuilding
-                  ? t('statusTunnelStartingNow')
+                  ? (ctl.tunnelPending
+                    ? t('statusTunnelStartingNow')
+                    : t('statusTunnelStuck'))
                   : t('statusNoSecret'))
               : (retrying
                 ? t('statusTunnelBuilding')
@@ -902,8 +904,12 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
                       错误文案却让人「点一次开始控制」。把它做成一个可点的动作。
                       2026-12-03 收敛:杀软拦截疑似时只给「修复杀软拦截」(它内部会
                       接着就地修复/重建),不再并排三个主按钮让人不知道点哪个。 */}
-                  {showRebuild && !ctlBuilding && !avLikely && (
-                    <Button variant="primary" size="sm" disabled={gating} onClick={rebuildChain}>
+                  {/* C1(防呆排查 2026-12-18):建立中但无人自愈(tunnelPending=false,
+                      看门狗也缺席)时,错误文案让用户「点开始控制」而两个按钮都被藏起——
+                      现在该状态露出「重建隧道」;杀软疑似(avLikely)时保留重建作
+                      「修完仍失败」的退路,降为次要变体避免双主按钮打架。 */}
+                  {showRebuild && (!ctlBuilding || !ctl.tunnelPending) && (
+                    <Button variant={avLikely ? 'secondary' : 'primary'} size="sm" disabled={gating} onClick={rebuildChain}>
                       {busy === 'rebuild'
                         ? (<><span className="dshBrowserCtlSpinner" aria-hidden="true" /> {t('tunnelRebuilding')}</>)
                         : t('tunnelRebuild')}
