@@ -6719,6 +6719,7 @@ function verifyUpdateDownload(buf, release) {
 }
 async function fetchLatestRelease() {
   const siteOrigin = new URL(OFFICIAL_API_BASE).origin;
+  let officialWithoutSha = null;
   try {
     const j = await fetchJson(PLUGIN_VERSION_API, 5e3);
     const latest = String(j && j.version || "").trim();
@@ -6729,7 +6730,9 @@ async function fetchLatestRelease() {
       const zipSha256 = normalizeReleaseSha256(zip && (zip.sha256 || zip.digest));
       if (!du && zipSize) du = String(j.zips[0].url || "");
       if (du && du.startsWith("/")) du = siteOrigin + du;
-      return { latest, downloadUrl: du, notes: splitNotes(j && j.release_notes), source: "official-api", zipSize, zipSha256 };
+      const rel = { latest, downloadUrl: du, notes: splitNotes(j && j.release_notes), source: "official-api", zipSize, zipSha256 };
+      if (zipSha256) return rel;
+      officialWithoutSha = rel;
     }
   } catch {
   }
@@ -6745,7 +6748,7 @@ async function fetchLatestRelease() {
       const zip = assets.find((a) => PLUGIN_ZIP_RE.test(String(a && a.name || "")));
       if (zip) du = String(zip.browser_download_url || "");
       if (!du) du = GITHUB_RELEASES_PAGE;
-      return {
+      const rel = {
         latest,
         downloadUrl: du,
         notes: splitNotes(j && j.body),
@@ -6753,10 +6756,12 @@ async function fetchLatestRelease() {
         zipSize: zip ? Number(zip.size) || 0 : 0,
         zipSha256: normalizeReleaseSha256(zip && zip.digest)
       };
+      if (officialWithoutSha && cmpVersion(officialWithoutSha.latest, latest) > 0) return officialWithoutSha;
+      return rel;
     }
   } catch {
   }
-  return null;
+  return officialWithoutSha;
 }
 function isRuntimeArtifact(basename) {
   if (basename === "browserctl.py") return false;

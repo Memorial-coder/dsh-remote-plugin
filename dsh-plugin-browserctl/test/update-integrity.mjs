@@ -87,3 +87,66 @@ test('GitHub 资产 digest 进入 release 元数据', async () => {
     globalThis.fetch = original
   }
 })
+
+test('官网缺摘要时回退同版 GitHub digest，不提前返回', async () => {
+  const original = globalThis.fetch
+  let calls = 0
+  globalThis.fetch = async () => {
+    calls++
+    if (calls === 1) {
+      return {
+        ok: true,
+        json: async () => ({
+          version: '9.9.9', download_url: '/api/plugin/download/test.zip',
+          zips: [{ size: body.length, url: '/api/plugin/download/test.zip' }],
+        }),
+      }
+    }
+    return {
+      ok: true,
+      json: async () => ({
+        tag_name: 'v9.9.9', body: '',
+        assets: [{ name: 'dsh-remote-plugin-9.9.9.zip', browser_download_url: 'https://example.invalid/x.zip', size: body.length, digest: 'sha256:' + good }],
+      }),
+    }
+  }
+  try {
+    const rel = await fetchLatestRelease()
+    assert.equal(calls, 2)
+    assert.equal(rel.source, 'github')
+    assert.equal(rel.zipSha256, good)
+    assert.equal(rel.zipSize, body.length)
+  } finally {
+    globalThis.fetch = original
+  }
+})
+
+test('官网版本更高且缺摘要时不降级到旧 GitHub Release', async () => {
+  const original = globalThis.fetch
+  let calls = 0
+  globalThis.fetch = async () => {
+    calls++
+    if (calls === 1) {
+      return {
+        ok: true,
+        json: async () => ({ version: '10.0.0', download_url: '/new.zip', zips: [{ size: body.length }] }),
+      }
+    }
+    return {
+      ok: true,
+      json: async () => ({
+        tag_name: 'v9.9.9', body: '',
+        assets: [{ name: 'dsh-remote-plugin-9.9.9.zip', browser_download_url: 'https://example.invalid/old.zip', size: body.length, digest: 'sha256:' + good }],
+      }),
+    }
+  }
+  try {
+    const rel = await fetchLatestRelease()
+    assert.equal(rel.latest, '10.0.0')
+    assert.equal(rel.source, 'official-api')
+    assert.equal(rel.zipSha256, '')
+    assert.equal(verifyUpdateDownload(body, rel).ok, false)
+  } finally {
+    globalThis.fetch = original
+  }
+})

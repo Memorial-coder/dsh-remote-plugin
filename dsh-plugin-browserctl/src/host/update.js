@@ -94,6 +94,7 @@ function verifyUpdateDownload(buf, release) {
 // { latest, downloadUrl, notes, source },两条源都失败返回 null(调用方回 ok:false)。
 async function fetchLatestRelease() {
   const siteOrigin = new URL(OFFICIAL_API_BASE).origin
+  let officialWithoutSha = null
   // ① 官网自动同步接口:{version, download_url(相对), website_download_url, release_notes, zips[]}
   try {
     const j = await fetchJson(PLUGIN_VERSION_API, 5000)
@@ -105,7 +106,11 @@ async function fetchLatestRelease() {
       const zipSha256 = normalizeReleaseSha256(zip && (zip.sha256 || zip.digest))
       if (!du && zipSize) du = String(j.zips[0].url || '')
       if (du && du.startsWith('/')) du = siteOrigin + du
-      return { latest, downloadUrl: du, notes: splitNotes(j && j.release_notes), source: 'official-api', zipSize, zipSha256 }
+      const rel = { latest, downloadUrl: du, notes: splitNotes(j && j.release_notes), source: 'official-api', zipSize, zipSha256 }
+      // R-23 后官网旧元数据可能只有大小、没有摘要。不能在这里提前返回，
+      // 否则永远走不到带 digest 的 GitHub 资产，一键更新会在下载后稳定 422。
+      if (zipSha256) return rel
+      officialWithoutSha = rel
     }
   } catch {}
   // ② GitHub API:{tag_name, html_url, body, assets[]};优先取 zip 资产直链,退回 releases 页
@@ -121,12 +126,16 @@ async function fetchLatestRelease() {
       const zip = assets.find((a) => PLUGIN_ZIP_RE.test(String((a && a.name) || '')))
       if (zip) du = String(zip.browser_download_url || '')
       if (!du) du = GITHUB_RELEASES_PAGE
-      return { latest, downloadUrl: du, notes: splitNotes(j && j.body), source: 'github',
-               zipSize: zip ? Number(zip.size) || 0 : 0,
-               zipSha256: normalizeReleaseSha256(zip && zip.digest) }
+      const rel = { latest, downloadUrl: du, notes: splitNotes(j && j.body), source: 'github',
+                    zipSize: zip ? Number(zip.size) || 0 : 0,
+                    zipSha256: normalizeReleaseSha256(zip && zip.digest) }
+      // 官网若已经更新到更高版本，不能用较旧 GitHub Release 顶替；此时保留官网
+      // 元数据并交由 verifyUpdateDownload fail-closed，提示更新源补齐摘要。
+      if (officialWithoutSha && cmpVersion(officialWithoutSha.latest, latest) > 0) return officialWithoutSha
+      return rel
     }
   } catch {}
-  return null
+  return officialWithoutSha
 }
 
 // ---- 一键自更新(2026-11-23):仅限「本地目录」(解压/link)安装形态 --------------------
