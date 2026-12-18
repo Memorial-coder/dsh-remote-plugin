@@ -14,6 +14,7 @@ import { CtlIcon } from './client/icons.jsx'
 import { Button } from './client/ui.jsx'
 import { BrowserCtlOverlay } from './client/overlay.jsx'
 import { installSwipeSidebars } from './client/swipe-sidebars.js'
+import { LocalPreviewTab } from './client/local-preview-tab.jsx'
 // 面板文案统一走 locale/{zh,en}.json 的 panel 段（不再内联在本文件）：
 // 这两份 JSON 由 esbuild 构建期内联进 lib/client.js，运行时无额外请求。
 import LOCALE_ZH from '../locale/zh.json'
@@ -44,13 +45,57 @@ function BrowserCtlButton({ wide, useStore, actions, t }) {
 }
 
 
-export const inject = ['slots', 'locale', 'uiWorkspace']
+export const inject = ['slots', 'locale', 'uiWorkspace', 'sidebarRight', 'sidebarRightTabs']
 
 export function apply(ctx) {
   // C7 推送深链：面板（含手机远控页）加载后消费 #dshremote-open=<sessionId>，
   // 用官方 UI 导航服务切到对应会话（找不到/异常静默，不影响面板）。
   ctx.effect(() => consumeOpenSessionHash((sid) => ctx.uiWorkspace.openSession(sid)),
     'browserctl: push deep-link open session')
+  ctx.effect(() => {
+    const pending = new Map()
+    let timer = null
+    const openNow = (url) => {
+      if (!ctx.sidebarRight || typeof ctx.sidebarRight.openTab !== 'function') return 'unsupported'
+      try {
+        ctx.sidebarRight.openTab(previewKind, { params: { url } })
+        return 'opened'
+      } catch (e) {
+        return String(e && e.message || e).includes('no session surface is mounted') ? 'pending' : 'failed'
+      }
+    }
+    const flush = () => {
+      for (const [url, since] of pending) {
+        const result = openNow(url)
+        if (result !== 'pending' || Date.now() - since > 30000) pending.delete(url)
+      }
+      if (!pending.size && timer !== null) {
+        clearInterval(timer)
+        timer = null
+      }
+    }
+    const openLocalPreview = (url) => {
+      const target = String(url || '')
+      const result = openNow(target)
+      if (result === 'opened') return true
+      if (result === 'pending') {
+        pending.set(target, pending.get(target) || Date.now())
+        if (timer === null) timer = setInterval(flush, 100)
+        return true
+      }
+      return false
+    }
+    const previous = window.__bcOpenLocalPreview
+    window.__bcOpenLocalPreview = openLocalPreview
+    return () => {
+      if (timer !== null) clearInterval(timer)
+      pending.clear()
+      if (window.__bcOpenLocalPreview === openLocalPreview) {
+        if (previous) window.__bcOpenLocalPreview = previous
+        else delete window.__bcOpenLocalPreview
+      }
+    }
+  }, 'browserctl: local preview sidebar tabs')
   const view = defineStore({
     init: () => ({ open: false }),
     actions: {
@@ -64,6 +109,19 @@ export function apply(ctx) {
   }), 'browserctl: dictionaries')
   ctx.effect(() => installStyles(), 'browserctl: styles')
   ctx.effect(() => installSwipeSidebars(ctx), 'browserctl: swipe sidebars')
+  const previewKind = NS + '-local-preview'
+  ctx.effect(() => ctx.sidebarRightTabs && typeof ctx.sidebarRightTabs.register === 'function'
+    && ctx.sidebarRightTabs.register({
+    id: previewKind,
+    kind: previewKind,
+    multiple: true,
+    keepMounted: true,
+    priority: 'extension',
+    title: () => '本机预览',
+  }), 'browserctl: local preview tab type')
+  ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register({
+    name: 'sidebar.right.pane.tab', key: previewKind, locale: NS,
+  }, LocalPreviewTab)), 'browserctl: local preview body')
   ctx.slots.inject('sidebar.footer.action', () => ctx.slots.register({
     name: 'sidebar.footer.action',
     id: 'browserctl',

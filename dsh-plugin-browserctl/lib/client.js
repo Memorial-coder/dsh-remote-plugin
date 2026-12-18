@@ -6764,6 +6764,28 @@ function installSwipeSidebars(ctx) {
   };
 }
 
+// src/client/local-preview-tab.jsx
+var import_react20 = require("react");
+var import_jsx_runtime20 = require("react/jsx-runtime");
+function LocalPreviewTab({ useTabInfo }) {
+  const { tab } = useTabInfo();
+  const url = String(tab.navigation && tab.navigation.params && tab.navigation.params.url || "");
+  const frame = (0, import_react20.useRef)(null);
+  (0, import_react20.useEffect)(() => {
+    if (frame.current && url && frame.current.src !== url) frame.current.src = url;
+  }, [url]);
+  return /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("div", { style: { position: "absolute", inset: 0, display: "flex", flexDirection: "column", minWidth: 0, minHeight: 0, background: "var(--dsw-alias-bg-primary,#151517)" }, children: /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
+    "iframe",
+    {
+      ref: frame,
+      src: url,
+      title: "\u672C\u673A\u9884\u89C8",
+      sandbox: "allow-scripts allow-forms allow-same-origin allow-popups allow-popups-to-escape-sandbox",
+      style: { display: "block", width: "100%", height: "100%", flex: "1 1 auto", minHeight: 0, border: 0, background: "transparent" }
+    }
+  ) });
+}
+
 // locale/zh.json
 var zh_default = {
   meta: {
@@ -7663,10 +7685,10 @@ var en_default = {
 };
 
 // src/client.jsx
-var import_jsx_runtime20 = require("react/jsx-runtime");
+var import_jsx_runtime21 = require("react/jsx-runtime");
 function BrowserCtlButton({ wide, useStore, actions, t }) {
   const open = useStore((state) => state.open);
-  return /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(import_dsh_client_ui_primitives6.Tooltip, { label: t("tab"), delayMs: 500, disabled: wide, children: /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
+  return /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(import_dsh_client_ui_primitives6.Tooltip, { label: t("tab"), delayMs: 500, disabled: wide, children: /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
     Button,
     {
       variant: "ghost",
@@ -7675,7 +7697,7 @@ function BrowserCtlButton({ wide, useStore, actions, t }) {
       "aria-label": t("tab"),
       "aria-haspopup": "dialog",
       "aria-expanded": open,
-      icon: /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(CtlIcon, { size: wide ? 16 : 18 }),
+      icon: /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(CtlIcon, { size: wide ? 16 : 18 }),
       onClick: () => {
         fetch(API_P + "/browserctl/api/ensure", { cache: "no-store" }).catch(() => {
         });
@@ -7685,12 +7707,56 @@ function BrowserCtlButton({ wide, useStore, actions, t }) {
     }
   ) });
 }
-var inject = ["slots", "locale", "uiWorkspace"];
+var inject = ["slots", "locale", "uiWorkspace", "sidebarRight", "sidebarRightTabs"];
 function apply(ctx) {
   ctx.effect(
     () => consumeOpenSessionHash((sid) => ctx.uiWorkspace.openSession(sid)),
     "browserctl: push deep-link open session"
   );
+  ctx.effect(() => {
+    const pending = /* @__PURE__ */ new Map();
+    let timer = null;
+    const openNow = (url) => {
+      if (!ctx.sidebarRight || typeof ctx.sidebarRight.openTab !== "function") return "unsupported";
+      try {
+        ctx.sidebarRight.openTab(previewKind, { params: { url } });
+        return "opened";
+      } catch (e) {
+        return String(e && e.message || e).includes("no session surface is mounted") ? "pending" : "failed";
+      }
+    };
+    const flush = () => {
+      for (const [url, since] of pending) {
+        const result = openNow(url);
+        if (result !== "pending" || Date.now() - since > 3e4) pending.delete(url);
+      }
+      if (!pending.size && timer !== null) {
+        clearInterval(timer);
+        timer = null;
+      }
+    };
+    const openLocalPreview = (url) => {
+      const target = String(url || "");
+      const result = openNow(target);
+      if (result === "opened") return true;
+      if (result === "pending") {
+        pending.set(target, pending.get(target) || Date.now());
+        if (timer === null) timer = setInterval(flush, 100);
+        return true;
+      }
+      return false;
+    };
+    const previous = window.__bcOpenLocalPreview;
+    window.__bcOpenLocalPreview = openLocalPreview;
+    return () => {
+      if (timer !== null) clearInterval(timer);
+      pending.clear();
+      if (window.__bcOpenLocalPreview === openLocalPreview) {
+        if (previous) window.__bcOpenLocalPreview = previous;
+        else delete window.__bcOpenLocalPreview;
+      }
+    };
+  }, "browserctl: local preview sidebar tabs");
   const view = (0, import_dsh_client_store.defineStore)({
     init: () => ({ open: false }),
     actions: {
@@ -7708,6 +7774,20 @@ function apply(ctx) {
   }), "browserctl: dictionaries");
   ctx.effect(() => installStyles(), "browserctl: styles");
   ctx.effect(() => installSwipeSidebars(ctx), "browserctl: swipe sidebars");
+  const previewKind = NS + "-local-preview";
+  ctx.effect(() => ctx.sidebarRightTabs && typeof ctx.sidebarRightTabs.register === "function" && ctx.sidebarRightTabs.register({
+    id: previewKind,
+    kind: previewKind,
+    multiple: true,
+    keepMounted: true,
+    priority: "extension",
+    title: () => "\u672C\u673A\u9884\u89C8"
+  }), "browserctl: local preview tab type");
+  ctx.effect(() => ctx.slots.inject("sidebar.right.pane.tab", () => ctx.slots.register({
+    name: "sidebar.right.pane.tab",
+    key: previewKind,
+    locale: NS
+  }, LocalPreviewTab)), "browserctl: local preview body");
   ctx.slots.inject("sidebar.footer.action", () => ctx.slots.register({
     name: "sidebar.footer.action",
     id: "browserctl",

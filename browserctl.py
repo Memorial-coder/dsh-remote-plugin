@@ -3847,12 +3847,24 @@ _REMOTE_URL_ADAPTER_JS = r"""
     if (!anchor) return;
     var before = anchor.getAttribute("href");
     var after = rewrite(before, true);
+    if (after !== before && typeof window.__bcOpenLocalPreview === "function") {
+      if (window.__bcOpenLocalPreview(after)) {
+        // 右侧 Browser tab 承载预览，聊天主文档与远端会话状态完全不导航。
+        event.preventDefault();
+        if (event.stopImmediatePropagation) event.stopImmediatePropagation();
+        else event.stopPropagation();
+        return;
+      }
+    }
     if (after !== before) anchor.setAttribute("href", after);
   }, true);
   var open = window.open;
   if (open) {
     window.open = function (url) {
-      arguments[0] = rewrite(url, userGesture());
+      var mapped = rewrite(url, userGesture());
+      if (mapped !== url && userGesture() && typeof window.__bcOpenLocalPreview === "function"
+          && window.__bcOpenLocalPreview(mapped)) return null;
+      arguments[0] = mapped;
       return open.apply(this, arguments);
     };
   }
