@@ -18,6 +18,7 @@ import { SessionDaysCard } from './cards/session.jsx'
 import { SigEnforceCard } from './cards/sig-enforce.jsx'
 import { WebpairBody } from './cards/webpair.jsx'
 import { SysinfoCard } from './cards/sysinfo.jsx'
+import { LocalPortsCard } from './cards/localports.jsx'
 import { PushCard } from './cards/push.jsx'
 import { UpdateApplyButton } from './cards/update.jsx'
 import { AboutPanel, LegalDialog } from './cards/about.jsx'
@@ -1017,6 +1018,7 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
               <TotpCard t={t} reloadToken={reloadToken} onRefresh={() => setReloadToken(x => x + 1)} disabled={gating} />
               <SessionDaysCard t={t} disabled={gating} />
               <SigEnforceCard t={t} reloadToken={reloadToken} />
+              <LocalPortsCard t={t} />
               {/* 网页一键配对已整体迁到连接页第三分段（2026-12-03 用户反馈：审批是
                   连接动作，不该藏在安全页）——申请卡随「连接 → 网页配对」走 */}
             </>
@@ -1133,7 +1135,7 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
           t={t}
           title={t('pluginUpdTitle').replace('{v}', String(updateInfo.latest))}
           onClose={() => setUpdPromptClosed(String(updateInfo.latest))}
-          overlayClassName="dshBrowserCtlLoginPrompt"
+          overlayClassName="dshBrowserCtlUpdPrompt"
           z={MODAL_Z_PROMPT}
         >
             <div className="dshBrowserCtlLoginPromptBody">
@@ -1145,7 +1147,7 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
                   {pluginUpdNotes.map((n, i) => <li key={i}>{n}</li>)}
                 </ul>
               )}
-              <div className="dshBrowserCtlLoginPromptActions">
+              <div className="dshBrowserCtlLoginPromptActions dshBrowserCtlUpdActions">
                 <Tooltip label={t('updateIgnoreTip')}>
                   <Button
                     variant="secondary"
