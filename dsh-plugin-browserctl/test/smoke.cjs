@@ -64,6 +64,9 @@ function walk(node, out, depth) {
     if (typeof t === 'function') { walk(t(node.props), out, depth + 1); return }
     if (t === FRAGMENT) { walk(node.props.children, out, depth + 1); return }
     out.tags[t] = (out.tags[t] || 0) + 1
+    for (const c of String((node.props && node.props.className) || '').split(/\s+/)) {
+      if (c) (out.classes || (out.classes = new Set())).add(c)
+    }
     walk(node.props && node.props.children, out, depth + 1)
     return
   }
@@ -171,6 +174,27 @@ for (const tabId of TABS) {
     failures++
     console.log(`  ❌ ${tabId.padEnd(8)} 渲染失败: ${e.message}`)
   }
+}
+
+// 新版本提示必须走独立布局类,不能退回会挤压三按钮的登录提示框。
+HOOK_OVERRIDE = { 18: {
+  ok: true, current: '1.1.13', latest: '1.1.14', hasUpdate: true,
+  notes: ['布局回归'], install: { form: 'local' }, downloadUrl: 'https://example.com/update.zip',
+} }
+hookIdx = 0
+const updateOut = { tags: {}, text: '', classes: new Set() }
+try {
+  walk(makeElement(Overlay, props), updateOut, 0)
+  for (const cls of ['dshBrowserCtlUpdPrompt', 'dshBrowserCtlUpdActions', 'dshBrowserCtlUpdateApplyWrap']) {
+    if (!updateOut.classes.has(cls)) throw new Error('更新弹窗缺少布局类 ' + cls)
+  }
+  if (!updateOut.text.includes('忽略此版本') || !updateOut.text.includes('下载新版本') || !updateOut.text.includes('一键更新到')) {
+    throw new Error('更新弹窗三枚按钮未完整渲染')
+  }
+  console.log('  ✅ update  三按钮与独立布局类渲染成功')
+} catch (e) {
+  failures++
+  console.log('  ❌ update  渲染失败: ' + e.message)
 }
 
 HOOK_OVERRIDE = {}
