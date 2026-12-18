@@ -3463,6 +3463,17 @@ _REMOTE_URL_ADAPTER_JS = r"""
   function validPanelBase(value) {
     return /^\/(?:[^/]+\/)?p\/[^/]+\/$/.test(value) ? value : "";
   }
+  function localUrl(url, port, base) {
+    var target = new URL(location.origin);
+    target.pathname = base + "browserctl-gate/local/" + port + url.pathname;
+    target.search = url.search;
+    target.hash = url.hash;
+    target.searchParams.set("__bc_panel", base);
+    return target.href;
+  }
+  function userGesture() {
+    try { return !!(navigator.userActivation && navigator.userActivation.isActive); } catch (e) { return false; }
+  }
   function rewrite(value, navigation) {
     var raw = text(value);
     if (!raw || /^(?:data|blob|javascript|mailto|tel):/i.test(raw)) return value;
@@ -3472,8 +3483,11 @@ _REMOTE_URL_ADAPTER_JS = r"""
     if (!base) return value;
 
     if (loopback(url.hostname)) {
-      // 本机端口必须经电脑端授权后单独开放；URL 兼容层不替页面静默增权。
-      return value;
+      // 只把显式导航送到闸机检查授权；fetch/XHR/img/WS 不获得回环代理能力。
+      if (!navigation || url.protocol !== "http:") return value;
+      var port = url.port || "80";
+      if (!/^[0-9]{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535) return value;
+      return localUrl(url, String(Number(port)), base);
     }
     var sameOrigin = url.origin === location.origin
       || ((url.protocol === "ws:" || url.protocol === "wss:") && url.host === location.host);
@@ -3601,7 +3615,7 @@ _REMOTE_URL_ADAPTER_JS = r"""
   var open = window.open;
   if (open) {
     window.open = function (url) {
-      arguments[0] = rewrite(url, false);
+      arguments[0] = rewrite(url, userGesture());
       return open.apply(this, arguments);
     };
   }
@@ -3639,6 +3653,19 @@ _REMOTE_URL_ADAPTER_JS = r"""
       });
     }).observe(document.documentElement, { childList: true, subtree: true });
   } catch (e) {}
+  if (localBase()) {
+    // 本机预览只在当前端口命名空间运行，不能注册 SW 接管整个面板作用域。
+    try {
+      if (navigator.serviceWorker) {
+        navigator.serviceWorker.register = function () {
+          return Promise.reject(new Error("Service Worker is disabled in local preview"));
+        };
+        navigator.serviceWorker.getRegistrations().then(function (items) {
+          items.forEach(function (item) { item.unregister(); });
+        }).catch(function () {});
+      }
+    } catch (e) {}
+  }
   try {
     var upload = window.__DSH_FILE_UPLOAD__;
     if (upload && typeof upload.fetch === "function") {
@@ -4138,6 +4165,427 @@ def resolve_dsh():
         # DSH 重启/换端口:旧 keep-alive 连接全部作废,防止跨代复用
         _upstream_drop_all()
     return port
+
+
+# ---- 经本机管理员授权的回环 HTTP 只读预览 ----
+# 独立命名空间：本块由 build_gate.py 拼入单文件，不作为模块 import。
+# 授权只存端口，不接受任意主机/URL；未授权端口在任何上游连接之前拒绝。
+
+import posixpath as _lp_posixpath
+from html import escape as _lp_escape
+from html.parser import HTMLParser as _LocalHTMLParser
+from urllib.parse import urljoin as _lp_urljoin
+from urllib.parse import urlsplit as _lp_urlsplit
+from urllib.parse import urlunsplit as _lp_urlunsplit
+
+LOCAL_PORT_MAX_GRANTS = 32
+LOCAL_PORT_MAX_PATH_BYTES = 8192
+LOCAL_PORT_MAX_TEXT_BYTES = 8 * 1024 * 1024
+LOCAL_PORT_MAX_BODY_BYTES = 64 * 1024 * 1024
+LOCAL_PORT_TIMEOUT = 15
+LOCAL_PORT_MAX_CONCURRENT = 6
+
+_local_port_lock = threading.Lock()
+_local_port_active = 0
+
+_LOCAL_PORT_URL_ATTRS = frozenset(("src", "href", "poster", "data", "action", "formaction"))
+_LOCAL_PORT_SRCSET_ATTRS = frozenset(("srcset", "imagesrcset"))
+_LOCAL_PORT_SKIP_SCHEMES = frozenset((
+    "data", "blob", "javascript", "mailto", "tel", "about", "cid", "sms",
+))
+_LOCAL_PORT_REQUEST_HEADERS = frozenset((
+    "accept", "accept-language", "cache-control", "pragma", "range", "if-range",
+    "if-modified-since", "if-none-match", "if-unmodified-since", "user-agent",
+))
+_LOCAL_PORT_HOP_HEADERS = frozenset((
+    "connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te",
+    "trailer", "transfer-encoding", "upgrade", "content-length", "content-encoding",
+    "set-cookie", "date", "server", "x-powered-by", "x-aspnet-version",
+    "x-aspnetmvc-version",
+))
+
+_LOCAL_PORT_NO_SW_TAG = b"""<script>(function(){
+  if (!navigator.serviceWorker) return;
+  navigator.serviceWorker.register = function () {
+    return Promise.reject(new Error("Service Worker is disabled in local preview"));
+  };
+})();</script>"""
+
+
+def _local_port_number(value):
+    """只接受十进制 1..65535；拒绝负号、空白、进制前缀与夹杂字符。"""
+    if isinstance(value, bool):
+        return None
+    raw = str(value or "")
+    if not re.fullmatch(r"[0-9]{1,5}", raw):
+        return None
+    try:
+        port = int(raw, 10)
+    except (TypeError, ValueError):
+        return None
+    return port if 1 <= port <= 65535 else None
+
+
+def _local_port_reserved(port, dsh_port=None):
+    """当前闸机与 DSH 永不进入代理，防递归及绕过主面板鉴权。"""
+    port = _local_port_number(port)
+    if port is None or port == int(FWD_PORT):
+        return True
+    if dsh_port is None:
+        try:
+            dsh_port = resolve_dsh()
+        except BaseException:
+            # 无法证明目标不是 DSH 时 fail-closed。
+            return True
+    try:
+        return dsh_port is not None and port == int(dsh_port)
+    except (TypeError, ValueError):
+        return True
+
+
+def _local_port_grants(st=None):
+    """读取并消毒 settings.local_port_grants；只认 mode=read 的显式授权。"""
+    if st is None:
+        st = gate_state()
+    try:
+        settings = st.get("settings") if isinstance(st, dict) else {}
+        raw = settings.get("local_port_grants") if isinstance(settings, dict) else {}
+        if not isinstance(raw, dict):
+            return {}
+        out = {}
+        for key, value in raw.items():
+            port = _local_port_number(key)
+            if port is None or not isinstance(value, dict) or value.get("mode") != "read":
+                continue
+            created = value.get("created")
+            if isinstance(created, bool) or not isinstance(created, (int, float)):
+                continue
+            if not (created > 0):
+                continue
+            out[str(port)] = {"mode": "read", "created": float(created)}
+        return out
+    except Exception:
+        return {}
+
+
+def _local_port_authorized(port, st=None):
+    """先查授权，再做保留端口校验；调用方必须在此通过后才允许连上游。"""
+    number = _local_port_number(port)
+    if number is None or str(number) not in _local_port_grants(st):
+        return False
+    return not _local_port_reserved(number)
+
+
+def _local_port_public_grants(st=None):
+    rows = []
+    for key, value in _local_port_grants(st).items():
+        rows.append({"port": int(key), "mode": "read", "created": value["created"]})
+    rows.sort(key=lambda row: row["port"])
+    return rows
+
+
+def _local_port_set_grant(port, enabled):
+    """本机管理员增删授权。函数本身不鉴权，鉴权与 CSRF 在 handler/router。"""
+    number = _local_port_number(port)
+    if number is None:
+        raise ValueError("端口必须是 1-65535 的十进制数字")
+    enabled = bool(enabled)
+    if enabled and _local_port_reserved(number):
+        raise ValueError("闸机与 DSH 自身端口不允许代理")
+    current = _local_port_grants()
+    if enabled and str(number) not in current and len(current) >= LOCAL_PORT_MAX_GRANTS:
+        raise ValueError("最多授权 %d 个本机端口" % LOCAL_PORT_MAX_GRANTS)
+
+    def mutate(st):
+        settings = dict(st.get("settings") or {})
+        grants = _local_port_grants(st)
+        if enabled:
+            grants[str(number)] = {"mode": "read", "created": time.time()}
+        else:
+            grants.pop(str(number), None)
+        settings["local_port_grants"] = grants
+        st["settings"] = settings
+        return st
+
+    update_state(mutate)
+    return _local_port_public_grants()
+
+
+def _local_port_upstream_target(upstream_path):
+    """校验回源 origin-form path+query，拒绝 absolute-form、反斜杠和控制字符。"""
+    if not isinstance(upstream_path, str):
+        raise ValueError("invalid upstream path")
+    if not upstream_path:
+        upstream_path = "/"
+    if len(upstream_path.encode("utf-8", "surrogatepass")) > LOCAL_PORT_MAX_PATH_BYTES:
+        raise ValueError("upstream path too long")
+    if not upstream_path.startswith("/") or upstream_path.startswith("//"):
+        raise ValueError("upstream path must be origin-form")
+    if "\\" in upstream_path or "#" in upstream_path:
+        raise ValueError("invalid upstream path")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in upstream_path):
+        raise ValueError("control character in upstream path")
+    parts = _lp_urlsplit(upstream_path)
+    if parts.scheme or parts.netloc or parts.fragment:
+        raise ValueError("invalid upstream target")
+    return upstream_path
+
+
+def _local_port_loopback_origin(parts, port):
+    if (parts.hostname or "").lower() not in ("127.0.0.1", "localhost", "::1", "[::1]"):
+        return False
+    try:
+        actual = parts.port or (443 if parts.scheme.lower() == "https" else 80)
+    except ValueError:
+        return False
+    return actual == int(port)
+
+
+def _local_port_rebase_url(value, document_path, port):
+    """按上游文档目录解析 URL，再输出相对地址，天然留在当前代理前缀内。
+
+    外域 URL 原样保留；指向当前回环端口的绝对 URL 也归一到代理内。其它端口不做
+    隐式转发，后续顶层导航若需访问必须重新过该端口的授权。
+    """
+    raw = str(value or "").strip()
+    if not raw:
+        return raw
+    try:
+        parts = _lp_urlsplit(raw)
+    except ValueError:
+        return raw
+    if parts.scheme and parts.scheme.lower() in _LOCAL_PORT_SKIP_SCHEMES:
+        return raw
+    dummy_base = "http://127.0.0.1:%d%s" % (
+        int(port), document_path if str(document_path).startswith("/") else "/" + str(document_path))
+    if parts.scheme or parts.netloc:
+        probe = parts
+        if not parts.scheme:
+            probe = _lp_urlsplit("http:" + raw)
+        if probe.scheme.lower() != "http" or not _local_port_loopback_origin(probe, port):
+            return raw
+        if probe.username is not None or probe.password is not None:
+            return raw
+        target = probe
+    else:
+        try:
+            target = _lp_urlsplit(_lp_urljoin(dummy_base, raw))
+        except ValueError:
+            return raw
+    target_path = target.path or "/"
+    current_dir = _lp_posixpath.dirname(_lp_urlsplit(dummy_base).path) or "/"
+    relative = _lp_posixpath.relpath(target_path, current_dir)
+    return _lp_urlunsplit(("", "", relative, target.query, target.fragment))
+
+
+def _local_port_rewrite_srcset(value, document_path, port):
+    out = []
+    for candidate in str(value or "").split(","):
+        stripped = candidate.strip()
+        if not stripped:
+            continue
+        fields = stripped.split(None, 1)
+        url = _local_port_rebase_url(fields[0], document_path, port)
+        out.append(url + ((" " + fields[1]) if len(fields) > 1 else ""))
+    return ", ".join(out)
+
+
+def _local_port_rewrite_meta_refresh(value, document_path, port):
+    def repl(match):
+        return (match.group(1) + match.group(2)
+                + _local_port_rebase_url(match.group(3).strip(), document_path, port)
+                + match.group(2))
+    return re.sub(r"(?i)(url\s*=\s*)(['\"]?)([^;'\"]+)", repl, str(value or ""))
+
+
+def _local_port_rewrite_css(css, document_path, port):
+    """只处理 CSS url() 与 @import 字符串；data/blob/外域 URL 不变。"""
+    def url_repl(match):
+        quote = match.group(1) or ""
+        return "url(" + quote + _local_port_rebase_url(
+            match.group(2).strip(), document_path, port) + quote + ")"
+
+    text = re.sub(r"(?i)url\(\s*(['\"]?)([^)'\"]+?)\1\s*\)", url_repl, str(css or ""))
+
+    def import_repl(match):
+        return (match.group(1) + match.group(2)
+                + _local_port_rebase_url(match.group(3), document_path, port)
+                + match.group(2))
+    return re.sub(r"(?i)(@import\s+)(['\"])([^'\"]+)\2", import_repl, text)
+
+
+class _LocalPortHTMLRewriter(_LocalHTMLParser):
+    """按 HTML 标签/属性重写，不对 script、注释或整篇文本做盲目替换。"""
+
+    def __init__(self, document_path, port, adapter_tag=b""):
+        super().__init__(convert_charrefs=False)
+        self.document_path = document_path
+        self.port = int(port)
+        self.adapter_tag = adapter_tag or b""
+        self.parts = []
+        self.injected = False
+        self.style_depth = 0
+
+    def _attrs(self, tag, attrs):
+        out = []
+        meta_refresh = tag.lower() == "meta" and any(
+            (name or "").lower() == "http-equiv" and (value or "").strip().lower() == "refresh"
+            for name, value in attrs)
+        for name, value in attrs:
+            key = (name or "").lower()
+            if key == "srcdoc":
+                # srcdoc 会建立另一份文档上下文；首版不执行嵌套 srcdoc。
+                continue
+            if value is None:
+                out.append((name, None))
+                continue
+            if tag.lower() == "base" and key == "href":
+                value = "./"
+            elif key in _LOCAL_PORT_URL_ATTRS:
+                value = _local_port_rebase_url(value, self.document_path, self.port)
+            elif key in _LOCAL_PORT_SRCSET_ATTRS:
+                value = _local_port_rewrite_srcset(value, self.document_path, self.port)
+            elif key == "style":
+                value = _local_port_rewrite_css(value, self.document_path, self.port)
+            elif key == "content" and meta_refresh:
+                value = _local_port_rewrite_meta_refresh(value, self.document_path, self.port)
+            out.append((name, value))
+        return out
+
+    def _render_attrs(self, attrs):
+        chunks = []
+        for name, value in attrs:
+            if value is None:
+                chunks.append(" " + (name or ""))
+            else:
+                chunks.append(' %s="%s"' % (name or "", _lp_escape(str(value), quote=True)))
+        return "".join(chunks)
+
+    def _maybe_inject(self):
+        if not self.injected:
+            tag = self.adapter_tag + _LOCAL_PORT_NO_SW_TAG
+            self.parts.append(tag.decode("utf-8") if isinstance(tag, bytes) else str(tag))
+            self.injected = True
+
+    def handle_starttag(self, tag, attrs):
+        self.parts.append("<" + tag + self._render_attrs(self._attrs(tag, attrs)) + ">")
+        if tag.lower() == "head":
+            self._maybe_inject()
+        elif tag.lower() == "style":
+            self.style_depth += 1
+
+    def handle_startendtag(self, tag, attrs):
+        self.parts.append("<" + tag + self._render_attrs(self._attrs(tag, attrs)) + "/>")
+
+    def handle_endtag(self, tag):
+        self.parts.append("</" + tag + ">")
+        if tag.lower() == "style":
+            self.style_depth = max(0, self.style_depth - 1)
+
+    def handle_data(self, data):
+        if self.style_depth:
+            self.parts.append(_local_port_rewrite_css(data, self.document_path, self.port))
+        else:
+            self.parts.append(data)
+
+    def handle_entityref(self, name):
+        self.parts.append("&" + name + ";")
+
+    def handle_charref(self, name):
+        self.parts.append("&#" + name + ";")
+
+    def handle_comment(self, data):
+        self.parts.append("<!--" + data + "-->")
+
+    def handle_decl(self, decl):
+        self.parts.append("<!" + decl + ">")
+
+    def handle_pi(self, data):
+        self.parts.append("<?" + data + ">")
+
+    def unknown_decl(self, data):
+        self.parts.append("<![" + data + "]>")
+
+    def result(self):
+        if not self.injected:
+            tag = self.adapter_tag + _LOCAL_PORT_NO_SW_TAG
+            self.parts.insert(0, tag.decode("utf-8") if isinstance(tag, bytes) else str(tag))
+            self.injected = True
+        return "".join(self.parts)
+
+
+def _local_port_rewrite_html(body, document_path, port, adapter_tag=b""):
+    parser = _LocalPortHTMLRewriter(document_path, port, adapter_tag)
+    if isinstance(body, bytes):
+        text = body.decode("utf-8", "replace")
+    else:
+        text = str(body or "")
+    parser.feed(text)
+    parser.close()
+    return parser.result().encode("utf-8")
+
+
+def _local_port_rewrite_location(location, document_path, port):
+    """不自动跟随重定向；只把目标重写成代理内相对 Location。"""
+    return _local_port_rebase_url(location, document_path, port)
+
+
+def _local_port_response_headers(headers, document_path, port):
+    """过滤敏感/逐跳头，保留上游状态语义；Location 独立重写。"""
+    out = []
+    for name, value in headers or []:
+        key = (name or "").lower()
+        if key in _LOCAL_PORT_HOP_HEADERS:
+            continue
+        if key.startswith("access-control-"):
+            continue
+        if key == "location":
+            value = _local_port_rewrite_location(value, document_path, port)
+        elif key in ("cookie", "authorization", "proxy-authorization") or key.startswith("x-bc-"):
+            continue
+        out.append((name, value))
+    return out
+
+
+def _local_port_request_headers(headers, port):
+    """只转发静态读取需要的白名单头；所有会话/签名/转发头一律剥离。"""
+    out = {}
+    items = headers.items() if hasattr(headers, "items") else (headers or [])
+    for name, value in items:
+        key = (name or "").lower()
+        if key in _LOCAL_PORT_REQUEST_HEADERS:
+            out[name] = value
+    out["Host"] = "127.0.0.1:%d" % int(port)
+    out["Accept-Encoding"] = "identity"
+    out["Connection"] = "close"
+    return out
+
+
+def _local_port_read_body(response, limit):
+    """有界读取；HEAD 不读正文。超限时调用方必须关闭上游连接。"""
+    if response is None:
+        return b""
+    remaining = int(limit) + 1
+    chunks = []
+    while remaining > 0:
+        chunk = response.read(min(262144, remaining))
+        if not chunk:
+            break
+        chunks.append(chunk)
+        remaining -= len(chunk)
+    body = b"".join(chunks)
+    if len(body) > int(limit):
+        raise ValueError("local response body exceeds limit")
+    return body
+
+
+def _local_port_text_type(content_type):
+    value = (content_type or "").lower()
+    if "text/html" in value:
+        return "html"
+    if "text/css" in value:
+        return "css"
+    return ""
 
 
 # ---- TOTP (RFC 6238, SHA1/30s/6位, ±1 窗口) ----
@@ -11256,6 +11704,162 @@ class GateHandler(BaseHTTPRequestHandler):
             # 上游连接:响应体已完整消费才能回池;客户端中途断开(未排干)一律关闭
             _upstream_release(port, conn, reusable=not streaming or stream_drained)
 
+    # ---- 本机管理员授权的回环 HTTP 只读预览 ----
+
+    def _gate_local_fail(self, code, message, kind):
+        self._send_json(code, {"ok": False, "error": message}, headers=[
+            ("Cache-Control", "no-store"),
+            ("X-Gate-Local", "1"),
+            ("X-Gate-Local-Error", kind),
+        ])
+
+    def _gate_local_acquire(self):
+        global _local_port_active
+        with _local_port_lock:
+            if _local_port_active >= LOCAL_PORT_MAX_CONCURRENT:
+                return False
+            _local_port_active += 1
+            return True
+
+    def _gate_local_release(self):
+        global _local_port_active
+        with _local_port_lock:
+            _local_port_active = max(0, _local_port_active - 1)
+
+    def _gate_local_ports_admin(self):
+        """GET 列表；POST ?port=N&enabled=1|0 增删。写操作 CSRF 由路由层把关。"""
+        if not self._is_admin_call():
+            self._gate_local_fail(403, "仅限本机管理员管理本机端口预览", "auth")
+            return
+        if self.command == "GET":
+            self._send_json(200, {"ok": True, "grants": _local_port_public_grants()}, headers=[
+                ("Cache-Control", "no-store"), ("X-Gate-Local", "1")])
+            return
+        if self.command != "POST":
+            self._gate_local_fail(405, "仅支持 GET/POST", "denied")
+            return
+        from urllib.parse import parse_qs, urlsplit
+        try:
+            q = parse_qs(urlsplit(self.path).query)
+            port = (q.get("port") or [""])[0]
+            enabled = (q.get("enabled") or [""])[0]
+            if enabled not in ("0", "1"):
+                raise ValueError("enabled 必须为 0 或 1")
+            grants = _local_port_set_grant(port, enabled == "1")
+            self._send_json(200, {"ok": True, "enabled": enabled == "1", "grants": grants},
+                            headers=[("Cache-Control", "no-store"), ("X-Gate-Local", "1")])
+        except ValueError as e:
+            self._gate_local_fail(400, str(e), "denied")
+        except BaseException:
+            self._gate_local_fail(500, "本机端口授权保存失败", "upstream")
+
+    def _gate_local_port(self, port, upstream_path):
+        """只读代理 127.0.0.1:port。鉴权/授权全部先于任何上游连接。
+
+        设备签名仍由 _serve_gate 的统一中间件校验；本端点不得加入 _SIG_EXEMPT。
+        首版仅 GET/HEAD，不做 POST、WS、透明登录态或自动重定向跟随。
+        """
+        from urllib.parse import urlsplit
+        if self.command not in ("GET", "HEAD"):
+            self._gate_local_fail(405, "本机预览仅支持 GET/HEAD", "denied")
+            return
+        connection = (self.headers.get("Connection") or "").lower()
+        if "upgrade" in connection or self.headers.get("Upgrade"):
+            self._gate_local_fail(501, "本机只读预览不支持 WebSocket", "denied")
+            return
+        try:
+            content_length = int(self.headers.get("Content-Length") or 0)
+        except (TypeError, ValueError):
+            content_length = -1
+        if content_length != 0 or self.headers.get("Transfer-Encoding"):
+            self._gate_local_fail(400, "只读预览不接受请求体", "denied")
+            return
+        if not (self._gate_ok() or self._is_admin_call()):
+            self._gate_local_fail(401, "未通过验证", "auth")
+            return
+        number = _local_port_number(port)
+        if number is None or not _local_port_authorized(number):
+            # 此处绝不创建 HTTPConnection，未授权端口无法被扫描。
+            self._gate_local_fail(403, "该本机端口尚未获得电脑端管理员授权", "denied")
+            return
+        try:
+            parsed_target = urlsplit(upstream_path)
+            # __bc_panel 只是远程适配器的返回上下文，不能泄漏给本机应用。
+            clean_query = "&".join(
+                part for part in parsed_target.query.split("&")
+                if part and not part.startswith("__bc_panel="))
+            target = _local_port_upstream_target(
+                parsed_target.path + (("?" + clean_query) if clean_query else ""))
+        except ValueError:
+            self._gate_local_fail(400, "本机预览路径不合法", "denied")
+            return
+        if not self._gate_local_acquire():
+            self._gate_local_fail(503, "本机预览连接数已满，请稍后重试", "upstream")
+            return
+
+        conn = None
+        try:
+            request_headers = _local_port_request_headers(self.headers, number)
+            conn = http.client.HTTPConnection("127.0.0.1", number, timeout=LOCAL_PORT_TIMEOUT)
+            conn.request(self.command, target, body=None, headers=request_headers)
+            response = conn.getresponse()
+            raw_headers = response.getheaders()
+            content_type = response.getheader("Content-Type") or "application/octet-stream"
+            content_encoding = (response.getheader("Content-Encoding") or "").strip().lower()
+            if content_encoding not in ("", "identity"):
+                raise ValueError("upstream returned unsupported content encoding")
+
+            document_path = urlsplit(target).path or "/"
+            text_kind = _local_port_text_type(content_type)
+            if self.command == "HEAD":
+                body = b""
+            else:
+                limit = LOCAL_PORT_MAX_TEXT_BYTES if text_kind else LOCAL_PORT_MAX_BODY_BYTES
+                try:
+                    body = _local_port_read_body(response, limit)
+                except ValueError:
+                    self._gate_local_fail(502, "本机服务响应超过预览上限", "upstream")
+                    return
+
+            if response.status == 200 and text_kind == "html" and self.command != "HEAD":
+                body = _local_port_rewrite_html(body, document_path, number, _REMOTE_URL_ADAPTER_TAG)
+            elif response.status == 200 and text_kind == "css" and self.command != "HEAD":
+                body = _local_port_rewrite_css(body.decode("utf-8", "replace"),
+                                               document_path, number).encode("utf-8")
+
+            response_headers = _local_port_response_headers(raw_headers, document_path, number)
+            filtered = []
+            for name, value in response_headers:
+                key = (name or "").lower()
+                if key in ("content-type", "cache-control", "expires", "pragma"):
+                    continue
+                if text_kind and key in ("etag", "content-md5", "digest", "last-modified"):
+                    continue
+                if key == "www-authenticate":
+                    # 不让本机服务把认证挑战投到面板域；远程 Cookie 也从未回传。
+                    continue
+                filtered.append((name, value))
+            filtered.extend([
+                ("Cache-Control", "no-store"),
+                ("X-Gate-Local", "1"),
+                ("X-Content-Type-Options", "nosniff"),
+            ])
+            if response.status >= 400:
+                filtered.append(("X-Gate-Local-Error", "upstream"))
+            self._send(response.status, body, content_type, headers=filtered)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except BaseException as e:
+            if not getattr(self, "_responded", False):
+                self._gate_local_fail(502, "本机服务连接或读取失败: " + type(e).__name__, "upstream")
+        finally:
+            if conn is not None:
+                try:
+                    conn.close()
+                except Exception:
+                    pass
+            self._gate_local_release()
+
     # ---- 闸机端点 ----
 
     PAIR_PAGE = """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
@@ -11308,7 +11912,7 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
     # 有副作用的端点:集中在这里做 CSRF 判定(路由入口一处,避免每个端点各写一遍)
     _CSRF_GUARDED = ("/notify", "/push-config", "/blacklist", "/blacklist/remove",
                      "/kick", "/kick-all", "/verify", "/session-days",
-                     "/sig-toggle",
+                     "/sig-toggle", "/local-ports",
                      "/app/release-config", "/app/apk/upload", "/app/apk/delete")
 
     def _csrf_ok(self):
@@ -12020,6 +12624,19 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
                 self._send(code, body, "text/html; charset=utf-8")
             else:
                 self._send_json(code, body)
+            return
+        # 本机端口只读预览：保留上游目录尾斜杠，签名仍走上面的统一中间件。
+        raw_path = urlsplit(self.path).path
+        local_match = re.match(
+            r"^/(?:browserctl-gate|browserctl-test-gate)/local/([0-9]{1,5})(?P<rest>/.*)?$",
+            raw_path)
+        if local_match:
+            rest = local_match.group("rest") or "/"
+            query = urlsplit(self.path).query
+            self._gate_local_port(local_match.group(1), rest + (("?" + query) if query else ""))
+            return
+        if path.endswith("/local-ports"):
+            self._gate_local_ports_admin()
             return
         if path.endswith("/ws-ticket"):
             # WebSocket 短时票据的 HTTP 换发端点（2026-12-03）。
