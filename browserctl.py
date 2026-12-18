@@ -11778,9 +11778,10 @@ class GateHandler(BaseHTTPRequestHandler):
             self._gate_local_fail(401, "未通过验证", "auth")
             return
         number = _local_port_number(port)
-        if number is None or not _local_port_authorized(number):
-            # 此处绝不创建 HTTPConnection，未授权端口无法被扫描。
-            self._gate_local_fail(403, "该本机端口尚未获得电脑端管理员授权", "denied")
+        if number is None or _local_port_reserved(number):
+            # 已配对设备就是授权边界，不再要求逐端口手工配置。
+            # 仅闸机/DSH 自身端口永拒；此处绝不创建 HTTPConnection。
+            self._gate_local_fail(403, "该端口属于闸机或 DSH 自身，不能作为本机预览目标", "denied")
             return
         try:
             parsed_target = urlsplit(upstream_path)
