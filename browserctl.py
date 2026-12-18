@@ -10809,6 +10809,33 @@ class GateHandler(BaseHTTPRequestHandler):
         except Exception:
             pass
 
+    def _gate_update_deny(self):
+        """低于服务端最低支持线时锁住远控；本机管理员仍可管理/重启闸机。"""
+        if not _gate_update_required() or self._is_admin_call():
+            return False
+        from html import escape as _esc
+        msg = str(_gate_update.get("force_update_message") or
+                  "当前电脑闸机版本过低，请更新到最新版后重新打开远程面板。")
+        latest = str(_gate_update.get("latest_version_name") or "最新版")
+        url = str(_gate_update.get("download_url") or "")
+        # 只允许 http(s) 下载链接，禁止配置里的 javascript: 进入强更页。
+        if not re.match(r"^https?://", url, re.I):
+            url = "https://" + public_host() + "/dsh-remote/"
+        body = ("<!doctype html><html lang=zh-CN><head><meta charset=utf-8>"
+                "<meta name=viewport content='width=device-width,initial-scale=1'>"
+                "<title>闸机需要更新</title><style>body{margin:0;background:#101013;color:#ececef;"
+                "font:16px/1.7 system-ui,sans-serif;display:grid;place-items:center;min-height:100vh}"
+                "main{max-width:520px;margin:24px;padding:32px;border:1px solid #333;border-radius:16px;"
+                "background:#1d1d22}h1{font-size:24px;margin:0 0 16px}p{color:#b8b8c0}"
+                "a{display:inline-block;margin-top:16px;padding:12px 20px;border-radius:10px;"
+                "background:#fff;color:#111;text-decoration:none;font-weight:600}</style></head>"
+                "<body><main><h1>闸机需要更新</h1><p>" + _esc(msg) + "</p><p>当前版本 "
+                + GATE_VERSION_NAME + " · 请更新到 " + _esc(latest) + "</p>"
+                "<a href='" + _esc(url, quote=True) + "'>下载最新版</a>"
+                "<p>更新电脑上的闸机后，重新打开本页面即可。</p></main></body></html>")
+        self._send(403, body, "text/html; charset=utf-8")
+        return True
+
     def _stage_gate_cookie_renewal(self, dev):
         """A1(2026-11-25)滑动续期:已验证请求的 bc-gate 剩余寿命不足时,
         顺手在同响应里换发新 cookie(同 dev 重签,ip/ua 取当前请求)。
@@ -11368,7 +11395,7 @@ class GateHandler(BaseHTTPRequestHandler):
             GateHandler._ws_conns.add(self)   # F8:在册,供温和自愈强制回收
             GateHandler._ws_saturated_since = 0.0  # 防呆 B:占到槽=未打满,清零计时
         try:
-            self._relay_ws_inner()
+            self._relay_ws_inner(meter_dev=_dev)
         finally:
             with _gate_lock:
                 _ws_active -= 1
@@ -11386,7 +11413,7 @@ class GateHandler(BaseHTTPRequestHandler):
             except Exception:
                 pass
 
-    def _relay_ws_inner(self):
+    def _relay_ws_inner(self, meter_dev=""):
         port = resolve_dsh()
         if not port:
             self._send(502, "DSH 未启动", "text/plain")
@@ -11532,6 +11559,7 @@ class GateHandler(BaseHTTPRequestHandler):
                             break
                         frame = bytes(buf[:off + ln])
                         del buf[:off + ln]
+                        _duration_ws_touch(meter_dev)
                         if opcode == 0x9 and fin:  # PING → 立即代答 PONG
                             _send_remote(_ws_pong_for_dsh(frame[off:off + ln]))
                         if opcode in (0x0, 0x1, 0x2):
@@ -11583,6 +11611,7 @@ class GateHandler(BaseHTTPRequestHandler):
                         if h is None:
                             break
                         fin, rsv1, opcode, mask_key, off, ln = h
+                        _duration_ws_touch(meter_dev)
                         if opcode in (0x0, 0x1, 0x2):
                             _business_touch()
                         payload = bytes(buf[off:off + ln])
@@ -15961,6 +15990,9 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
                 return
         except BaseException:
             pass
+        # 最低版本强更锁：覆盖根页/静态/API/WS；gate 管理端点与本机管理员保留。
+        if self._gate_update_deny():
+            return
         # 面板 PWA 静态资源:公网路径已由 nginx 做过 Cookie 门禁,直接返回
         if self.command in ("GET", "HEAD") and self._serve_pwa():
             return
@@ -16634,6 +16666,68 @@ _heartbeat_acc = 0.0
 _heartbeat_next = 0.0
 _heartbeat_last = 0.0  # 上次 tick 的墙钟，用于按真实流逝时间累计
 
+# 时长计量（2026-12-18 A 档）：面板/远控页连接活跃才计，闸机空转不计。
+# HTTP 轮询可能 15-30s 一次，旧 10s 窗口会把大部分真实使用误判为空闲；
+# WS 由双向泵在收到完整帧时 touch（DSH mux 心跳约 2s 一次），30s 无帧才视为断开。
+_DURATION_HTTP_ACTIVE_SECONDS = 60.0
+_DURATION_WS_ACTIVE_SECONDS = 30.0
+_DURATION_WS_TOUCH_INTERVAL = 2.0  # 高频帧只每 2s 写一次会话，避免帧速转成锁竞争
+_DURATION_ACC_CAP = 3600.0         # 心跳连败时最多暂存 1 小时，防恢复后单次爆量
+
+# 首个机器可读闸机版本。旧版心跳没有版本字段，服务端不得据此强更存量用户。
+GATE_VERSION_NAME = "1.0.0"
+GATE_VERSION_CODE = 10000
+_gate_update = {}
+
+
+def _gate_update_from_heartbeat(data):
+    """接收服务端版本策略；仅在明确携带 gateUpdate 对象时覆盖。"""
+    global _gate_update
+    if not isinstance(data, dict) or not isinstance(data.get("gateUpdate"), dict):
+        return
+    cfg = data["gateUpdate"]
+    try:
+        min_code = int(cfg.get("min_supported_version_code") or 0)
+    except (TypeError, ValueError):
+        min_code = 0  # 配置损坏时 fail-open，绝不因版本策略把用户锁在门外
+    _gate_update = {
+        "latest_version_name": str(cfg.get("latest_version_name") or "")[:40],
+        "min_supported_version_code": max(0, min_code),
+        "download_url": str(cfg.get("download_url") or "")[:1000],
+        "force_update_message": str(cfg.get("force_update_message") or "")[:500],
+    }
+
+
+def _gate_update_required():
+    try:
+        return int(_gate_update.get("min_supported_version_code") or 0) > GATE_VERSION_CODE
+    except (TypeError, ValueError):
+        return False
+
+
+def _duration_ws_touch(dev):
+    """WS 任一方向收到完整帧 → 设备仍在用。只刷新内存，不写盘。"""
+    if not dev:
+        return
+    now = time.time()
+    with _gate_lock:
+        info = _sessions.get(dev)
+        if info is None:
+            return
+        if now - float(info.get("ws_ts") or 0) < _DURATION_WS_TOUCH_INTERVAL:
+            return
+        info["ws_ts"] = now
+        # 2FA 关闭时会话 600s 无活动即清理；纯 WS 使用也必须让会话保活。
+        info["ts"] = now
+
+
+def _duration_session_active(info, now):
+    """HTTP 与 WS 任一连接层活跃即计。"""
+    http_ts = float(info.get("ts") or 0)
+    ws_ts = float(info.get("ws_ts") or 0)
+    return (now - http_ts <= _DURATION_HTTP_ACTIVE_SECONDS
+            or now - ws_ts <= _DURATION_WS_ACTIVE_SECONDS)
+
 # 逐请求日志（New API 风格）：fwd 进程缓冲，周期批量上报 /api/gate/requests。
 _reqlog_lock = threading.Lock()
 _reqlog_buf = deque(maxlen=2000)  # 待上报行（新→旧）
@@ -16776,6 +16870,8 @@ def _gate_lease_heartbeat_tick(st, now, port, secret, mode):
 
 def _gate_heartbeat_tick():
     global _heartbeat_acc, _heartbeat_next, _heartbeat_last
+    pending_acc = 0
+    heartbeat_delivered = False
     try:
         st = read_state()
         port = int(st.get("remote_port") or 0)
@@ -16801,13 +16897,13 @@ def _gate_heartbeat_tick():
         if _heartbeat_last > 0:
             dt = min(max(now - _heartbeat_last, 0.0), 30.0)
         _heartbeat_last = now
-        # 10 秒内有过请求的设备算「在用」
+        # 面板/远控页连接活跃才算「在用」：HTTP 60s 或 WS 30s。
+        # WS 帧由 _relay_ws 双向泵 touch，纯看 AI 输出/操作间隙不再漏计。
         active = False
         devices = []
         with _gate_lock:
             for dev, info in list(_sessions.items()):
-                ts = float(info.get("ts") or 0)
-                if now - ts <= 10:
+                if _duration_session_active(info, now):
                     active = True
                     devices.append({
                         "name": str(info.get("name") or "")[:80],
@@ -16819,18 +16915,21 @@ def _gate_heartbeat_tick():
         if now < _heartbeat_next:
             return
         _heartbeat_next = now + 60
-        acc = int(_heartbeat_acc)
-        _heartbeat_acc = 0.0
+        # 只取整数秒上报，小数余数留到下一班；失败时 pending_acc 会还回累计器。
+        pending_acc = int(_heartbeat_acc)
+        _heartbeat_acc = max(0.0, _heartbeat_acc - pending_acc)
         # 即使 acc==0 也上报：既是保活，也让服务器 verifyGateSecret 自愈端口租约
         payload = json.dumps({
             "port": port,
             "secret": secret,
-            "activeSeconds": acc,
+            "activeSeconds": pending_acc,
             "devices": devices[:20],
             # webpair（同账号网页一键配对）：稳定实例 id + 主机名。
             # 服务端据此维护「我的电脑」列表并按 inst 下发待同意申请/已同意账号表。
             "inst": _gate_inst_id(),
             "hostname": _gate_hostname(),
+            "gateVersion": GATE_VERSION_NAME,
+            "gateVersionCode": GATE_VERSION_CODE,
             "leaseV1": 1,
             "businessAt": _business_snapshot()[0],
             "busyUntil": _business_snapshot()[1],
@@ -16844,6 +16943,7 @@ def _gate_heartbeat_tick():
         )
         with urllib.request.urlopen(req, timeout=8) as r:
             raw = r.read()
+        heartbeat_delivered = True
         # 官网公告搭车:心跳响应里带最新一条「弹窗推送」消息(官网消息中心发的),
         # 见到新 id 就本地入队弹窗(手机 App + win_push,尊重推送总开关)。失败全静默。
         try:
@@ -16852,6 +16952,7 @@ def _gate_heartbeat_tick():
             _hb_data = {}
         _gate_announce_tick(_hb_data.get("announce") if isinstance(_hb_data, dict) else None)
         _webpair_sync_tick(_hb_data if isinstance(_hb_data, dict) else {})
+        _gate_update_from_heartbeat(_hb_data)
         # webpair 提速：服务端还有待同意申请时回 hbEvery(秒)，下一班心跳提前到 8s
         # (申请等待期推送/本地表更快收敛)；平时缺省 60s 不变。老响应无此字段=维持 60s。
         try:
@@ -16862,6 +16963,10 @@ def _gate_heartbeat_tick():
             _heartbeat_next = now + hb_every
         _apply_lease_command(_hb_data)
     except Exception as e:
+        # 未收到成功响应则还回本批，下一班合并重报；响应成功后本地处理
+        # 失败不还原，避免重复扣时长。连败最多暂存 1 小时。
+        if pending_acc > 0 and not heartbeat_delivered:
+            _heartbeat_acc = min(_DURATION_ACC_CAP, _heartbeat_acc + pending_acc)
         _aux_warn("heartbeat", "服务器心跳失败(连败时服务器侧扣时长会停摆): " + repr(e))
 
 
