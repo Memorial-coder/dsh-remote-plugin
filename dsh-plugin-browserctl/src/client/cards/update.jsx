@@ -16,7 +16,7 @@ const PHASE_KEY = {
   copying: 'updPhaseCopy',
 }
 
-export function UpdateApplyButton({ t, latest, variant, onApplied }) {
+export function UpdateApplyButton({ t, latest, variant, onApplied, className }) {
   const [state, setState] = useState('idle') // idle|loading|done|error
   const [errMsg, setErrMsg] = useState('')
   const [prog, setProg] = useState(null)     // { phase, pct } | null
@@ -83,6 +83,7 @@ export function UpdateApplyButton({ t, latest, variant, onApplied }) {
       <Button
         variant={variant || 'primary'}
         size="sm"
+        className={className}
         disabled={state === 'loading' || state === 'done'}
         onClick={apply}
       >
@@ -109,18 +110,11 @@ export function UpdateApplyButton({ t, latest, variant, onApplied }) {
       </div>
     </div>
   ) : null
-  if (state === 'error' && errMsg) {
-    return (
-      <span className="dshBrowserCtlUpdateErrWrap">
-        {btn}
-        <span className="dshBrowserCtlAboutUpdateErr">{errMsg}</span>
-      </span>
-    )
-  }
   return (
-    <span style={{ display: 'inline-block', minWidth: 200, textAlign: 'center' }}>
+    <span className={'dshBrowserCtlUpdateApplyWrap' + (state === 'error' && errMsg ? ' dshBrowserCtlUpdateErrWrap' : '')}>
       {btn}
       {bar}
+      {state === 'error' && errMsg ? <span className="dshBrowserCtlAboutUpdateErr">{errMsg}</span> : null}
     </span>
   )
 }

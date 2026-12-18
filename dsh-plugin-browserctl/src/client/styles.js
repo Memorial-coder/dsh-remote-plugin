@@ -959,6 +959,30 @@ button.dshBrowserCtlLauncher {
   gap: 10px;
   justify-content: flex-end;
 }
+/* 更新弹窗不再复用窄登录框:主按钮独占剩余宽度,三个短按钮都不被压成两行。 */
+.dshBrowserCtlUpdPrompt .dshBrowserCtlPanel { width: min(480px, 94vw); }
+.dshBrowserCtlUpdActions {
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+.dshBrowserCtlUpdActions > * { flex: 0 0 auto; }
+.dshBrowserCtlUpdActions .dshBrowserCtlUpdateApplyWrap { flex: 1 1 auto; }
+.dshBrowserCtlUpdActions button {
+  min-width: 0;
+  white-space: nowrap;
+}
+.dshBrowserCtlUpdActions .dshBrowserCtlUpdateApplyWrap > button { width: 100%; }
+.dshBrowserCtlUpdateApplyWrap {
+  display: inline-block;
+  min-width: 0;
+  text-align: center;
+}
+@media (max-width: 420px) {
+  .dshBrowserCtlUpdActions .dshBrowserCtlUpdateApplyWrap {
+    flex: 1 0 100%;
+    order: -1;
+  }
+}
 /* 插件新版本提示弹窗里的更新说明列表 */
 .dshBrowserCtlUpdNotes {
   margin: 0;
@@ -2013,7 +2037,9 @@ button.dshBrowserCtlLauncher {
   flex-direction: column;
   gap: 4px;
   align-items: flex-start;
+  max-width: 100%;
 }
+.dshBrowserCtlUpdateErrWrap .dshBrowserCtlAboutUpdateErr { overflow-wrap: anywhere; }
 
 /* ---------- B3.6 内框分区骨架(devices.jsx Inset 引用) ----------
    口径沿革:①实色深底 #1e2128 被毙(第三种深底色);②实色卡底 #232630 被毙(发蓝),
