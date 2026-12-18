@@ -33,7 +33,7 @@ var import_dsh_client_ui_primitives6 = require("@deepseek-ai/dsh-client-ui-primi
 var NS = "browserctl";
 var IS_TEST = /-test$/.test(NS);
 var STYLE_ID = NS + "/styles";
-var VERSION = true ? "1.1.14" : "dev";
+var VERSION = true ? "1.1.15" : "dev";
 var ABOUT_LINKS = {
   website: "https://remote.ymzcc.com/dsh-remote/",
   github: "https://github.com/Memorial-coder/dsh-remote-plugin",
@@ -949,6 +949,27 @@ div[data-slot='sidebar.footer.action'] [data-slot-item] > * {
   margin: 2px -2px !important;
   width: calc(100% + 4px);
   align-self: stretch;
+}
+/* DSH 0.3 \u7684\u5916\u5C42 scrollport + \u5185\u5C42\u4F1A\u8BDD\u5217\u8868\u5728\u77EE\u5C4F\u4F1A\u628A\u5217\u8868\u6324\u5230 0px\uFF0C
+   \u89E6\u5C4F\u4E5F\u6CA1\u6709 wheel \u90A3\u6837\u7684\u53CC\u5C42\u6EDA\u52A8\u63A5\u7EED\u3002\u624B\u673A\u6539\u4E3A\u5916\u5C42\u5355\u5C42\u6EDA\u52A8\uFF1A
+   \u5DE5\u4F5C\u533A\u6309\u5185\u5BB9\u5C55\u5F00\uFF0C\u5E95\u90E8\u56FA\u5B9A\u533A\u4E0D\u518D\u51B3\u5B9A\u5217\u8868\u80FD\u5426\u89E6\u6478\u548C\u6EDA\u5230\u5E95\u3002 */
+@media (pointer: coarse), (hover: none) {
+  [data-sidebar-scrollport] {
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-y: contain;
+  }
+  [data-sidebar-scrollport] :has(> [data-sidebar-list-area]) {
+    height: auto !important;
+    max-height: none !important;
+  }
+  /* \u641C\u7D22\u5C55\u5F00\u4ECD\u81F3\u5C11\u5360\u4E00\u4E2A\u5916\u5C42\u89C6\u53E3\uFF1A\u96F6\u7ED3\u679C\u65F6\u4E0D\u7F29\u77ED\u5DE5\u4F5C\u533A\u3001\u4E0D\u8BA9\u5BFC\u822A\u8DF3\u52A8\uFF1B
+     \u591A\u7ED3\u679C\u7531 height:auto \u7EE7\u7EED\u6491\u5F00\uFF0C\u7EDF\u4E00\u8D70\u5916\u5C42\u6EDA\u52A8\u3002 */
+  [data-sidebar-scrollport] :has(> [data-sidebar-list-area]):has([data-sidebar-workspace-header] input[tabindex='0']) {
+    min-height: 100cqh;
+  }
+  [data-sidebar-scrollport] [data-sidebar-list-area] {
+    overflow: visible !important;
+  }
 }
 /* \u5185\u5BB9\u5DE6\u5BF9\u9F50:\u539F\u8BED Button(mXdinW_md)\u4E0E\u5355\u7C7B\u9009\u62E9\u5668\u540C\u4F18\u5148\u7EA7\u4E14\u6CE8\u5165\u66F4\u665A,
    \u4F1A\u628A justify-content/padding \u76D6\u6210 center/0 14px\u3002\u63D0\u5347\u5230 \u5143\u7D20+\u7C7B
