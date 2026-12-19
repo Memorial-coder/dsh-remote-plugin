@@ -1205,8 +1205,15 @@ PWA_MANIFEST = """{
 # Storage + 主文档绕 HTTP 缓存重取一遍后整页 reload;**绝不动** Cookie(bc-gate
 # 登录)、localStorage(视口设置等)、IndexedDB(SW 设备签名密钥)和 Service Worker
 # 本身——PWA SW 是设备签名代理,注销它反而会把好好的登录搞成 401 重装死循环。
-# 「上传工单」= 新开官网个人中心工单页(app.html#tickets),与桌面插件「工单反馈」
-# 同一去向;未登录由官网登录页接住(?next=),登录后直达工单页。
+# 「上传工单」= 就地弹窗提交(2026-12-19 用户拍板,替代"跳官网工单页"方案——
+# 跳走会丢掉面板页的现场诊断,弹窗在本页采集 console/报错/失败请求环形缓冲,
+# 预览+勾选确认后随工单直提官网 /api/tickets(dsh_session 双通道鉴权,面板与官网
+# 同源,同源 POST 天然过 CSRF 守卫);未登录官网账号时 401 → 弹层内引导新窗口登录,
+# 回本页再提交,已捕获的诊断不丢。捕获层在页面加载第一刻装好(注入位置紧跟 <head>,
+# 早于 DSH 全部脚本):console 打补丁 + window.error/unhandledrejection + fetch 包装
+# (只记 ≥400/超 8s/网络错,URL 剥 query 防凭据进诊断),sessionStorage 镜像跨重载接续;
+# 诊断仅在弹窗里点「生成并预览」且勾选确认后才随提交上行(自愿+可预览+显式勾选,
+# kb/22 硬约定),不点不传。官网工单页保留为弹层底部小链接(查看历史进度)。
 # 视口宽度用「− / 数值 / +」加减步进器在 400–3200px 间调节(每按一次 ±20px,
 # App 同款交互;点中间数字可直接手输任意值,长按数值恢复自适应——不放"自适应"
 # 按钮,那个位置挨着加减号,最容易误触)。
@@ -1667,6 +1674,100 @@ if (window.__dshMbBar) return;
 window.__dshMbBar = 1;
 if (!matchMedia('(any-pointer: coarse)').matches) return;
 
+// ---- 工单诊断捕获层:console/error/fetch 环形缓冲,页面加载即装(注入位置早于 DSH 全部脚本) ----
+// 只进本页内存+sessionStorage 环形缓冲,绝不主动上行;弹窗里「生成并预览」+勾选后才随工单提交。
+var mbRing={console:[],errors:[],net:[]};
+var mbCap={console:400,errors:100,net:300};
+var mbTot={console:0,errors:0,net:0};
+function mbClip(s,n){ s=String(s==null?'':s); return s.length>n ? s.slice(0,n) : s }
+function mbPush(kind,row){ mbTot[kind]++; row.t=Date.now(); var a=mbRing[kind]; a.push(row); if (a.length>mbCap[kind]) a.splice(0,a.length-mbCap[kind]) }
+function mbFmt(args){
+  var out=[];
+  for (var i=0;i<args.length;i++){
+    var a=args[i], t=typeof a;
+    if (t==='string') out.push(a);
+    else if (a instanceof Error) out.push(mbClip((a&&a.message)||a,200)+' | '+mbClip(a&&a.stack,300));
+    else if (t==='object' && a!==null){ try{ out.push(mbClip(JSON.stringify(a),300)) }catch(e){ out.push('[object]') } }
+    else out.push(String(a));
+  }
+  return mbClip(out.join(' '),500);
+}
+(function(){
+  try{
+    var names=['log','info','warn','error'];
+    for (var i=0;i<names.length;i++){
+      (function(name){
+        var orig=console[name];
+        if (typeof orig!=='function') return;
+        console[name]=function(){
+          try{ mbPush('console',{ level:name==='info'?'log':name, msg:mbFmt(arguments) }) }catch(e){}
+          return orig.apply(console,arguments);
+        };
+      })(names[i]);
+    }
+  }catch(e){}
+  try{
+    window.addEventListener('error',function(ev){
+      try{ mbPush('errors',{ msg:mbClip(ev&&ev.message,500), src:mbClip(ev&&ev.filename,200), stack:mbClip(ev&&ev.error&&ev.error.stack,1200) }) }catch(e){}
+    },true);
+    window.addEventListener('unhandledrejection',function(ev){
+      try{
+        var r=ev&&ev.reason;
+        mbPush('errors',{ msg:mbClip('unhandledrejection: '+((r&&r.message)||r),500), src:'', stack:mbClip(r&&r.stack,1200) });
+      }catch(e){}
+    });
+  }catch(e){}
+  try{
+    if (typeof window.fetch==='function' && !window.fetch.__dshMbWrapped){
+      var mbOf=window.fetch;
+      var mbWrapped=function(){
+        var args=arguments, url='', method='GET';
+        try{
+          var inp=args[0];
+          url=(typeof inp==='string')?inp:((inp&&inp.url)||'');
+          method=String((args[1]&&args[1].method)||(inp&&inp.method)||'GET').toUpperCase();
+        }catch(e){}
+        var t0=Date.now();
+        return mbOf.apply(this,arguments).then(function(resp){
+          try{
+            if (resp && (resp.status>=400 || Date.now()-t0>8000)){
+              mbPush('net',{ url:mbClip(String(url).split('?')[0],400), method:method, status:resp.status, ms:Date.now()-t0 });
+            }
+          }catch(e){}
+          return resp;
+        },function(err){
+          try{
+            mbPush('net',{ url:mbClip(String(url).split('?')[0],400), method:method, status:0, ms:Date.now()-t0, err:mbClip((err&&err.message)||err,200) });
+          }catch(e){}
+          throw err;
+        });
+      };
+      mbWrapped.__dshMbWrapped=1;
+      window.fetch=mbWrapped;
+    }
+  }catch(e){}
+})();
+// sessionStorage 镜像:整页重载(面板自动重载兜底)后接续,时间戳保留
+var mbSS='dsh_mb_diag';
+function mbSave(){
+  try{ sessionStorage.setItem(mbSS, JSON.stringify({ c:mbRing.console.slice(-160), e:mbRing.errors.slice(-40), n:mbRing.net.slice(-100), t:mbTot })) }catch(e){}
+}
+function mbLoad(){
+  try{
+    var raw=sessionStorage.getItem(mbSS);
+    if (!raw) return;
+    var d=JSON.parse(raw);
+    if (!d || typeof d!=='object') return;
+    if (Array.isArray(d.c)) mbRing.console=d.c.concat(mbRing.console).slice(-mbCap.console);
+    if (Array.isArray(d.e)) mbRing.errors=d.e.concat(mbRing.errors).slice(-mbCap.errors);
+    if (Array.isArray(d.n)) mbRing.net=d.n.concat(mbRing.net).slice(-mbCap.net);
+    if (d.t && typeof d.t==='object') mbTot={ console:Number(d.t.console)||0, errors:Number(d.t.errors)||0, net:Number(d.t.net)||0 };
+  }catch(e){}
+}
+mbLoad();
+setInterval(mbSave,10000);
+try{ window.addEventListener('pagehide',mbSave) }catch(e){}
+
 var LS_OLD='dsh_mb_vp', LS_P='dsh_mb_vp_p', LS_L='dsh_mb_vp_l';
 var VP_FIT='width=device-width, initial-scale=1, viewport-fit=cover';
 var VP_MIN=400, VP_MAX=3200;
@@ -1763,7 +1864,42 @@ var css='#dsh-mb-bar{position:fixed;right:calc(12px + env(safe-area-inset-right,
  +'max-width:78vw;background:rgba(24,26,30,.94);color:#fff;border:1px solid rgba(255,255,255,.2);border-radius:10px;'
  +'padding:9px 14px;font-size:12.5px;line-height:1.5;box-shadow:0 6px 22px rgba(0,0,0,.4);opacity:0;'
  +'transition:opacity .18s;pointer-events:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'
- +'#dsh-mb-bar .toast.show{opacity:1}';
+ +'#dsh-mb-bar .toast.show{opacity:1}'
+ +'#dsh-mb-bar .scrim{position:fixed;left:0;top:0;right:0;bottom:0;background:rgba(0,0,0,.45);opacity:0;pointer-events:none;transition:opacity .18s}'
+ +'#dsh-mb-bar.open-sheet .scrim{opacity:1;pointer-events:auto}'
+ +'#dsh-mb-bar.open-sheet .card,#dsh-mb-bar.open-sheet .fab{visibility:hidden}'
+ +'#dsh-mb-bar .sheet{position:fixed;left:0;right:0;bottom:0;max-height:82vh;display:none;flex-direction:column;overflow-y:auto;-webkit-overflow-scrolling:touch;'
+  +'padding:12px 14px calc(14px + env(safe-area-inset-bottom,0px));box-sizing:border-box;border-radius:18px 18px 0 0;'
+  +'border:1px solid rgba(255,255,255,.16);background:rgba(24,26,30,.97);-webkit-backdrop-filter:blur(16px);backdrop-filter:blur(16px);'
+  +'box-shadow:0 -10px 34px rgba(0,0,0,.5)}'
+ +'#dsh-mb-bar.open-sheet .sheet{display:flex}'
+ +'#dsh-mb-bar .sheet > *{flex:0 0 auto}'
+ +'#dsh-mb-bar .sh-row{display:flex;align-items:center;gap:8px;margin-bottom:6px}'
+ +'#dsh-mb-bar .sh-title{flex:1;font-size:15px;font-weight:700;color:#fff}'
+ +'#dsh-mb-bar .sh-x{width:32px;height:32px;border:0;border-radius:8px;background:transparent;color:rgba(255,255,255,.7);font-size:18px;cursor:pointer;font-family:inherit;line-height:1}'
+ +'#dsh-mb-bar .sh-x:active{background:rgba(255,255,255,.12)}'
+ +'#dsh-mb-bar .sh-lbl{margin:4px 2px;font-size:11px;color:rgba(255,255,255,.55);font-weight:600}'
+ +'#dsh-mb-bar .sh-in{width:100%;box-sizing:border-box;margin-bottom:4px;padding:9px 10px;border-radius:10px;'
+  +'border:1px solid rgba(255,255,255,.3);background:rgba(0,0,0,.25);color:#fff;font-size:13.5px;font-family:inherit;outline:none;-webkit-appearance:none;appearance:none}'
+ +'#dsh-mb-bar textarea.sh-in{min-height:72px;max-height:140px;resize:none;line-height:1.5}'
+ +'#dsh-mb-bar select.sh-in{height:38px;padding:0 8px}'
+ +'#dsh-mb-bar select.sh-in option{background:#181a1e;color:#fff}'
+ +'#dsh-mb-bar .sh-btn{width:100%;height:42px;border:0;border-radius:10px;background:#2f6fed;color:#fff;font-size:14px;font-weight:700;cursor:pointer;font-family:inherit}'
+ +'#dsh-mb-bar .sh-btn.ghost{background:transparent;border:1px solid rgba(255,255,255,.3);font-weight:600}'
+ +'#dsh-mb-bar .sh-btn:disabled{opacity:.45}'
+ +'#dsh-mb-bar .sh-btn:active{filter:brightness(1.15)}'
+ +'#dsh-mb-bar .sh-pre{display:none;margin:2px 0 4px;padding:8px;max-height:170px;overflow:auto;-webkit-overflow-scrolling:touch;box-sizing:border-box;'
+  +'border-radius:10px;border:1px solid rgba(255,255,255,.2);background:rgba(0,0,0,.35);color:rgba(255,255,255,.85);'
+  +'font-size:10.5px;line-height:1.45;white-space:pre-wrap;word-break:break-all;font-family:monospace}'
+ +'#dsh-mb-bar .sh-pre.show{display:block}'
+ +'#dsh-mb-bar .sh-ck{display:flex;align-items:flex-start;gap:8px;margin:2px 0 6px;font-size:12px;color:#fff;line-height:1.45;cursor:pointer}'
+ +'#dsh-mb-bar .sh-ck input{width:17px;height:17px;flex:0 0 17px;margin:1px 0 0;accent-color:#2f6fed}'
+ +'#dsh-mb-bar .sh-ck.dim{opacity:.5}'
+ +'#dsh-mb-bar .sh-err{display:none;margin:2px 0 6px;padding:7px 9px;border-radius:8px;background:rgba(200,80,60,.18);'
+  +'border:1px solid rgba(230,120,90,.4);color:#ffb4a0;font-size:12px;line-height:1.45}'
+ +'#dsh-mb-bar .sh-err.show{display:block}'
+ +'#dsh-mb-bar .sh-foot{margin-top:4px;text-align:center;line-height:2}'
+ +'#dsh-mb-bar .sh-link{color:rgba(255,255,255,.55);font-size:11.5px;text-decoration:underline;cursor:pointer;margin:0 8px}';
 var st=document.createElement('style'); st.textContent=css; document.head.appendChild(st);
 
 var I_FAB='<svg viewBox="0 0 24 24"><path d="M4 8h9"/><path d="M17 8h3"/><circle cx="15" cy="8" r="2.2"/>'
@@ -1843,14 +1979,169 @@ var cacheRow=row(I_CACHE,'清除缓存并刷新',function(){
   try{ fetch(location.href,{cache:'reload'}).catch(function(){}).then(go) }catch(e){}
   setTimeout(go,1200);
 });
-// 「上传工单」:新开官网个人中心工单页(与桌面插件「工单反馈」同一去向)。
-// window.open 被拦截时退化为本页跳转;未登录由官网登录页接住(?next=)。
+// 「上传工单」= 就地弹窗提交(2026-12-19 用户拍板,替代跳官网方案——跳走丢现场诊断)。
+// 捕获层在页面加载第一刻已装好(见本段开头),弹窗里「生成并预览」就地把缓冲序列化,
+// 勾选确认后随工单直提官网 /api/tickets;未登录(401)新窗口登录,回本页再提交不丢缓冲。
 var TICKET_URL='https://remote.ymzcc.com/dsh-remote/app.html#tickets';
-var tkRow=row(I_TICKET,'上传工单',function(){
+function mbVersionsMeta(){
+  try{
+    var m=document.querySelector('meta[name="bc-versions"]');
+    return m ? JSON.parse(m.getAttribute('content')||'{}') : {};
+  }catch(e){ return {} }
+}
+function mbPort(){
+  var seg=location.pathname.split('/');
+  for (var i=0;i<seg.length-1;i++){
+    if (seg[i]==='p' && seg[i+1]){ var n=parseInt(seg[i+1],10); return isNaN(n)?0:n }
+  }
+  return 0;
+}
+function mbEnv(){
+  var v=mbVersionsMeta();
+  var env={ platform:'web', ua:mbClip(navigator.userAgent,400), screen:(screen.width||0)+'x'+(screen.height||0),
+    dpr:window.devicePixelRatio||1, tz:'', locale:'', online:!!navigator.onLine, cores:navigator.hardwareConcurrency||0 };
+  try{ env.tz=mbClip(Intl.DateTimeFormat().resolvedOptions().timeZone,60) }catch(e){}
+  try{ env.locale=mbClip(navigator.language,40) }catch(e){}
+  env.pluginVersion=mbClip(v.plugin,40);
+  env.dshVersion=mbClip(v.dsh,40);
+  env.hostApp=mbClip(v.hostApp,60);
+  env.hostAppVersion=mbClip(v.hostAppVersion,40);
+  env.dshEdition=mbClip(v.edition,20);
+  return env;
+}
+function mbDiagObj(){
+  var v=mbVersionsMeta();
+  return {
+    source:'web',
+    env:mbEnv(),
+    gate:{ version:mbClip(v.gate,40), port:mbPort() },
+    session:{ host:mbClip(location.host,120), path:mbClip(location.pathname,200), mode:'web', loaded:document.readyState==='complete' },
+    console:mbRing.console, errors:mbRing.errors, net:mbRing.net, totals:mbTot,
+  };
+}
+// 服务端 readJson 上限 32KB:超了按「先丢 console/net 旧条目,再不够剥错误堆栈」逐级收缩
+function mbDiagJson(){
+  var obj=mbDiagObj();
+  var s=JSON.stringify(obj);
+  var cs=400, ns=300;
+  while (s.length>24000 && cs>40){ cs=(cs>100)?100:Math.floor(cs/2); obj.console=mbRing.console.slice(-cs); s=JSON.stringify(obj) }
+  while (s.length>24000 && ns>30){ ns=(ns>75)?75:Math.floor(ns/2); obj.net=mbRing.net.slice(-ns); s=JSON.stringify(obj) }
+  if (s.length>24000){
+    obj.errors=mbRing.errors.slice(-30).map(function(x){ return { t:x.t, msg:x.msg } });
+    obj.console=mbRing.console.slice(-40); obj.net=mbRing.net.slice(-30);
+    s=JSON.stringify(obj);
+  }
+  return s;
+}
+var scrim=document.createElement('div'); scrim.className='scrim';
+var sheet=document.createElement('div'); sheet.className='sheet';
+var shRow=document.createElement('div'); shRow.className='sh-row';
+var shTitle=document.createElement('div'); shTitle.className='sh-title'; shTitle.textContent='上传工单';
+var shX=document.createElement('button'); shX.className='sh-x'; shX.setAttribute('aria-label','关闭'); shX.textContent='×';
+shRow.appendChild(shTitle); shRow.appendChild(shX);
+var lblT=document.createElement('div'); lblT.className='sh-lbl'; lblT.textContent='标题';
+var inTitle=document.createElement('input'); inTitle.className='sh-in'; inTitle.maxLength=80; inTitle.placeholder='一句话说清问题（必填）';
+var lblC=document.createElement('div'); lblC.className='sh-lbl'; lblC.textContent='分类';
+var inCat=document.createElement('select'); inCat.className='sh-in';
+var mbCats=[['connect','连接/访问问题'],['bug','Bug/故障'],['feature','功能建议'],['account','账号/充值问题'],['other','其他']];
+for (var mci=0; mci<mbCats.length; mci++){
+  var mOpt=document.createElement('option'); mOpt.value=mbCats[mci][0]; mOpt.textContent=mbCats[mci][1]; inCat.appendChild(mOpt);
+}
+var lblB=document.createElement('div'); lblB.className='sh-lbl'; lblB.textContent='问题描述';
+var inBody=document.createElement('textarea'); inBody.className='sh-in'; inBody.maxLength=2000; inBody.placeholder='做了什么、期望什么、实际发生什么（必填）';
+var lblD=document.createElement('div'); lblD.className='sh-lbl'; lblD.textContent='诊断信息（本页控制台/报错/失败请求，打开页面起已自动记录，可选）';
+var genBtn=document.createElement('button'); genBtn.className='sh-btn ghost'; genBtn.textContent='生成并预览';
+var preEl=document.createElement('pre'); preEl.className='sh-pre';
+var ckRow=document.createElement('label'); ckRow.className='sh-ck dim';
+var ckEl=document.createElement('input'); ckEl.type='checkbox'; ckEl.disabled=true;
+var ckTx=document.createElement('span'); ckTx.textContent='我已预览，确认不含敏感信息';
+ckRow.appendChild(ckEl); ckRow.appendChild(ckTx);
+var errEl=document.createElement('div'); errEl.className='sh-err';
+var subBtn=document.createElement('button'); subBtn.className='sh-btn'; subBtn.textContent='提交工单';
+var shFoot=document.createElement('div'); shFoot.className='sh-foot';
+var linkLogin=document.createElement('span'); linkLogin.className='sh-link'; linkLogin.style.display='none'; linkLogin.textContent='打开官网登录（新窗口）';
+var linkPage=document.createElement('span'); linkPage.className='sh-link'; linkPage.textContent='打开官网工单页（新窗口，查看进度）';
+shFoot.appendChild(linkLogin); shFoot.appendChild(linkPage);
+sheet.appendChild(shRow); sheet.appendChild(lblT); sheet.appendChild(inTitle);
+sheet.appendChild(lblC); sheet.appendChild(inCat);
+sheet.appendChild(lblB); sheet.appendChild(inBody);
+sheet.appendChild(lblD); sheet.appendChild(genBtn); sheet.appendChild(preEl);
+sheet.appendChild(ckRow); sheet.appendChild(errEl); sheet.appendChild(subBtn); sheet.appendChild(shFoot);
+root.appendChild(scrim); root.appendChild(sheet);
+
+var shBusy=0, genBusy=0, diagText='';
+function showErr(msg){ errEl.textContent=mbClip(msg,300); errEl.classList.add('show') }
+function hideErr(){ errEl.classList.remove('show') }
+function openSheet(){ root.classList.remove('open'); root.classList.add('open-sheet'); hideErr() }
+function closeSheet(){ root.classList.remove('open-sheet') }
+function mbOpenTab(url){
   var w=null;
-  try{ w=window.open(TICKET_URL,'_blank','noopener') }catch(e){}
-  if (!w){ try{ location.href=TICKET_URL }catch(e2){} }
-});
+  try{ w=window.open(url,'_blank','noopener') }catch(e){}
+  if (!w){ try{ location.href=url }catch(e2){} }
+}
+function setGen(txt,dis){ genBtn.textContent=txt; genBtn.disabled=!!dis }
+function mbGen(){
+  if (genBusy) return;
+  genBusy=1; setGen('生成中…',true); preEl.classList.remove('show');
+  ckEl.checked=false; ckEl.disabled=true; ckRow.classList.add('dim'); hideErr();
+  setTimeout(function(){
+    try{
+      diagText=mbDiagJson();
+      preEl.textContent=diagText;
+      preEl.classList.add('show');
+      ckEl.disabled=false; ckRow.classList.remove('dim');
+      setGen('重新生成预览',false);
+      try{ ckRow.scrollIntoView({block:'nearest'}) }catch(e){}
+    }catch(e){
+      setGen('生成并预览',false); showErr('诊断生成失败：'+mbClip(e,120));
+    }
+    genBusy=0;
+  },30);
+}
+function mbPayload(){
+  var title=inTitle.value.trim();
+  var body=inBody.value.trim();
+  if (!title){ showErr('请填写工单标题'); return null }
+  if (!body){ showErr('请填写问题描述'); return null }
+  if (title.length>80 || body.length>2000){ showErr('内容超长：标题最多 80 字，描述最多 2000 字'); return null }
+  var p={ title:title, body:body, category:inCat.value||'other', source:'web' };
+  if (ckEl.checked && diagText){
+    try{ p.clientDiag=JSON.parse(diagText); p.diagConsent=true }
+    catch(e){ showErr('诊断数据异常，请重新生成预览'); return null }
+  }
+  return p;
+}
+function mbSubmit(){
+  if (shBusy) return;
+  var p=mbPayload();
+  if (!p) return;
+  shBusy=1; subBtn.textContent='提交中…'; subBtn.disabled=true; hideErr();
+  linkLogin.style.display='none';
+  fetch('/dsh-remote/api/tickets',{ method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify(p), credentials:'same-origin' })
+    .then(function(r){ return r.json().catch(function(){ return {} }).then(function(j){ return { status:r.status, j:j } }) })
+    .then(function(res){
+      shBusy=0; subBtn.textContent='提交工单'; subBtn.disabled=false;
+      if (res.status===200 && res.j && res.j.ok){ closeSheet(); toast('工单已提交，感谢反馈'); return }
+      if (res.status===401){
+        showErr('尚未登录官网账号：点下方「打开官网登录」在新窗口登录，回到本页再点「提交工单」，本页已捕获的诊断不会丢。');
+        linkLogin.style.display='';
+        try{ linkLogin.scrollIntoView({block:'nearest'}) }catch(e){}
+        return;
+      }
+      showErr((res.j && res.j.error) || ('提交失败（HTTP '+res.status+'）'));
+    })
+    .catch(function(){
+      shBusy=0; subBtn.textContent='提交工单'; subBtn.disabled=false;
+      showErr('网络异常，提交没发出去，请稍后再试（已捕获的诊断不会丢）');
+    });
+}
+shX.addEventListener('click',function(ev){ ev.stopPropagation(); closeSheet() });
+scrim.addEventListener('click',function(){ closeSheet() });
+linkPage.addEventListener('click',function(){ mbOpenTab(TICKET_URL) });
+linkLogin.addEventListener('click',function(){ mbOpenTab('/dsh-remote/login') });
+genBtn.addEventListener('click',function(ev){ ev.stopPropagation(); mbGen() });
+subBtn.addEventListener('click',function(ev){ ev.stopPropagation(); mbSubmit() });
+var tkRow=row(I_TICKET,'上传工单',function(){ openSheet() });
 
 var vpWrap=document.createElement('div'); vpWrap.className='vp';
 var lbl=document.createElement('div'); lbl.className='lbl'; lbl.textContent='视口宽度（模拟屏幕宽度）';
