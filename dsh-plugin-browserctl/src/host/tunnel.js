@@ -22,6 +22,7 @@ import { pidAlive, readSecrets, readState, writeSecrets, writeStateFields } from
 import { PY_NOT_FOUND, resolvePython } from './elevate.js'
 import { sendJson } from './auth.js'
 import { tunnelState } from './tunnel-state.js'
+import { ensureDshIdentityEnv } from './dsh-identity.js'
 
 // ---- 隧道就绪门禁 ----------------------------------------------------------
 // 二维码只有在内网转发 + frp 隧道真正连通后才有意义:否则用户扫到的链接打开就是 502

@@ -17,6 +17,7 @@ import {
   PLUGIN_VERSION_API,
   PLUGIN_ZIP_RE,
 } from './const.js'
+import { readSecrets } from './state-io.js'
 
 // 语义化版本比较:相等 0、a>b 正、a<b 负(容忍 'v' 前缀,按数字段逐段比)
 function cmpVersion(a, b) {
@@ -126,21 +127,58 @@ function validatePackageRoot(extDir, currentVersion) {
   return { ok: true, pkgRoot, pkgVer, sameVersion: cmpVersion(pkgVer, String(currentVersion || '')) === 0 }
 }
 
+// 检查更新的登录态（2026-12-19 插件灰度，与 App 检查更新带 Bearer 同构）：
+// 官方模式且已登录（secrets.server_token）时带上 Bearer，官网 /api/plugin/version
+// 据此解 uid 做灰度分桶；未登录 / token 失效 / 自托管一律不带 → 服务端回稳定版。
+// opts.secretToken 仅供测试注入（显式传空串 = 模拟未登录）。
+function officialBearerToken(opts) {
+  if (opts && Object.prototype.hasOwnProperty.call(opts, 'secretToken')) return String(opts.secretToken || '')
+  try {
+    const sec = readSecrets()
+    if (sec && sec.server_mode === 'official' && sec.server_token) return String(sec.server_token)
+  } catch {}
+  return ''
+}
+
+/** 官网响应里的 zip 元数据挑选（灰度响应必须按 download_url 精确对应，不能照抄 zips[0]）：
+ *  ① 顶层 sha256/zip_size（服务端灰度/稳定响应都按有效下载链接给出）；
+ *  ② 按 download_url 文件名在 zips[] 里精确匹配；
+ *  ③ 都确定不了退回 zips[0]（老行为兜底，服务端已保证 zips[0]=有效 zip）。 */
+function pickOfficialZipMeta(j, du) {
+  const zips = Array.isArray(j && j.zips) ? j.zips.filter(Boolean) : []
+  let meta = null
+  const base = String(du || '').split(/[?#]/)[0].split('/').pop() || ''
+  if (base) {
+    try {
+      const want = decodeURIComponent(base)
+      meta = zips.find(z => String(z.filename || '') === want) || null
+    } catch { meta = null }
+  }
+  if (!meta && zips.length) meta = zips[0]
+  return {
+    size: (Number(j && j.zip_size) || 0) || (meta ? Number(meta.size) || 0 : 0),
+    sha256: normalizeReleaseSha256(j && j.sha256) || normalizeReleaseSha256(meta && (meta.sha256 || meta.digest)),
+  }
+}
+
 // 拉最新插件版本:① 官网自动同步接口 → ② GitHub API。成功返回
 // { latest, downloadUrl, notes, source },两条源都失败返回 null(调用方回 ok:false)。
-async function fetchLatestRelease() {
+async function fetchLatestRelease(opts) {
   const siteOrigin = new URL(OFFICIAL_API_BASE).origin
+  const authHeader = officialBearerToken(opts)
   let officialWithoutSha = null
   // ① 官网自动同步接口:{version, download_url(相对), website_download_url, release_notes, zips[]}
   try {
-    const j = await fetchJson(PLUGIN_VERSION_API, 5000)
+    const j = await fetchJson(PLUGIN_VERSION_API, 5000, authHeader ? { authorization: 'Bearer ' + authHeader } : undefined)
     const latest = String((j && j.version) || '').trim()
     if (latest) {
-      let du = String((j && (j.website_download_url || j.download_url)) || '')
-      const zip = Array.isArray(j && j.zips) && j.zips[0] ? j.zips[0] : null
-      const zipSize = zip ? Number(zip.size) || 0 : 0
-      const zipSha256 = normalizeReleaseSha256(zip && (zip.sha256 || zip.digest))
-      if (!du && zipSize) du = String(j.zips[0].url || '')
+      // 优先 download_url（管理台语义=「插件内检查更新指向」；灰度响应里 website_download_url
+      // 恒为稳定版、download_url 才是灰度包——2026-12-19 起倒转优先级，两者同值时行为不变）
+      let du = String((j && (j.download_url || j.website_download_url)) || '')
+      const zipMeta = pickOfficialZipMeta(j, du)
+      const zipSize = zipMeta.size
+      const zipSha256 = zipMeta.sha256
+      if (!du && zipSize) du = String((Array.isArray(j && j.zips) && j.zips[0] && j.zips[0].url) || '')
       if (du && du.startsWith('/')) du = siteOrigin + du
       const rel = { latest, downloadUrl: du, notes: splitNotes(j && j.release_notes), source: 'official-api', zipSize, zipSha256 }
       // 官网旧元数据只有大小、没有摘要时，继续读取带 digest 的 GitHub 资产。
@@ -275,4 +313,4 @@ async function copyTreeInto(srcDir, dstDir, result) {
   }
 }
 
-export { cmpVersion, detectInstallForm, fetchJson, splitNotes, fetchLatestRelease, isRuntimeArtifact, findPackageRoot, runProcessAsync, copyTreeInto, normalizeReleaseSha256, verifyUpdateDownload, looksLikeZip, validatePackageRoot }
+export { cmpVersion, detectInstallForm, fetchJson, splitNotes, fetchLatestRelease, isRuntimeArtifact, findPackageRoot, runProcessAsync, copyTreeInto, normalizeReleaseSha256, verifyUpdateDownload, looksLikeZip, validatePackageRoot, pickOfficialZipMeta }

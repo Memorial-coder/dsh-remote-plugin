@@ -4624,7 +4624,7 @@ function adminHeaders() {
   }
   return {};
 }
-var VERSION = true ? "1.1.20" : "dev";
+var VERSION = true ? "1.1.21" : "dev";
 var OFFICIAL_API_BASE = "https://remote.ymzcc.com/dsh-remote";
 var OAUTH_CLIENT_ID = "dsh-plugin-desktop";
 var PLUGIN_VERSION_API = OFFICIAL_API_BASE + "/api/plugin/version";
@@ -5018,7 +5018,7 @@ function rememberWebServer(webServer) {
   _webServer = webServer || null;
   tryPatch();
 }
-function ensureDshIdentityEnv2() {
+function ensureDshIdentityEnv() {
   tryPatch();
   return _patched;
 }
@@ -5105,7 +5105,7 @@ function runElevated(action = "start") {
   }
   const py = resolvePython();
   if (py.missing) return Promise.resolve({ ok: false, error: PY_NOT_FOUND });
-  ensureDshIdentityEnv2();
+  ensureDshIdentityEnv();
   const argList = [...py.pre, SCRIPT_PATH, action].map(_psQuote).join(",");
   const cmd = "$ErrorActionPreference='Stop'; try { $p = Start-Process -FilePath " + _psQuote(py.cmd) + " -ArgumentList @(" + argList + ") -WorkingDirectory " + _psQuote(path4.dirname(SCRIPT_PATH)) + " -Verb RunAs -WindowStyle Hidden -PassThru; Write-Output ('ELEVATED_PID=' + $p.Id) } catch { Write-Output ('ELEVATE_ERROR=' + $_.Exception.Message); exit 3 }";
   return new Promise((resolve) => {
@@ -6941,18 +6941,46 @@ function validatePackageRoot(extDir, currentVersion) {
   }
   return { ok: true, pkgRoot, pkgVer, sameVersion: cmpVersion(pkgVer, String(currentVersion || "")) === 0 };
 }
-async function fetchLatestRelease() {
+function officialBearerToken(opts) {
+  if (opts && Object.prototype.hasOwnProperty.call(opts, "secretToken")) return String(opts.secretToken || "");
+  try {
+    const sec = readSecrets();
+    if (sec && sec.server_mode === "official" && sec.server_token) return String(sec.server_token);
+  } catch {
+  }
+  return "";
+}
+function pickOfficialZipMeta(j, du) {
+  const zips = Array.isArray(j && j.zips) ? j.zips.filter(Boolean) : [];
+  let meta = null;
+  const base = String(du || "").split(/[?#]/)[0].split("/").pop() || "";
+  if (base) {
+    try {
+      const want = decodeURIComponent(base);
+      meta = zips.find((z) => String(z.filename || "") === want) || null;
+    } catch {
+      meta = null;
+    }
+  }
+  if (!meta && zips.length) meta = zips[0];
+  return {
+    size: Number(j && j.zip_size) || 0 || (meta ? Number(meta.size) || 0 : 0),
+    sha256: normalizeReleaseSha256(j && j.sha256) || normalizeReleaseSha256(meta && (meta.sha256 || meta.digest))
+  };
+}
+async function fetchLatestRelease(opts) {
   const siteOrigin = new URL(OFFICIAL_API_BASE).origin;
+  const authHeader = officialBearerToken(opts);
   let officialWithoutSha = null;
   try {
-    const j = await fetchJson(PLUGIN_VERSION_API, 5e3);
+    const j = await fetchJson(PLUGIN_VERSION_API, 5e3, authHeader ? { authorization: "Bearer " + authHeader } : void 0);
     const latest = String(j && j.version || "").trim();
     if (latest) {
-      let du = String(j && (j.website_download_url || j.download_url) || "");
-      const zip = Array.isArray(j && j.zips) && j.zips[0] ? j.zips[0] : null;
-      const zipSize = zip ? Number(zip.size) || 0 : 0;
-      const zipSha256 = normalizeReleaseSha256(zip && (zip.sha256 || zip.digest));
-      if (!du && zipSize) du = String(j.zips[0].url || "");
+      let du = String(j && (j.download_url || j.website_download_url) || "");
+      const zipMeta = pickOfficialZipMeta(j, du);
+      const zipSize = zipMeta.size;
+      const zipSha256 = zipMeta.sha256;
+      if (!du && zipSize) du = String(Array.isArray(j && j.zips) && j.zips[0] && j.zips[0].url || "");
       if (du && du.startsWith("/")) du = siteOrigin + du;
       const rel = { latest, downloadUrl: du, notes: splitNotes(j && j.release_notes), source: "official-api", zipSize, zipSha256 };
       if (zipSha256) return rel;
