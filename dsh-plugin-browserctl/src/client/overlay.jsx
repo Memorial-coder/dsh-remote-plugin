@@ -15,7 +15,6 @@ import { PairLongSegment } from './cards/app-pair.jsx'
 import { IosGuideCard } from './cards/ios-guide.jsx'
 import { TotpCard } from './cards/totp.jsx'
 import { SessionDaysCard } from './cards/session.jsx'
-import { ComputerNameCard } from './cards/computer-name.jsx'
 import { SigEnforceCard } from './cards/sig-enforce.jsx'
 import { WebpairBody } from './cards/webpair.jsx'
 import { SysinfoCard } from './cards/sysinfo.jsx'
@@ -527,15 +526,23 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   useEffect(() => {
     if (!open) return
     let alive = true
+    let h = null
+    const stop = () => { if (h) { clearInterval(h); h = null } }
     const tick = () => {
       fetch(API_P + '/browserctl/api/webpair', { cache: 'no-store' })
-        .then(r => r.json().catch(() => ({})))
+        .then(r => {
+          // 远程面板按 H-04 必然 403(host/routes/webpair.js DENY_REMOTE:远程不能
+          // 代点同意)。拿到 403 立即停轮询——继续拉只会每 3s 刷一条 403 进服务器
+          // 流水(工单 T-20261218-930aa1 实测 3 分钟 100+ 条)。本机面板恒 200 不受影响。
+          if (r && r.status === 403) { stop(); return null }
+          return r.json().catch(() => ({}))
+        })
         .then(j => { if (alive && j && j.ok) { setWpData(j); setWpErr('') } })
         .catch(() => {})
     }
+    h = setInterval(tick, 3000)
     tick()
-    const h = setInterval(tick, 3000)
-    return () => { alive = false; clearInterval(h) }
+    return () => { alive = false; stop() }
   }, [open, reloadToken])
 
   const gating = !!busy
@@ -1023,7 +1030,6 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
             <>
               <TotpCard t={t} reloadToken={reloadToken} onRefresh={() => setReloadToken(x => x + 1)} disabled={gating} />
               <SessionDaysCard t={t} disabled={gating} />
-              <ComputerNameCard t={t} disabled={gating} />
               <SigEnforceCard t={t} reloadToken={reloadToken} />
               {/* 网页一键配对已整体迁到连接页第三分段（2026-12-03 用户反馈：审批是
                   连接动作，不该藏在安全页）——申请卡随「连接 → 网页配对」走 */}

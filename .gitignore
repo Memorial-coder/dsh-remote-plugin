@@ -37,3 +37,4 @@ browserctl_iploc.json
 browserctl_ipbl_cache.json
 browserctl_owner.json
 browserctl_usage.json
+browserctl.py.bak-*

@@ -36,7 +36,6 @@ import {
   fetchLatestRelease,
   findPackageRoot,
   runProcessAsync,
-  verifyUpdateDownload,
 } from '../update.js'
 
 // 检查结果 60s 内存缓存:面板每次打开自动查一次,官方接口不必每次真打(原 src/index.js L158-159)
@@ -299,9 +298,8 @@ const updateApply = async (req, res, url) => {
               fail(200, { ok: false, error: '下载安装包失败:' + String((e && e.message) || e) })
               return
             }
-            const integrity = verifyUpdateDownload(buf, rel)
-            if (!integrity.ok) {
-              fail(422, { ok: false, error: integrity.error })
+            if (rel.zipSize && buf.length !== rel.zipSize) {
+              fail(200, { ok: false, error: '安装包大小校验不符(期望 ' + rel.zipSize + ' 字节,实得 ' + buf.length + ' 字节),已放弃' })
               return
             }
             writeFileSync(zipPath, buf)

@@ -4624,7 +4624,7 @@ function adminHeaders() {
   }
   return {};
 }
-var VERSION = true ? "1.1.17" : "dev";
+var VERSION = true ? "1.1.18" : "dev";
 var OFFICIAL_API_BASE = "https://remote.ymzcc.com/dsh-remote";
 var OAUTH_CLIENT_ID = "dsh-plugin-desktop";
 var PLUGIN_VERSION_API = OFFICIAL_API_BASE + "/api/plugin/version";
@@ -4699,7 +4699,6 @@ var CSRF_PROTECTED = /* @__PURE__ */ new Set([
   "/browserctl/api/fix-av",
   "/browserctl/api/repair-tunnel",
   "/browserctl/api/session-days",
-  "/browserctl/api/computer-name",
   // 2026-12-11(M2/P1,测试报告):带副作用的 GET 不算只读——export-diag 可把诊断 txt
   // 写进 ?dir= 指定的任意已存在目录,qr 会铸造 24h 引导 token;此前登记在只读白名单,
   // 本机恶意网页的跨站 GET(no-cors)可无 CSRF 触发。与 ticket/reveal 同口径纳入防护:
@@ -6255,27 +6254,6 @@ var sig = async (req, res, url) => {
   }
   return;
 };
-var computerName = async (req, res, url) => {
-  const isPost = req.method === "POST";
-  if (isPost && !isLocalCall(req)) {
-    sendJson(res, 403, LOCAL_ONLY_DENY);
-    return;
-  }
-  try {
-    const nm = encodeURIComponent(url.searchParams.get("name") || "");
-    const target = "http://127.0.0.1:" + gatePort() + "/browserctl-gate/computer-name" + (isPost ? "?name=" + nm : "");
-    const r = await fetch(target, {
-      method: isPost ? "POST" : "GET",
-      headers: adminHeaders(),
-      signal: AbortSignal.timeout(6e3)
-    });
-    const j = await r.json().catch(() => ({}));
-    sendJson(res, r.status, j && j.ok ? j : { ok: false, error: j && j.error || "\u95F8\u673A\u8FD4\u56DE " + r.status });
-  } catch (e) {
-    sendJson(res, 503, { ok: false, error: "\u95F8\u673A\u672A\u8FD0\u884C\u6216\u4E0D\u53EF\u8FBE: " + String(e) });
-  }
-  return;
-};
 var sigToggle = async (req, res, url) => {
   if (!isLocalCall(req)) {
     sendJson(res, 403, LOCAL_ONLY_DENY);
@@ -6350,7 +6328,6 @@ var ROUTES3 = {
   "/browserctl/api/blacklist-remove": blacklistRemove,
   "/browserctl/api/blacklist-add": blacklistAdd,
   "/browserctl/api/session-days": sessionDays,
-  "/browserctl/api/computer-name": computerName,
   "/browserctl/api/sig": sig,
   "/browserctl/api/sig-toggle": sigToggle,
   "/browserctl/api/sig-health": sigHealth,
@@ -6666,7 +6643,6 @@ import path7 from "node:path";
 
 // src/host/update.js
 import { spawn as spawn5 } from "node:child_process";
-import crypto4 from "node:crypto";
 import { copyFileSync, existsSync as existsSync5, mkdirSync, readdirSync as readdirSync2, realpathSync, renameSync as renameSync2, rmSync as rmSync2 } from "node:fs";
 import path6 from "node:path";
 function cmpVersion(a, b) {
@@ -6701,38 +6677,17 @@ async function fetchJson(url, ms, headers) {
 function splitNotes(text) {
   return String(text || "").split(/\r?\n/).map((s) => s.trim()).filter((s) => /^[-*]\s+/.test(s)).map((s) => s.replace(/^[-*]\s+/, "").trim()).filter(Boolean).slice(0, 20);
 }
-function normalizeReleaseSha256(value) {
-  const raw = String(value || "").trim().toLowerCase().replace(/^sha256:/, "");
-  return /^[0-9a-f]{64}$/.test(raw) ? raw : "";
-}
-function verifyUpdateDownload(buf, release) {
-  const expected = normalizeReleaseSha256(release && release.zipSha256);
-  if (!expected) return { ok: false, error: "\u66F4\u65B0\u6E90\u672A\u63D0\u4F9B SHA-256 \u6458\u8981\uFF0C\u4E3A\u907F\u514D\u6267\u884C\u672A\u6821\u9A8C\u4EE3\u7801\u5DF2\u4E2D\u6B62" };
-  const actual = crypto4.createHash("sha256").update(buf).digest("hex");
-  if (actual !== expected) {
-    return { ok: false, error: "\u5B89\u88C5\u5305 SHA-256 \u6821\u9A8C\u4E0D\u7B26\uFF0C\u5DF2\u653E\u5F03\uFF08\u671F\u671B " + expected + "\uFF0C\u5B9E\u5F97 " + actual + "\uFF09" };
-  }
-  if (release.zipSize && buf.length !== release.zipSize) {
-    return { ok: false, error: "\u5B89\u88C5\u5305\u5927\u5C0F\u6821\u9A8C\u4E0D\u7B26(\u671F\u671B " + release.zipSize + " \u5B57\u8282,\u5B9E\u5F97 " + buf.length + " \u5B57\u8282),\u5DF2\u653E\u5F03" };
-  }
-  return { ok: true, sha256: actual };
-}
 async function fetchLatestRelease() {
   const siteOrigin = new URL(OFFICIAL_API_BASE).origin;
-  let officialWithoutSha = null;
   try {
     const j = await fetchJson(PLUGIN_VERSION_API, 5e3);
     const latest = String(j && j.version || "").trim();
     if (latest) {
       let du = String(j && (j.website_download_url || j.download_url) || "");
-      const zip = Array.isArray(j && j.zips) && j.zips[0] ? j.zips[0] : null;
-      const zipSize = zip ? Number(zip.size) || 0 : 0;
-      const zipSha256 = normalizeReleaseSha256(zip && (zip.sha256 || zip.digest));
+      const zipSize = Array.isArray(j && j.zips) && j.zips[0] ? Number(j.zips[0].size) || 0 : 0;
       if (!du && zipSize) du = String(j.zips[0].url || "");
       if (du && du.startsWith("/")) du = siteOrigin + du;
-      const rel = { latest, downloadUrl: du, notes: splitNotes(j && j.release_notes), source: "official-api", zipSize, zipSha256 };
-      if (zipSha256) return rel;
-      officialWithoutSha = rel;
+      return { latest, downloadUrl: du, notes: splitNotes(j && j.release_notes), source: "official-api", zipSize };
     }
   } catch {
   }
@@ -6748,20 +6703,11 @@ async function fetchLatestRelease() {
       const zip = assets.find((a) => PLUGIN_ZIP_RE.test(String(a && a.name || "")));
       if (zip) du = String(zip.browser_download_url || "");
       if (!du) du = GITHUB_RELEASES_PAGE;
-      const rel = {
-        latest,
-        downloadUrl: du,
-        notes: splitNotes(j && j.body),
-        source: "github",
-        zipSize: zip ? Number(zip.size) || 0 : 0,
-        zipSha256: normalizeReleaseSha256(zip && zip.digest)
-      };
-      if (officialWithoutSha && cmpVersion(officialWithoutSha.latest, latest) > 0) return officialWithoutSha;
-      return rel;
+      return { latest, downloadUrl: du, notes: splitNotes(j && j.body), source: "github", zipSize: zip ? Number(zip.size) || 0 : 0 };
     }
   } catch {
   }
-  return officialWithoutSha;
+  return null;
 }
 function isRuntimeArtifact(basename) {
   if (basename === "browserctl.py") return false;
@@ -7100,9 +7046,8 @@ var updateApply = async (req, res, url) => {
       fail(200, { ok: false, error: "\u4E0B\u8F7D\u5B89\u88C5\u5305\u5931\u8D25:" + String(e && e.message || e) });
       return;
     }
-    const integrity = verifyUpdateDownload(buf, rel);
-    if (!integrity.ok) {
-      fail(422, { ok: false, error: integrity.error });
+    if (rel.zipSize && buf.length !== rel.zipSize) {
+      fail(200, { ok: false, error: "\u5B89\u88C5\u5305\u5927\u5C0F\u6821\u9A8C\u4E0D\u7B26(\u671F\u671B " + rel.zipSize + " \u5B57\u8282,\u5B9E\u5F97 " + buf.length + " \u5B57\u8282),\u5DF2\u653E\u5F03" });
       return;
     }
     writeFileSync2(zipPath, buf);

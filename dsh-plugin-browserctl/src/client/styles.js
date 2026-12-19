@@ -847,27 +847,6 @@ div[data-slot='sidebar.footer.action'] [data-slot-item] > * {
   width: calc(100% + 4px);
   align-self: stretch;
 }
-/* DSH 0.3 的外层 scrollport + 内层会话列表在矮屏会把列表挤到 0px，
-   触屏也没有 wheel 那样的双层滚动接续。手机改为外层单层滚动：
-   工作区按内容展开，底部固定区不再决定列表能否触摸和滚到底。 */
-@media (pointer: coarse), (hover: none) {
-  [data-sidebar-scrollport] {
-    -webkit-overflow-scrolling: touch;
-    overscroll-behavior-y: contain;
-  }
-  [data-sidebar-scrollport] :has(> [data-sidebar-list-area]) {
-    height: auto !important;
-    max-height: none !important;
-  }
-  /* 搜索展开仍至少占一个外层视口：零结果时不缩短工作区、不让导航跳动；
-     多结果由 height:auto 继续撑开，统一走外层滚动。 */
-  [data-sidebar-scrollport] :has(> [data-sidebar-list-area]):has([data-sidebar-workspace-header] input[tabindex='0']) {
-    min-height: 100cqh;
-  }
-  [data-sidebar-scrollport] [data-sidebar-list-area] {
-    overflow: visible !important;
-  }
-}
 /* 内容左对齐:原语 Button(mXdinW_md)与单类选择器同优先级且注入更晚,
    会把 justify-content/padding 盖成 center/0 14px。提升到 元素+类
    两级选择器稳定压过它,与 bridge-next 参考实现(flex-start+0 10px 0 8px)

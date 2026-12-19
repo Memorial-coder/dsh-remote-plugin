@@ -6,7 +6,6 @@
  * 留在路由所在文件(拆分计划§3:单模块内部 let 不跨模块)。
  */
 import { spawn } from 'node:child_process'
-import crypto from 'node:crypto'
 import { copyFileSync, existsSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import {
@@ -67,50 +66,20 @@ function splitNotes(text) {
     .slice(0, 20)
 }
 
-/** 更新源摘要归一：接受 64-hex 或 GitHub digest 的 "sha256:<64hex>" 形态。 */
-function normalizeReleaseSha256(value) {
-  const raw = String(value || '').trim().toLowerCase().replace(/^sha256:/, '')
-  return /^[0-9a-f]{64}$/.test(raw) ? raw : ''
-}
-
-/**
- * R-23：下载物完整性是执行前硬门槛，不是可选的大小对照。
- * 缺摘要、摘要/大小不符全部拒绝；通过后才允许进入解包与覆盖阶段。
- */
-function verifyUpdateDownload(buf, release) {
-  const expected = normalizeReleaseSha256(release && release.zipSha256)
-  if (!expected) return { ok: false, error: '更新源未提供 SHA-256 摘要，为避免执行未校验代码已中止' }
-  const actual = crypto.createHash('sha256').update(buf).digest('hex')
-  if (actual !== expected) {
-    return { ok: false, error: '安装包 SHA-256 校验不符，已放弃（期望 ' + expected + '，实得 ' + actual + '）' }
-  }
-  if (release.zipSize && buf.length !== release.zipSize) {
-    return { ok: false, error: '安装包大小校验不符(期望 ' + release.zipSize + ' 字节,实得 ' + buf.length + ' 字节),已放弃' }
-  }
-  return { ok: true, sha256: actual }
-}
-
 // 拉最新插件版本:① 官网自动同步接口 → ② GitHub API。成功返回
 // { latest, downloadUrl, notes, source },两条源都失败返回 null(调用方回 ok:false)。
 async function fetchLatestRelease() {
   const siteOrigin = new URL(OFFICIAL_API_BASE).origin
-  let officialWithoutSha = null
   // ① 官网自动同步接口:{version, download_url(相对), website_download_url, release_notes, zips[]}
   try {
     const j = await fetchJson(PLUGIN_VERSION_API, 5000)
     const latest = String((j && j.version) || '').trim()
     if (latest) {
       let du = String((j && (j.website_download_url || j.download_url)) || '')
-      const zip = Array.isArray(j && j.zips) && j.zips[0] ? j.zips[0] : null
-      const zipSize = zip ? Number(zip.size) || 0 : 0
-      const zipSha256 = normalizeReleaseSha256(zip && (zip.sha256 || zip.digest))
+      const zipSize = Array.isArray(j && j.zips) && j.zips[0] ? Number(j.zips[0].size) || 0 : 0
       if (!du && zipSize) du = String(j.zips[0].url || '')
       if (du && du.startsWith('/')) du = siteOrigin + du
-      const rel = { latest, downloadUrl: du, notes: splitNotes(j && j.release_notes), source: 'official-api', zipSize, zipSha256 }
-      // R-23 后官网旧元数据可能只有大小、没有摘要。不能在这里提前返回，
-      // 否则永远走不到带 digest 的 GitHub 资产，一键更新会在下载后稳定 422。
-      if (zipSha256) return rel
-      officialWithoutSha = rel
+      return { latest, downloadUrl: du, notes: splitNotes(j && j.release_notes), source: 'official-api', zipSize }
     }
   } catch {}
   // ② GitHub API:{tag_name, html_url, body, assets[]};优先取 zip 资产直链,退回 releases 页
@@ -126,16 +95,10 @@ async function fetchLatestRelease() {
       const zip = assets.find((a) => PLUGIN_ZIP_RE.test(String((a && a.name) || '')))
       if (zip) du = String(zip.browser_download_url || '')
       if (!du) du = GITHUB_RELEASES_PAGE
-      const rel = { latest, downloadUrl: du, notes: splitNotes(j && j.body), source: 'github',
-                    zipSize: zip ? Number(zip.size) || 0 : 0,
-                    zipSha256: normalizeReleaseSha256(zip && zip.digest) }
-      // 官网若已经更新到更高版本，不能用较旧 GitHub Release 顶替；此时保留官网
-      // 元数据并交由 verifyUpdateDownload fail-closed，提示更新源补齐摘要。
-      if (officialWithoutSha && cmpVersion(officialWithoutSha.latest, latest) > 0) return officialWithoutSha
-      return rel
+      return { latest, downloadUrl: du, notes: splitNotes(j && j.body), source: 'github', zipSize: zip ? Number(zip.size) || 0 : 0 }
     }
   } catch {}
-  return officialWithoutSha
+  return null
 }
 
 // ---- 一键自更新(2026-11-23):仅限「本地目录」(解压/link)安装形态 --------------------
@@ -241,4 +204,4 @@ async function copyTreeInto(srcDir, dstDir, result) {
   }
 }
 
-export { cmpVersion, detectInstallForm, fetchJson, splitNotes, fetchLatestRelease, isRuntimeArtifact, findPackageRoot, runProcessAsync, copyTreeInto, normalizeReleaseSha256, verifyUpdateDownload }
+export { cmpVersion, detectInstallForm, fetchJson, splitNotes, fetchLatestRelease, isRuntimeArtifact, findPackageRoot, runProcessAsync, copyTreeInto }

@@ -99,31 +99,6 @@ const sig = async (req, res, url) => {
           return
 }
 
-const computerName = async (req, res, url) => {
-          // 电脑名(2026-12-18):读/改闸机 settings.computer_name;出码 URL 的
-          // name 参数与 /sysinfo 的 name 字段都以它为最高优先(缺省=主机名)。
-          // POST 属宿主机配置变更,仅限本机(与 session-days 同口径);
-          // GET 放行(远程面板要展示当前名)。空 name=恢复默认主机名。
-          const isPost = req.method === 'POST'
-          if (isPost && !isLocalCall(req)) { sendJson(res, 403, LOCAL_ONLY_DENY); return }
-          try {
-            const nm = encodeURIComponent(url.searchParams.get('name') || '')
-            const target = 'http://127.0.0.1:' + gatePort()
-              + '/browserctl-gate/computer-name'
-              + (isPost ? '?name=' + nm : '')
-            const r = await fetch(target, {
-              method: isPost ? 'POST' : 'GET',
-              headers: adminHeaders(),
-              signal: AbortSignal.timeout(6000),
-            })
-            const j = await r.json().catch(() => ({}))
-            sendJson(res, r.status, j && j.ok ? j : { ok: false, error: (j && j.error) || ('闸机返回 ' + r.status) })
-          } catch (e) {
-            sendJson(res, 503, { ok: false, error: '闸机未运行或不可达: ' + String(e) })
-          }
-          return
-}
-
 const sigToggle = async (req, res, url) => {
           // M4(2026-12-10 测试报告):切 L1 强制开关属安全姿态变更,仅限本机
           // (远程面板的签名卡读值/状态灯照常可用)。
@@ -204,7 +179,6 @@ export const ROUTES = {
   '/browserctl/api/blacklist-remove': blacklistRemove,
   '/browserctl/api/blacklist-add': blacklistAdd,
   '/browserctl/api/session-days': sessionDays,
-  '/browserctl/api/computer-name': computerName,
   '/browserctl/api/sig': sig,
   '/browserctl/api/sig-toggle': sigToggle,
   '/browserctl/api/sig-health': sigHealth,

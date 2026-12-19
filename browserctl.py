@@ -1899,9 +1899,15 @@ var css='#dshSysMask{--bg:#f8fafc;--card:#ffffff;--line:#eef2f7;--line2:#f1f5f9;
  +'--stpricedbg:rgba(16,185,129,.16);--stpricedtx:#34d399;--stunprbg:rgba(245,158,11,.16);--stunprtx:#fbbf24;'
  +'--stambbg:rgba(59,130,246,.16);--stambtx:#7cabf8;--stunsbg:rgba(239,68,68,.16);--stunstx:#f87171;'
  +'--errbg:rgba(239,68,68,.12);--errbd:rgba(239,68,68,.35);--errtx:#f87171}'
- +'#dshSysMask.open{opacity:1;pointer-events:auto}'
- /* 视口无关(用户要求):面板永远保持 600px 视口时的形态——sheet 定宽居中,不随视口拉伸 */
- +'#dshSysMask .sheet{position:fixed;left:50%;right:auto;bottom:0;width:600px;max-width:100%;max-height:88vh;display:flex;flex-direction:column;overscroll-behavior:contain;'
+  +'#dshSysMask.open{opacity:1;pointer-events:auto}'
+  /* 宽度策略(2026-12-19 起,头部 ⋯ 菜单可调):默认仍是 600px 定宽居中(2026-11-16
+     「视口无关」形态不变,无存储时走这里的 600px 兜底);⋯菜单里可选「自适应」
+     (width:100%,跟随视口/窗口变化)或 320–2000px 任意宽度,选择记入 localStorage
+     (dsh_sys_sheet_auto / dsh_sys_sheet_px)。sheet 的实际宽度由 applySheetWidth()
+     写内联 style。各种宽度下的内容适配走 #dshSysMask 上的 sw-n/sw-m/sw-w/sw-x 类
+     (syncSheetClass 按 sheet 渲染宽度切换;不能用媒体查询——媒体查询跟的是视口,
+     跟 sheet 宽度是两回事)。 */
+  +'#dshSysMask .sheet{position:fixed;left:50%;right:auto;bottom:0;width:600px;max-width:100%;max-height:88vh;display:flex;flex-direction:column;overscroll-behavior:contain;'
  +'-webkit-overflow-scrolling:touch;box-sizing:border-box;border-radius:20px 20px 0 0;background:var(--sheetbg);color:var(--tx);'
  +'transform:translate(-50%,100%);transition:transform .26s cubic-bezier(.2,.7,.3,1);'
  +'box-shadow:0 -12px 40px rgba(0,0,0,.35)}'
@@ -1930,11 +1936,32 @@ var css='#dshSysMask{--bg:#f8fafc;--card:#ffffff;--line:#eef2f7;--line2:#f1f5f9;
  +'#dshSysMask .pab.ok{background:#10b981}'
  /* 更多菜单 */
  +'#dshSysMask .menu{position:fixed;right:10px;top:52px;z-index:2147483100;background:var(--card);border-radius:12px;'
- +'box-shadow:0 8px 30px rgba(15,23,42,.18);border:1px solid var(--line);min-width:150px;overflow:hidden;display:none}'
+  +'box-shadow:0 8px 30px rgba(15,23,42,.18);border:1px solid var(--line);min-width:244px;max-height:72vh;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;display:none}'
  +'#dshSysMask .menu.open{display:block}'
  +'#dshSysMask .menu button{display:block;width:100%;text-align:left;border:0;background:none;padding:11px 14px;'
  +'font-size:13px;color:var(--btnTx);cursor:pointer;font-family:inherit}'
  +'#dshSysMask .menu button:active{background:var(--btn)}'
+  /* ⋯菜单「面板宽度」区(2026-12-19):交互对齐移动端工具条视口步进器
+     (−/数值/+,±20;点数值就地输入;长按数值恢复自适应)。本段必须排在
+     .menu button 之后——同优先级靠后者胜,否则会被 11px 14px 的通用按钮内边距盖掉。 */
+  +'#dshSysMask .mhr{height:1px;background:var(--line);margin:4px 12px}'
+  +'#dshSysMask .mwt{padding:8px 14px 0;font-size:10.5px;font-weight:600;color:var(--tx3)}'
+  +'#dshSysMask .mchips{display:flex;flex-wrap:wrap;gap:6px;padding:7px 12px 0}'
+  +'#dshSysMask .mchips button{flex:0 0 auto;height:30px;padding:0 11px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--btnTx);font-size:11.5px;font-weight:600;cursor:pointer;font-family:inherit}'
+  +'#dshSysMask .mchips button.on{background:var(--acc);border-color:var(--acc);color:#fff}'
+  +'#dshSysMask .mstep{display:flex;align-items:center;gap:8px;padding:8px 12px 10px}'
+  +'#dshSysMask .mstep .sd{width:40px;height:32px;flex:0 0 40px;padding:0;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--btnTx);font-size:17px;line-height:1;cursor:pointer;font-family:inherit}'
+  +'#dshSysMask .mstep .sd:active{background:var(--btn)}'
+  +'#dshSysMask .mstep .sd[disabled]{opacity:.35;pointer-events:none}'
+  +'#dshSysMask .mstep .sv{flex:1;min-width:0;height:32px;box-sizing:border-box;display:flex;align-items:center;justify-content:center;padding:0 6px;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--tx);font-size:12.5px;font-weight:600;font-variant-numeric:tabular-nums;cursor:pointer;user-select:none;-webkit-user-select:none;overflow:hidden;white-space:nowrap}'
+  +'#dshSysMask .mstep .sv input{width:100%;height:28px;box-sizing:border-box;padding:0;text-align:center;border:0;border-radius:6px;background:var(--inputbg);color:var(--tx);font-size:12.5px;font-weight:600;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;outline:none;-webkit-appearance:none;appearance:none}'
+  +'#dshSysMask .mstep .sv input::-webkit-outer-spin-button,#dshSysMask .mstep .sv input::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}'
+  /* sheet 实际宽度档位(sw-* 类挂在 #dshSysMask,由 syncSheetClass 按渲染宽度切换;
+     sw-n(<480)不加分规则——手机窄屏本来就一直是今天这套压缩形态,不动零回归) */
+  +'#dshSysMask.sw-w .stats,#dshSysMask.sw-x .stats{grid-template-columns:repeat(4,1fr)}'
+  +'#dshSysMask.sw-w .fgrid2{grid-template-columns:repeat(5,1fr)}'
+  +'#dshSysMask.sw-x .fgrid2{grid-template-columns:repeat(7,1fr)}'
+  +'#dshSysMask.sw-x .lgc .meta{grid-template-columns:1fr 1fr 1fr}'
  /* 通用卡片/区块 */
  +'#dshSysMask .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px;margin-bottom:10px}'
  +'#dshSysMask .ct{display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;color:var(--tx2);margin-bottom:8px}'
@@ -2265,6 +2292,77 @@ function rangeDates(r){
   if(r==='m30') return [dayText(new Date(now.getTime()-29*86400000)),today];
   return [today.slice(0,8)+'01',today];
 }
+/* ============ 面板宽度(2026-12-19,⋯菜单可调) ============ */
+/* 默认 600px(与 2026-11-16 定宽形态一致);「自适应」= width:100% 跟随视口。
+   存储口径:有 dsh_sys_sheet_auto='1' → 自适应;否则有 dsh_sys_sheet_px(320–2000)
+   → 固定 px;两者都没有(老用户/清过存储)→ 默认 600,行为与旧版一致。 */
+var W_MIN=320, W_MAX=2000, W_STEP=20, W_DEFAULT=600;
+var LS_SHEET_AUTO='dsh_sys_sheet_auto', LS_SHEET_PX='dsh_sys_sheet_px';
+var sheetW={mode:'px',px:W_DEFAULT}, sheetRzT=0, sheetRzOn=false;
+try{
+  if (localStorage.getItem(LS_SHEET_AUTO)==='1') sheetW.mode='auto';
+  var _swp=parseInt(localStorage.getItem(LS_SHEET_PX)||'',10);
+  if (_swp>=W_MIN&&_swp<=W_MAX) sheetW.px=_swp;
+}catch(e){}
+function sheetEl(){ return mask?mask.querySelector('.sheet'):null; }
+function effectiveSheetW(){ var sh=sheetEl(); return sh?Math.round(sh.getBoundingClientRect().width):W_DEFAULT; }
+function syncSheetClass(){
+  if (!mask) return;
+  var w=effectiveSheetW();
+  var c=(w>=1080)?'sw-x':(w>=720)?'sw-w':(w>=480)?'sw-m':'sw-n';
+  if (mask._swc!==c){
+    if (mask._swc) mask.classList.remove(mask._swc);
+    mask.classList.add(c); mask._swc=c;
+  }
+}
+function rerenderUsageIfOpen(){
+  /* 宽度变了要重排趋势图几何(viewBox W 随 sheet 渲染宽折算,渲染高度才不会随宽度暴涨) */
+  if (!opened||tab!=='u'||uTab!=='ov'||!uData||!ubdEl) return;
+  var m=ubdEl.querySelector('#dshUMain'); if(m) renderUsageOv(m,uData.data);
+}
+function syncWidthUI(){
+  if (!menuEl) return;
+  var val=menuEl.querySelector('#dshSysWVal'); if(!val) return;
+  if (val.querySelector('input')) return;   /* 就地输入中,不打断 */
+  val.textContent=sheetW.mode==='auto'?'自适应':(sheetW.px+' px');
+  menuEl.querySelectorAll('#dshSysWChips button').forEach(function(b){
+    var w=b.getAttribute('data-w');
+    b.className=((sheetW.mode==='auto'&&w==='auto')||(sheetW.mode==='px'&&w===String(sheetW.px)))?'on':'';
+  });
+  var dec=menuEl.querySelector('[data-wact="dec"]'), inc=menuEl.querySelector('[data-wact="inc"]');
+  if (dec) dec.disabled=(sheetW.mode==='px'&&sheetW.px<=W_MIN);
+  if (inc) inc.disabled=(sheetW.mode==='px'&&sheetW.px>=W_MAX);
+}
+function applySheetWidth(){
+  var sh=sheetEl(); if(!sh) return;
+  sh.style.width=(sheetW.mode==='auto')?'100%':(sheetW.px+'px');
+  syncSheetClass(); syncWidthUI(); rerenderUsageIfOpen();
+}
+function persistSheetW(){
+  /* 只在用户真的改宽度时落盘(2026-12-19):ensure() 打开面板绝不写存储,
+     「没动过=无键=默认 600」的口径保持干净,老用户零痕迹。 */
+  try{
+    if (sheetW.mode==='auto'){ localStorage.removeItem(LS_SHEET_PX); localStorage.setItem(LS_SHEET_AUTO,'1'); }
+    else { localStorage.removeItem(LS_SHEET_AUTO); localStorage.setItem(LS_SHEET_PX,String(sheetW.px)); }
+  }catch(e){}
+}
+function setSheetWidth(px){
+  if (px==null){ sheetW.mode='auto'; }
+  else { sheetW.mode='px'; sheetW.px=Math.max(W_MIN,Math.min(W_MAX,Math.round(px))); }
+  applySheetWidth(); persistSheetW();
+  setHint(sheetW.mode==='auto'?'面板宽度：自适应（跟随视口）':('面板宽度已设为 '+sheetW.px+' px'));
+}
+function nudgeWidth(d){
+  var base=(sheetW.mode==='auto')?effectiveSheetW():sheetW.px;
+  setSheetWidth(base+d);
+}
+function installSheetResize(){
+  if (sheetRzOn) return; sheetRzOn=true;
+  try{ window.addEventListener('resize',function(){
+    clearTimeout(sheetRzT);
+    sheetRzT=setTimeout(function(){ syncSheetClass(); rerenderUsageIfOpen(); },150);
+  }); }catch(e){}
+}
 /* ============ 外壳 ============ */
 function ensure(){
   if (mask && mask.isConnected) return;
@@ -2282,13 +2380,30 @@ function ensure(){
      +'<div class="pfoot"><div class="hint" id="dshSysHint"></div>'
      +'<button class="pab ghost" id="dshSysRf" type="button">刷新</button></div>'
      +'</div>'
-     +'<div class="menu" id="dshSysMenu"><button data-act="reload" type="button">重新加载页面</button></div>';
+     +'<div class="menu" id="dshSysMenu">'
+     +'<div class="mwt">面板宽度</div>'
+     +'<div class="mchips" id="dshSysWChips">'
+     +'<button data-w="auto" type="button">自适应</button>'
+     +'<button data-w="480" type="button">480</button>'
+     +'<button data-w="600" type="button">600</button>'
+     +'<button data-w="800" type="button">800</button>'
+     +'<button data-w="1000" type="button">1000</button>'
+     +'</div>'
+     +'<div class="mstep">'
+     +'<button class="sd" data-wact="dec" type="button" aria-label="减小面板宽度">−</button>'
+     +'<div class="sv" id="dshSysWVal" title="点按输入宽度，长按恢复自适应">600 px</div>'
+     +'<button class="sd" data-wact="inc" type="button" aria-label="增大面板宽度">＋</button>'
+     +'</div>'
+     +'<div class="mhr"></div>'
+     +'<button data-act="reload" type="button">重新加载页面</button>'
+     +'</div>';
     var st=document.createElement('style'); st.textContent=css; mask.appendChild(st);
     document.documentElement.appendChild(mask);
     applySysTheme(); watchSysTheme();
     bodyEl=mask.querySelector('#dshSysBd'); ubdEl=mask.querySelector('#dshSysUbd');
     fbdEl=mask.querySelector('#dshSysFbd'); latEl=mask.querySelector('.plat');
     footEl=mask.querySelector('.pfoot'); menuEl=mask.querySelector('#dshSysMenu');
+    applySheetWidth(); installSheetResize();
     mask.addEventListener('click',function(e){ if(e.target===mask) closeP(); });
     mask.querySelector('.px').addEventListener('click',closeP);
     mask.querySelector('.pmore').addEventListener('click',function(e){
@@ -2307,11 +2422,60 @@ function ensure(){
     });
     document.addEventListener('click',function(e){
       if(menuEl&&menuEl.classList.contains('open')&&!menuEl.contains(e.target)) menuEl.classList.remove('open'); });
+    try{
+      bodyEl.addEventListener('touchmove',function(){ if(menuEl) menuEl.classList.remove('open'); },{passive:true});
+      bodyEl.addEventListener('wheel',function(){ if(menuEl) menuEl.classList.remove('open'); },{passive:true});
+    }catch(e){}
     menuEl.addEventListener('click',function(e){
       var b=e.target.closest('button'); if(!b) return;
+      var act=b.getAttribute('data-act');
+      if (act==='reload'){ menuEl.classList.remove('open'); hardReload(); return; }
+      var w=b.getAttribute('data-w');
+      if (w){ setSheetWidth(w==='auto'?null:parseInt(w,10)); return; }  /* 宽度操作不收菜单,方便连续调 */
+      var wa=b.getAttribute('data-wact');
+      if (wa==='dec'){ nudgeWidth(-W_STEP); return; }
+      if (wa==='inc'){ nudgeWidth(W_STEP); return; }
       menuEl.classList.remove('open');
-      if(b.getAttribute('data-act')==='reload') hardReload();
     });
+    /* 数值位:点按=就地输入(回车/失焦确认,Esc 取消);长按 600ms=恢复自适应。
+       与移动端工具条同款交互;App WebView 的 prompt/confirm 被壳吞掉,必须就地输入。 */
+    var wval=menuEl.querySelector('#dshSysWVal');
+    if (wval){
+      var wlpT=0, wlpFired=0;
+      var wlpStart=function(){
+        if (wval.querySelector('input')) return;
+        clearTimeout(wlpT);
+        wlpT=setTimeout(function(){ wlpFired=Date.now(); setSheetWidth(null); },600);
+      };
+      var wlpEnd=function(){ clearTimeout(wlpT); };
+      wval.addEventListener('touchstart',wlpStart,{passive:true});
+      ['touchend','touchcancel','touchmove'].forEach(function(t){ wval.addEventListener(t,wlpEnd,{passive:true}); });
+      wval.addEventListener('mousedown',wlpStart);
+      wval.addEventListener('mouseup',wlpEnd);
+      wval.addEventListener('mouseleave',wlpEnd);
+      wval.addEventListener('click',function(ev){
+        ev.stopPropagation();
+        if (Date.now()-wlpFired<800) return;   /* 长按刚触发过,别把输入框也弹出来 */
+        if (wval.querySelector('input')) return;
+        var cur=(sheetW.mode==='auto')?effectiveSheetW():sheetW.px;
+        var inp=document.createElement('input');
+        inp.type='number'; inp.min=String(W_MIN); inp.max=String(W_MAX);
+        inp.setAttribute('inputmode','numeric'); inp.value=String(cur);
+        wval.textContent=''; wval.appendChild(inp);
+        inp.focus(); inp.select();
+        inp.addEventListener('keydown',function(e){
+          e.stopPropagation();
+          if (e.key==='Enter') inp.blur();
+          if (e.key==='Escape') inp.value='';
+        });
+        inp.addEventListener('click',function(e){ e.stopPropagation(); });
+        inp.addEventListener('blur',function(){
+          var n=parseInt(inp.value,10);
+          inp.remove();
+          if (isFinite(n)&&n>0) setSheetWidth(n); else syncWidthUI();
+        });
+      });
+    }
     mask.querySelectorAll('.ptabs button').forEach(function(b){
       b.addEventListener('click',function(){ setTab(b.getAttribute('data-t')); }); });
     document.getElementById('dshSysRf').addEventListener('click',function(){
@@ -2327,13 +2491,15 @@ function setBtnState(txt,cls){ var b=document.getElementById('dshSysRf'); if(!b)
   b.textContent=txt; b.className='pab'+(cls?' '+cls:''); }
 function closeP(){ opened=false; if(mask) mask.classList.remove('open');
   if(timer){ clearInterval(timer); timer=null; } }
-function openP(){ ensure(); opened=true; mask.classList.add('open');
+function openP(){ ensure(); opened=true; mask.classList.add('open'); syncSheetClass();
   if(tab==='u'){ loadUsageSub(false); } else if(tab==='f'){ if(!fb.inited) fbGo(null,false); }
   else loadSys(true);
   if(timer) clearInterval(timer);
   timer=setInterval(function(){ if(opened&&tab==='sys') loadSys(false); },1000); }
 function setTab(t){
   if(!mask) return;
+  syncSheetClass();
+  if(menuEl) menuEl.classList.remove('open');   /* 菜单浮在页签上方,切页签先收 */
   if(t!=='u'&&t!=='f') t='sys';
   tab=t;
   mask.querySelectorAll('.ptabs button').forEach(function(b){
@@ -2568,8 +2734,12 @@ function monotonePath(pts){
   }
   return d;
 }
-function renderTrendSvg(series,mode){
-  var W=320,H=150,padL=36,padR=8,padT=12,padB=22;
+function renderTrendSvg(series,mode,W0){
+  /* W0=期望几何宽(renderUsageOv 按 sheet 渲染宽折算传入)。渲染高=容器宽*150/W,
+     所以 W 取「容器宽/2」起就把渲染高度压到 ≤300px;容器宽 ≤640 时维持 W=320——
+     默认 600px 形态下与旧版渲染同参数,零观感回归。 */
+  var W=(typeof W0==='number'&&isFinite(W0))?Math.max(320,Math.ceil(W0/2)):320;
+  var H=150,padL=36,padR=8,padT=12,padB=22;
   var plotW=W-padL-padR, plotH=H-padT-padB, baseY=padT+plotH;
   var mx=1;
   series.forEach(function(s0){ if(s0.input>mx) mx=s0.input; if(s0.output>mx) mx=s0.output; });
@@ -2635,13 +2805,15 @@ function renderUsageOv(m,j){
    +stat('调用','k',String(Math.round(t.calls||0)),'次请求',(function(){
        return sparkline(pick('calls'),'#8b5cf6','bars'); })())
    +'</div>';
-  /* 趋势图(recharts 观感:单调平滑曲线 + 线下渐变面积 + 柔和网格 + 悬浮十字) */
+  /* 趋势图(recharts 观感:单调平滑曲线 + 线下渐变面积 + 柔和网格 + 悬浮十字)。
+     trendW=去掉 pbody 32px + 卡片 24px 内边距后的内容宽;viewBox W 随之走,高度才恒定 */
+  var trendW=(function(){ try{ var sh=sheetEl(); var w=sh?Math.round(sh.getBoundingClientRect().width)-60:0; return (w>=260)?w:320; }catch(e){ return 320; } })();
   var trend='';
   if(series.length>=2){
     trend='<div class="card"><div class="ct">用量趋势<span class="sp"></span><span class="seg">'
      +'<button data-c="line" type="button"'+(uChart==='line'?' class="on"':'')+'>折线</button>'
      +'<button data-c="bar" type="button"'+(uChart==='bar'?' class="on"':'')+'>柱状</button></span></div>'
-     +renderTrendSvg(series,uChart)
+     +renderTrendSvg(series,uChart,trendW)
      +'<div style="display:flex;gap:14px;margin-top:6px;font-size:10.5px;color:var(--tx2)">'
      +'<span><i style="display:inline-block;width:8px;height:3px;border-radius:2px;background:#3b82f6;vertical-align:middle;margin-right:4px"></i>输入</span>'
      +'<span><i style="display:inline-block;width:8px;height:3px;border-radius:2px;background:#10b981;vertical-align:middle;margin-right:4px"></i>输出</span></div></div>';
@@ -5340,6 +5512,25 @@ def pair_status(grant):
 
 # ---- 引导链接:HMAC 签名 + 过期时间(gate 侧校验,替代 nginx 静态密钥比较) ----
 
+def _bootstrap_secret():
+    """R-19：bootstrap 独立的本地签名密钥，不再复用 link_secret。
+
+    link_secret 在服务器 nginx conf 也有副本，沦陷即可伪造引导链接；本字段只在
+    闸机 state 里生成和读取。切换后旧 link_secret 签名链接自然失效，不能用于
+    「兼容过渡期」继续放行，否则沦陷路径会永久保留。
+    """
+    try:
+        current = read_state().get("bootstrap_secret")
+        if current:
+            return current
+    except Exception:
+        pass
+    cand = _secrets.token_hex(32)
+    # setdefault 的返回值是已有密钥或 None；mutator 必须返回整个 state dict，
+    # 不能把候选字符串当成 update_state 的覆盖值（历史曾因此毁过 state）。
+    st = update_state(lambda x: x.setdefault("bootstrap_secret", cand) or x)
+    return st.get("bootstrap_secret") or cand
+
 def _b64u(b):
     return base64.urlsafe_b64encode(b).rstrip(b"=").decode()
 
@@ -5355,7 +5546,7 @@ def make_bootstrap_token(link_secret, ttl_seconds=86400, uses=1):
     payload = {"v": 1, "exp": int(time.time()) + int(ttl_seconds),
                "n": _secrets.token_urlsafe(8), "u": int(uses)}
     body = _b64u(json.dumps(payload, separators=(",", ":")).encode())
-    sig = _b64u(hmac.new(link_secret.encode(), body.encode(), hashlib.sha256).digest())
+    sig = _b64u(hmac.new(_bootstrap_secret().encode(), body.encode(), hashlib.sha256).digest())
     return body + "." + sig
 
 
@@ -5366,7 +5557,7 @@ def verify_bootstrap_token(link_secret, token, now=None):
     body, _, sig = token.partition(".")
     if not body or not sig:
         return None
-    expect = _b64u(hmac.new(link_secret.encode(), body.encode(), hashlib.sha256).digest())
+    expect = _b64u(hmac.new(_bootstrap_secret().encode(), body.encode(), hashlib.sha256).digest())
     if not hmac.compare_digest(expect, sig):
         return None
     try:
@@ -10783,7 +10974,9 @@ class GateHandler(BaseHTTPRequestHandler):
                 fwd_last = ips[-1]  # nginx 追加的最后一跳才是真实客户端
         if real:
             real = real.split(",")[0].strip()
-            if not fwd_last or fwd_last == real:
+            # R-13：孤立 X-Real-IP 不再可信。只有与 XFF 最后一跳同时存在
+            # 且一致，才证明它来自边缘 nginx；否则按 socket 对端处理。
+            if fwd_last and fwd_last == real:
                 return real or peer
             # 头之间自相矛盾:不可信,退回 socket 对端(回环),交给单 IP 限速/
             # 黑名单按 127.0.0.1 处理,并叠加全局防爆破熔断兜底
@@ -11270,6 +11463,9 @@ class GateHandler(BaseHTTPRequestHandler):
         try:
             return json.loads(self.rfile.read(max(n, 0)) or b"{}")
         except Exception:
+            # R-71：400 也必须关闭连接，防止 Content-Length 撒谎后的残留字节
+            # 被 BaseHTTPRequestHandler 当成下一条请求行解析。
+            self.close_connection = True
             self._send_json(400, {"ok": False, "error": "请求格式错误"})
             return None
 
@@ -11352,6 +11548,11 @@ class GateHandler(BaseHTTPRequestHandler):
     _ws_selfheal_at = 0.0       # 上次饱和自愈触发时刻(1 小时冷却用)
     _ws_gentle_at = 0.0         # F8:上次「温和回收」时刻(无效则下一窗口升级重启)
     _ws_conns = set()           # F8:在册 WS 连接(handler),温和回收时强制断开
+    # R-65：SSE 同款饱和观测/回收状态（此前只有 WS 有防呆 B，SSE 是盲区）。
+    _sse_saturated_since = 0.0
+    _sse_selfheal_at = 0.0
+    _sse_gentle_at = 0.0
+    _sse_conns = set()
 
     def _relay_ws(self):
         global _ws_active
@@ -11894,6 +12095,44 @@ class GateHandler(BaseHTTPRequestHandler):
             return "连接被中断"
         return "连接异常"
 
+    def _note_upstream_error(self, status, resp_headers, data):
+        """面板排障捕捉(2026-12-18,工单 T-20261218-930aa1):已验签会话经闸机代理
+        给 DSH 的响应 ≥400 时,把「方法 路径 → 状态码 + content-type + body 前 120
+        字节摘要」记进事件环。远程用户报「插件面板打不开/未返回预期的 JSON/请使用
+        一次性安全链接」这类问题时,诊断导出自带事件环,拦截层与拦截页文案原文
+        一目了然,不用再猜是闸机、nginx 还是 DSH/插件拦的。限频:同 (方法,路径,状态)
+        30s 窗口只记 1 条,防 webpair 3s 轮询这类 403 刷爆事件环;只记 path 不记
+        query(?k=/at=/g= 等凭据参数不落盘,与全文件脱敏口径一致)。流式响应
+        (chunked/SSE)不读正文,不在此捕捉。"""
+        try:
+            p = urllib.parse.urlsplit(self.path).path
+            key = (self.command, p, int(status))
+            now = time.time()
+            table = getattr(GateHandler, "_UPSTREAM_ERR_NOTE", None)
+            if table is None:
+                table = {}
+                GateHandler._UPSTREAM_ERR_NOTE = table
+            if now - (table.get(key) or 0.0) < 30.0:
+                return
+            if len(table) > 256:
+                table.clear()
+            table[key] = now
+            ctype = ""
+            for k, v in (resp_headers or []):
+                if str(k).lower() == "content-type":
+                    ctype = str(v)[:60]
+                    break
+            head = ""
+            try:
+                head = re.sub(r"\s+", " ",
+                              (data or b"")[:160].decode("utf-8", "replace")).strip()
+            except Exception:
+                head = ""
+            _append_event("upstream_err", "%s %s -> %d ct=%s body=%s"
+                          % (self.command, p, int(status), ctype, head[:120]))
+        except BaseException:
+            pass
+
     def _proxy(self, extra_set_cookie=None):
         """反代 DSH：计时并记录逐请求日志（New API 风格使用详情）。"""
         self._resp_status = 0
@@ -11965,6 +12204,22 @@ class GateHandler(BaseHTTPRequestHandler):
                 return gate_cookie_is_temporary(self._gate_cookie_raw(), secret)
             except Exception:
                 return False
+
+    def _proxy_set_source_headers(self, fwd_headers):
+        """R-18：反代来源头不可由客户端自报，按信任链重新生成/剥离。
+
+        远程请求一律覆盖为 _client_ip 已验证的来源；本机直连则剥离伪造的
+        X-Real-IP/XFF，让插件 isLocalCall 保持「无转发头才是本机」语义。
+        """
+        incoming_real = self.headers.get("X-Real-IP")
+        incoming_fwd = self.headers.get("X-Forwarded-For")
+        ip = self._client_ip()
+        if ip in ("127.0.0.1", "::1", "::ffff:127.0.0.1") and not incoming_real and not incoming_fwd:
+            fwd_headers.pop("X-Real-IP", None)
+            fwd_headers.pop("X-Forwarded-For", None)
+        else:
+            fwd_headers["X-Real-IP"] = ip
+            fwd_headers["X-Forwarded-For"] = ip
 
     def _proxy_inner(self, extra_set_cookie=None):
         # URL 级高危面先行拦截（CDP/文件读/插件/终端/设置等），不能落在 304 后。
@@ -12046,6 +12301,7 @@ class GateHandler(BaseHTTPRequestHandler):
             if k.lower() in self.HOP_HEADERS or k.lower() == "host":
                 continue
             fwd_headers[k] = v
+        self._proxy_set_source_headers(fwd_headers)
         # Host/Origin/Referer 无条件改写为 authority(kb/08 H-06 对齐 nginx 侧):DSH 的
         # dsh-auth Cookie 绑定 authority=127.0.0.1,Host 带端口(如本机直开 127.0.0.1:3080)
         # 时 authority 对不上 → 恒 401「reopen the URL」(2026-11-08 本机实测)。
@@ -12204,6 +12460,8 @@ class GateHandler(BaseHTTPRequestHandler):
                 _sse_dev = ""
             with _gate_lock:
                 if _sse_active >= MAX_SSE_CONCURRENT:
+                    if GateHandler._sse_saturated_since <= 0.0:
+                        GateHandler._sse_saturated_since = time.time()
                     _upstream_release(port, conn, reusable=False)  # 响应未消费,不可回池
                     self._send(503, "SSE 连接暂时占满,几十秒内自动释放,请稍后重试", "text/plain")
                     return
@@ -12215,6 +12473,8 @@ class GateHandler(BaseHTTPRequestHandler):
                 _sse_active += 1
                 if _sse_dev:
                     _sse_per_dev[_sse_dev] = _sse_per_dev.get(_sse_dev, 0) + 1
+                GateHandler._sse_conns.add(self)
+                GateHandler._sse_saturated_since = 0.0
         # 非流式:先读全量,再按准确 Content-Length 发头(顺序不能反,否则帧错位)
         data = None
         cache_ctl = None
@@ -12249,6 +12509,10 @@ class GateHandler(BaseHTTPRequestHandler):
                            % (MAX_RESPONSE_BYTES // (1024 * 1024),))
                 return
             data = b"".join(parts)
+            # 上游(DSH/插件)返回 4xx/5xx:把拦截层与响应体摘要记进事件环,
+            # 诊断导出可直读(见 _note_upstream_error 注释,2026-12-18)。
+            if resp.status >= 400:
+                self._note_upstream_error(resp.status, resp_headers, data)
             if panel_root_html:
                 data = self._inject_pwa_tags(data)  # 在压缩前注入,ETag 才覆盖注入后的字节
             elif is_html_doc:
@@ -12378,6 +12642,7 @@ class GateHandler(BaseHTTPRequestHandler):
         finally:
             if sse_mode:
                 with _gate_lock:
+                    GateHandler._sse_conns.discard(self)
                     _sse_active = max(0, _sse_active - 1)
                     if _sse_dev:
                         _n = _sse_per_dev.get(_sse_dev, 0) - 1
@@ -12385,6 +12650,7 @@ class GateHandler(BaseHTTPRequestHandler):
                             _sse_per_dev[_sse_dev] = _n
                         else:
                             _sse_per_dev.pop(_sse_dev, None)  # 归零即删，防字典无界增长
+                    GateHandler._sse_saturated_since = 0.0
             # 上游连接:响应体已完整消费才能回池;客户端中途断开(未排干)一律关闭
             _upstream_release(port, conn, reusable=not streaming or stream_drained)
     # ---- 本机管理员授权的回环 HTTP 只读预览 ----
@@ -14479,7 +14745,9 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
                                   "error": "pdf.js 资源缺失(browserctl_pwa/pdfjs/)"})
             return
         self._send(200, data, ctype,
-                   headers=[("Cache-Control", "public, max-age=86400")])
+                   # R-6：带会话 Cookie 的 iframe 文档不能落 public 共享缓存
+                   # （同代理缓存命中会把 A 用户的 viewer 页发给 B 用户）。
+                   headers=[("Cache-Control", "private, max-age=86400")])
 
     def _gate_pdf_view(self):
         """取文件·统一预览页:PDF/Office/图片/HTML/Markdown/文本。
@@ -15424,6 +15692,30 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
             ("Set-Cookie", "%s=%s; Max-Age=%d; Path=/; HttpOnly; SameSite=Lax%s"
              % (GATE_COOKIE, cookie, _gate_max_age(), self._cookie_secure()))])
 
+    _BLACKLIST_MAX_ROWS = 1000
+
+    @staticmethod
+    def _dev_id_ok(dev):
+        """R-68：设备 ID 只接受真实 dev 形态，拒绝数组/超大串/任意文本。"""
+        return bool(re.fullmatch(r"[0-9a-f]{8,64}", str(dev or "")))
+
+    @staticmethod
+    def _blacklist_ip_normalize(raw):
+        """R-69：仅接受合法单 IP，拒绝回环/未指定地址，返回 canonical 或 ''。"""
+        import ipaddress
+        try:
+            addr = ipaddress.ip_address(str(raw or "").strip())
+        except (ValueError, TypeError):
+            return ""
+        if addr.is_loopback or addr.is_unspecified:
+            return ""
+        return addr.compressed
+
+    @staticmethod
+    def _kick_cap_reject(dev, kicked):
+        """R-69：已踢名单满时拒绝新增，绝不让垃圾 kick 淘汰真实被踢设备。"""
+        return dev not in set(kicked or []) and len(kicked or []) >= 200
+
     def _gate_kick(self):
         """定向踢出:立即从 sessions 中删除设备,不需要等 housekeeping 2 秒巡检。
         无论 2FA 是否开启都把设备记入"已踢"名单(与 pop 同一把锁),彻底杜绝
@@ -15449,6 +15741,14 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
                 dev = ""
         if not dev:
             self._send_json(400, {"ok": False, "error": "缺少 dev 参数"})
+            return
+        if not self._dev_id_ok(dev):
+            self._send_json(400, {"ok": False, "error": "dev 必须是 8-64 位十六进制设备 ID"})
+            return
+        # 在任何会话删除/密钥撤销之前判定容量：满员时新增失败而不是 FIFO
+        # 淘汰旧记录，否则第二台配对设备灌 200 个假 dev 即可洗白受害者。
+        if self._kick_cap_reject(dev, gate_state().get("gate_kicked_devs") or []):
+            self._send_json(409, {"ok": False, "error": "已踢名单已满，请先在设备页清理后再踢出"})
             return
         # purge(2026-11-24 面板「一键去重」):除踢出/作废密钥外,把设备档案从
         # 注册表里一并删除。此前 kick 只作废密钥,档案 husk 留在 devices 里,
@@ -15732,6 +16032,14 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
         if not ip and not dev:
             self._send_json(400, {"ok": False, "error": "缺少 ip 或 dev 参数"})
             return
+        if ip:
+            ip = self._blacklist_ip_normalize(ip)
+            if not ip:
+                self._send_json(400, {"ok": False, "error": "IP 格式非法或不允许封禁回环/未指定地址"})
+                return
+        if dev and not self._dev_id_ok(dev):
+            self._send_json(400, {"ok": False, "error": "dev 必须是 8-64 位十六进制设备 ID"})
+            return
         rows = _read_blacklist()
         # 找现成的 IP 条目
         existing = next((r for r in rows if r.get("ip") == ip), None)
@@ -15741,6 +16049,9 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
             if name:
                 existing["name"] = name
         else:
+            if len(rows) >= self._BLACKLIST_MAX_ROWS:
+                self._send_json(409, {"ok": False, "error": "黑名单最多 1000 条，请先清理后再添加"})
+                return
             rows.append({"ip": ip, "dev": dev, "name": name or "未知", "reason": reason or "管理员封禁",
                          "since": time.time()})
         _write_blacklist(rows)
@@ -16094,6 +16405,12 @@ def _cli_gate_port():
     return int(os.environ.get("BC_FWD_PORT") or FWD_PORT)
 
 
+# R-64：预鉴权连接硬上限。accept 即开线程的旧模型下，slowloris 每 75 秒
+# 喂 1 字节即可永久占线程；256 足够覆盖正常页面并发与 WS/SSE 长连接，
+# 满员快速失败，不再允许无限线程/栈内存增长。
+_GATE_CONN_SEM = threading.BoundedSemaphore(256)
+
+
 class _GateHTTPServer(ThreadingHTTPServer):
     """闸机 HTTP 服务：客户端断连类异常不打完整 traceback。
 
@@ -16108,6 +16425,33 @@ class _GateHTTPServer(ThreadingHTTPServer):
         if isinstance(exc, (ConnectionError, TimeoutError)):
             return
         super().handle_error(request, client_address)
+
+    def process_request(self, request, client_address):
+        """在线程创建前限量；满员立即 503 并关闭，不进入任何鉴权/解析逻辑。"""
+        if not _GATE_CONN_SEM.acquire(blocking=False):
+            try:
+                request.sendall(b"HTTP/1.1 503 Service Unavailable\r\n"
+                                b"Content-Length: 0\r\nConnection: close\r\n\r\n")
+            except OSError:
+                pass
+            try:
+                request.close()
+            except OSError:
+                pass
+            return
+        try:
+            # super 返回只表示线程已创建，绝不可在这里释放信号量。
+            super().process_request(request, client_address)
+        except BaseException:
+            _GATE_CONN_SEM.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        """额度持有到线程真正退出，慢速连接在 75s 超时前也占一格。"""
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            _GATE_CONN_SEM.release()
 
 
 def _publish_effective_gate():
@@ -16195,6 +16539,7 @@ def gate_serve():
                 _process_kicks()
                 _prune_bootstrap()   # 丢弃已过期的引导链接使用计数
                 _ws_saturation_tick()   # 防呆 B:WS 槽连续打满≥5min 自动重启自愈
+                _sse_saturation_tick()  # R-65:SSE 同形态盲区,连续打满也回收/自愈
                 # 清理老旧会话:超过 10 分钟未收到心跳的设备自动移除
                 now = time.time()
                 stale = []
@@ -16543,6 +16888,55 @@ def _ws_saturation_tick():
         pass
 
 
+def _sse_saturation_tick():
+    """R-65：SSE 槽连续打满 ≥5min 的自愈（与 WS 防呆 B 同口径）。
+
+    先温和关闭全部在册 SSE socket，让 finally 正常释放槽位；下一窗口仍满
+    才升级进程自退。冷却 1h，避免把正常高峰变成重启风暴。
+    """
+    try:
+        sat = GateHandler._sse_saturated_since
+        if not sat:
+            return
+        now = time.time()
+        if now - sat < WS_SATURATION_HEAL_AFTER:
+            return
+        last = GateHandler._sse_selfheal_at
+        if last and now - last < WS_SELFHEAL_COOLDOWN:
+            return
+        # 只有真正升级重启才进入 1h 冷却；温和回收后的下一窗口仍要允许升级。
+        gentle_recent = GateHandler._sse_gentle_at and \
+            (now - GateHandler._sse_gentle_at) < (WS_SATURATION_HEAL_AFTER + 60)
+        if not gentle_recent:
+            GateHandler._sse_gentle_at = now
+            n = 0
+            for h in list(GateHandler._sse_conns):
+                s = getattr(h, "connection", None)
+                if s is not None:
+                    try:
+                        s.shutdown(socket.SHUT_RDWR)
+                    except Exception:
+                        pass
+                    try:
+                        s.close()
+                        n += 1
+                    except Exception:
+                        pass
+                try:
+                    h.close_connection = True
+                except Exception:
+                    pass
+            GateHandler._sse_saturated_since = 0.0
+            _append_event("gate", "SSE 槽连续打满≥5min,温和自愈:强制回收 %d 条实时连接" % n)
+            return
+        GateHandler._sse_selfheal_at = now
+        GateHandler._sse_saturated_since = 0.0
+        _append_event("gate", "SSE 槽连续打满≥5min,温和回收无效,自动重启闸机自愈")
+        threading.Timer(0.5, lambda: os._exit(0)).start()
+    except Exception:
+        pass
+
+
 def _gate_link_info(now):
     """闸机/链路自况,并入 /sysinfo 响应的 link 字段(2026-11-16,App 状态面板用)。
     只读 state 与内存会话表,不发网络/子进程请求;任何失败静默返回空表,不拖垮遥测端点。"""
@@ -16567,6 +16961,8 @@ def _gate_link_info(now):
             # 逼近打满(防呆 B 自愈判据同步对外)
             "wsActive": int(_ws_active),
             "wsMax": int(MAX_WS_CONCURRENT),
+            "sseActive": int(_sse_active),
+            "sseMax": int(MAX_SSE_CONCURRENT),
         }
         active = 0
         with _gate_lock:
@@ -16665,6 +17061,15 @@ def _gate_is_ours(port, timeout=1.5):
 _heartbeat_acc = 0.0
 _heartbeat_next = 0.0
 _heartbeat_last = 0.0  # 上次 tick 的墙钟，用于按真实流逝时间累计
+
+# 连续鉴权失败计数(2026-12-19,「更新后不重启 DSH 一直提示端口已释放」根治件):
+# 服务端回收端口/密钥失效时心跳会连续 401/403,而本机 frpc 可能还连着、日志仍是
+# start proxy success —— 只看本地证据会「假就绪」,二维码照样出,扫码全是 502。
+# 连败达阈值写 state.lease_lost=1(专用新字段:看门狗只认 tunnel_ok,旧插件不认识
+# 该字段,都不会打架;跨版本天然安全)。插件据此拦下二维码并自动 stop→claim 新
+# 端口→start 重建;任一次心跳成功(含服务端自动重绑)即清零,链路无感恢复。
+_heartbeat_auth_fail = 0
+_HEARTBEAT_AUTH_FAIL_LIMIT = 3
 
 # 时长计量（2026-12-18 A 档）：面板/远控页连接活跃才计，闸机空转不计。
 # HTTP 轮询可能 15-30s 一次，旧 10s 窗口会把大部分真实使用误判为空闲；
@@ -16869,7 +17274,7 @@ def _gate_lease_heartbeat_tick(st, now, port, secret, mode):
 
 
 def _gate_heartbeat_tick():
-    global _heartbeat_acc, _heartbeat_next, _heartbeat_last
+    global _heartbeat_acc, _heartbeat_next, _heartbeat_last, _heartbeat_auth_fail
     pending_acc = 0
     heartbeat_delivered = False
     try:
@@ -16944,6 +17349,14 @@ def _gate_heartbeat_tick():
         with urllib.request.urlopen(req, timeout=8) as r:
             raw = r.read()
         heartbeat_delivered = True
+        # 鉴权恢复(含服务端自动重绑成功):清连败计数;曾标记 lease_lost 的一并清掉,
+        # 二维码立即恢复可见(插件侧重建成功后也会清,双保险)。
+        _heartbeat_auth_fail = 0
+        if st.get("lease_lost"):
+            try:
+                update_state(lambda s: {**s, "lease_lost": 0})
+            except Exception:
+                pass
         # 官网公告搭车:心跳响应里带最新一条「弹窗推送」消息(官网消息中心发的),
         # 见到新 id 就本地入队弹窗(手机 App + win_push,尊重推送总开关)。失败全静默。
         try:
@@ -16967,6 +17380,25 @@ def _gate_heartbeat_tick():
         # 失败不还原，避免重复扣时长。连败最多暂存 1 小时。
         if pending_acc > 0 and not heartbeat_delivered:
             _heartbeat_acc = min(_DURATION_ACC_CAP, _heartbeat_acc + pending_acc)
+        # 401/403 = 服务端明确拒绝(端口被回收/密钥失效),不是网络抖动:
+        # 连败达阈值写 lease_lost=1,让插件把二维码拦下来并自动重建。
+        # 网络类失败(code=0)不计数也不清零 —— 混合序列最终仍会触达阈值。
+        code = 0
+        try:
+            code = int(getattr(e, "code", 0) or 0)
+        except Exception:
+            code = 0
+        if code in (401, 403):
+            _heartbeat_auth_fail += 1
+            if _heartbeat_auth_fail >= _HEARTBEAT_AUTH_FAIL_LIMIT:
+                try:
+                    _st_auth = read_state()
+                    if not int(_st_auth.get("lease_lost") or 0):
+                        update_state(lambda s: {**s, "lease_lost": 1,
+                                                "tunnel_error": "服务端已回收端口或连接密钥失效(心跳连续 %d 次鉴权失败),正在自动重建隧道" % _heartbeat_auth_fail})
+                        _aux_warn("heartbeat", "连续 %d 次 401/403:已标记 lease_lost,等待插件重建隧道" % _heartbeat_auth_fail)
+                except Exception:
+                    pass
         _aux_warn("heartbeat", "服务器心跳失败(连败时服务器侧扣时长会停摆): " + repr(e))
 
 
@@ -19710,6 +20142,14 @@ def cmd_stop(force=False):
         # 其它字段(remote_port/cookie/tunnel 状态)一律以磁盘当前值为准,不回写旧快照。
         if pop_keys:
             update_state(lambda s: {k: v for k, v in s.items() if k not in pop_keys})
+        # 防呆(2026-12-19):stop 后显式清掉隧道就绪快照。state 里的 tunnel_ok 是
+        # 上次成功的残留,不清理的话插件无法区分「用户主动停」和「上次在跑只是 DSH
+        # 重启了」,开机自动恢复隧道会违背用户的停止意愿。字段级写,不碰其它键。
+        try:
+            update_state(lambda s: {**s, "tunnel_ok": False,
+                                    "tunnel_error": "已手动停止,点「开始控制」重新建立隧道"})
+        except Exception:
+            pass
         # 停干净后释放 owner；只在记录属于「本目录」时才清（--force 跨副本清理时
         # 不能把别家刚登记的 owner 抹掉，那会让下一次 start 失去仲裁依据）。
         _own = read_owner()
