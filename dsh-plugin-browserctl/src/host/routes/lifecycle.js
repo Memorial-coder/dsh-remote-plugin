@@ -10,6 +10,7 @@ import { buildTunnel, gatePort, portOpen, runBrowserctl, tunnelGuard, tunnelRead
 import { runElevated, runAntivirusFix } from '../elevate.js'
 import { isLocalCall, qrSvg, sendJson } from '../auth.js'
 import { effectivePanelUrl, secretLink, toUidUrl } from '../gate-readers.js'
+import { dshBindingInfo } from '../dsh-identity.js'
 
 const ensure = async (req, res, url) => {
           // 幂等启动(逻辑见 buildTunnel):本会话隧道在跑 → 直接返回,不拆隧道不换端口;
@@ -44,8 +45,12 @@ const status = async (req, res, url) => {
           // 闸机没起来时把上次 ensure 的失败原因一并给出,前端才能显示真正的原因
           // tunnel:二维码可用性(frpc 是否连通),前端据此决定是否显示"隧道未建立"而不是空二维码
           const ready = tunnelReady()
+          // 多 DSH 感知(2026-12-19):本插件闸机绑定的是哪个 app(诊断/工单排查用,
+          // 不含凭据,只有端口与 origin 形态)。
+          const dsh = dshBindingInfo()
           sendJson(res, 200, { forwarder: fwd, link: secretLink(),
                                startError: fwd ? '' : tunnelState.lastEnsureError,
+                               dsh: { pinned: !!dsh.pinned, port: dsh.port, origin: dsh.origin },
                                tunnel: {
                                  ok: ready.ok,
                                  error: ready.ok ? '' : String(ready.error || ''),

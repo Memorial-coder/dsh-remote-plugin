@@ -1573,10 +1573,10 @@ var require_segments = __commonJS({
       const segs = getSegmentsFromString(data, Utils.isKanjiModeEnabled());
       const nodes = buildNodes(segs);
       const graph = buildGraph(nodes, version);
-      const path10 = dijkstra.find_path(graph.map, "start", "end");
+      const path11 = dijkstra.find_path(graph.map, "start", "end");
       const optimizedSegs = [];
-      for (let i = 1; i < path10.length - 1; i++) {
-        optimizedSegs.push(graph.table[path10[i]].node);
+      for (let i = 1; i < path11.length - 1; i++) {
+        optimizedSegs.push(graph.table[path11[i]].node);
       }
       return exports.fromArray(mergeSegments(optimizedSegs));
     };
@@ -4053,7 +4053,7 @@ var require_png2 = __commonJS({
       });
       png.pack();
     };
-    exports.renderToFile = function renderToFile(path10, qrData, options, cb) {
+    exports.renderToFile = function renderToFile(path11, qrData, options, cb) {
       if (typeof cb === "undefined") {
         cb = options;
         options = void 0;
@@ -4064,7 +4064,7 @@ var require_png2 = __commonJS({
         called = true;
         cb.apply(null, args);
       };
-      const stream = fs.createWriteStream(path10);
+      const stream = fs.createWriteStream(path11);
       stream.on("error", done);
       stream.on("close", done);
       exports.renderToFileStream(stream, qrData, options);
@@ -4126,14 +4126,14 @@ var require_utf8 = __commonJS({
       }
       return output;
     };
-    exports.renderToFile = function renderToFile(path10, qrData, options, cb) {
+    exports.renderToFile = function renderToFile(path11, qrData, options, cb) {
       if (typeof cb === "undefined") {
         cb = options;
         options = void 0;
       }
       const fs = __require("fs");
       const utf8 = exports.render(qrData, options);
-      fs.writeFile(path10, utf8, cb);
+      fs.writeFile(path11, utf8, cb);
     };
   }
 });
@@ -4254,7 +4254,7 @@ var require_svg_tag = __commonJS({
       return str;
     }
     function qrToPath(data, size, margin) {
-      let path10 = "";
+      let path11 = "";
       let moveBy = 0;
       let newRow = false;
       let lineLength = 0;
@@ -4265,19 +4265,19 @@ var require_svg_tag = __commonJS({
         if (data[i]) {
           lineLength++;
           if (!(i > 0 && col > 0 && data[i - 1])) {
-            path10 += newRow ? svgCmd("M", col + margin, 0.5 + row + margin) : svgCmd("m", moveBy, 0);
+            path11 += newRow ? svgCmd("M", col + margin, 0.5 + row + margin) : svgCmd("m", moveBy, 0);
             moveBy = 0;
             newRow = false;
           }
           if (!(col + 1 < size && data[i + 1])) {
-            path10 += svgCmd("h", lineLength);
+            path11 += svgCmd("h", lineLength);
             lineLength = 0;
           }
         } else {
           moveBy++;
         }
       }
-      return path10;
+      return path11;
     }
     exports.render = function render(qrData, options, cb) {
       const opts = Utils.getOptions(options);
@@ -4285,10 +4285,10 @@ var require_svg_tag = __commonJS({
       const data = qrData.modules.data;
       const qrcodesize = size + opts.margin * 2;
       const bg = !opts.color.light.a ? "" : "<path " + getColorAttrib(opts.color.light, "fill") + ' d="M0 0h' + qrcodesize + "v" + qrcodesize + 'H0z"/>';
-      const path10 = "<path " + getColorAttrib(opts.color.dark, "stroke") + ' d="' + qrToPath(data, size, opts.margin) + '"/>';
+      const path11 = "<path " + getColorAttrib(opts.color.dark, "stroke") + ' d="' + qrToPath(data, size, opts.margin) + '"/>';
       const viewBox = 'viewBox="0 0 ' + qrcodesize + " " + qrcodesize + '"';
       const width = !opts.width ? "" : 'width="' + opts.width + '" height="' + opts.width + '" ';
-      const svgTag = '<svg xmlns="http://www.w3.org/2000/svg" ' + width + viewBox + ' shape-rendering="crispEdges">' + bg + path10 + "</svg>\n";
+      const svgTag = '<svg xmlns="http://www.w3.org/2000/svg" ' + width + viewBox + ' shape-rendering="crispEdges">' + bg + path11 + "</svg>\n";
       if (typeof cb === "function") {
         cb(null, svgTag);
       }
@@ -4302,7 +4302,7 @@ var require_svg = __commonJS({
   "node_modules/qrcode/lib/renderer/svg.js"(exports) {
     var svgTagRenderer = require_svg_tag();
     exports.render = svgTagRenderer.render;
-    exports.renderToFile = function renderToFile(path10, qrData, options, cb) {
+    exports.renderToFile = function renderToFile(path11, qrData, options, cb) {
       if (typeof cb === "undefined") {
         cb = options;
         options = void 0;
@@ -4310,7 +4310,7 @@ var require_svg = __commonJS({
       const fs = __require("fs");
       const svgTag = exports.render(qrData, options);
       const xmlStr = '<?xml version="1.0" encoding="utf-8"?><!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">' + svgTag;
-      fs.writeFile(path10, xmlStr, cb);
+      fs.writeFile(path11, xmlStr, cb);
     };
   }
 });
@@ -4468,8 +4468,8 @@ var require_server = __commonJS({
         cb
       };
     }
-    function getTypeFromFilename(path10) {
-      return path10.slice((path10.lastIndexOf(".") - 1 >>> 0) + 2).toLowerCase();
+    function getTypeFromFilename(path11) {
+      return path11.slice((path11.lastIndexOf(".") - 1 >>> 0) + 2).toLowerCase();
     }
     function getRendererFromType(type) {
       switch (type) {
@@ -4533,17 +4533,17 @@ var require_server = __commonJS({
       const renderer = getRendererFromType(params.opts.type);
       return render(renderer.renderToBuffer, text, params);
     };
-    exports.toFile = function toFile(path10, text, opts, cb) {
-      if (typeof path10 !== "string" || !(typeof text === "string" || typeof text === "object")) {
+    exports.toFile = function toFile(path11, text, opts, cb) {
+      if (typeof path11 !== "string" || !(typeof text === "string" || typeof text === "object")) {
         throw new Error("Invalid argument");
       }
       if (arguments.length < 3 && !canPromise()) {
         throw new Error("Too few arguments provided");
       }
       const params = checkParams(text, opts, cb);
-      const type = params.opts.type || getTypeFromFilename(path10);
+      const type = params.opts.type || getTypeFromFilename(path11);
       const renderer = getRendererFromType(type);
-      const renderToFile = renderer.renderToFile.bind(null, path10);
+      const renderToFile = renderer.renderToFile.bind(null, path11);
       return render(renderToFile, text, params);
     };
     exports.toFileStream = function toFileStream(stream, text, opts) {
@@ -4567,8 +4567,8 @@ var require_lib = __commonJS({
 
 // src/index.js
 import { spawn as spawn7 } from "node:child_process";
-import { existsSync as existsSync7 } from "node:fs";
-import path9 from "node:path";
+import { existsSync as existsSync8 } from "node:fs";
+import path10 from "node:path";
 
 // src/host/const.js
 import { existsSync, readFileSync } from "node:fs";
@@ -4624,7 +4624,7 @@ function adminHeaders() {
   }
   return {};
 }
-var VERSION = true ? "1.1.19" : "dev";
+var VERSION = true ? "1.1.20" : "dev";
 var OFFICIAL_API_BASE = "https://remote.ymzcc.com/dsh-remote";
 var OAUTH_CLIENT_ID = "dsh-plugin-desktop";
 var PLUGIN_VERSION_API = OFFICIAL_API_BASE + "/api/plugin/version";
@@ -4974,31 +4974,85 @@ function writeSecrets(sec) {
 // src/host/tunnel.js
 import { spawn as spawn3 } from "node:child_process";
 import net from "node:net";
-import { closeSync as closeSync2, existsSync as existsSync3, openSync as openSync2, readFileSync as readFileSync5, readSync as readSync2, statSync, truncateSync } from "node:fs";
-import path4 from "node:path";
+import { closeSync as closeSync2, existsSync as existsSync4, openSync as openSync2, readFileSync as readFileSync5, readSync as readSync2, statSync, truncateSync } from "node:fs";
+import path5 from "node:path";
 
 // src/host/elevate.js
 import { spawn as spawn2, spawnSync } from "node:child_process";
-import { existsSync as existsSync2, readdirSync, readFileSync as readFileSync4 } from "node:fs";
+import { existsSync as existsSync3, readdirSync, readFileSync as readFileSync4 } from "node:fs";
+import path4 from "node:path";
+
+// src/host/dsh-identity.js
+import { existsSync as existsSync2 } from "node:fs";
 import path3 from "node:path";
+var _webServer = null;
+var _patched = false;
+function tryPatch() {
+  if (_patched || !_webServer) return;
+  const patch = {};
+  try {
+    const origin = String(_webServer.getOrigin() || "");
+    const m = /:(\d+)\/?$/.exec(origin);
+    const port = m ? Number(m[1]) : 0;
+    if (port > 0 && port <= 65535) patch.BC_DSH_PORT = String(port);
+    if (origin) patch.BC_DSH_ORIGIN = origin;
+  } catch {
+  }
+  try {
+    const profileDir = String(process.env.DSH_PROFILE_DIR || "");
+    if (profileDir) {
+      const dataRoot = path3.resolve(profileDir, "..", "..");
+      const cred = path3.join(dataRoot, ".credentials.yaml");
+      if (path3.basename(dataRoot).startsWith(".") && existsSync2(cred)) {
+        patch.BC_DSH_CRED = cred;
+      }
+    }
+  } catch {
+  }
+  if (!patch.BC_DSH_PORT && !patch.BC_DSH_CRED) return;
+  patch.BC_DSH_HOST_PID = String(process.pid);
+  for (const [k, v] of Object.entries(patch)) process.env[k] = v;
+  _patched = true;
+}
+function rememberWebServer(webServer) {
+  _webServer = webServer || null;
+  tryPatch();
+}
+function ensureDshIdentityEnv2() {
+  tryPatch();
+  return _patched;
+}
+function dshBindingInfo() {
+  const port = Number(process.env.BC_DSH_PORT) || 0;
+  const origin = String(process.env.BC_DSH_ORIGIN || "");
+  const cred = String(process.env.BC_DSH_CRED || "");
+  return {
+    pinned: _patched,
+    port,
+    origin,
+    credDir: cred ? path3.basename(path3.dirname(cred)) : ""
+  };
+}
+
+// src/host/elevate.js
 var _pyResolved = null;
 function _pythonCandidates() {
   const exe = process.platform === "win32" ? "python.exe" : "python3";
   const list = [];
   const envPy = process.env.BROWSERCTL_PYTHON || process.env.DSHREMOTE_PYTHON;
   if (envPy) list.push({ cmd: envPy, pre: [] });
-  const root = path3.dirname(SCRIPT_PATH);
-  list.push({ cmd: path3.join(root, "python", exe), pre: [] });
-  list.push({ cmd: path3.join(root, "python", "bin", "python3"), pre: [] });
+  const root = path4.dirname(SCRIPT_PATH);
+  list.push({ cmd: path4.join(root, "python", exe), pre: [] });
+  list.push({ cmd: path4.join(root, "python", "bin", "python3"), pre: [] });
   const home = process.env.USERPROFILE || process.env.HOME || "";
   if (home) {
-    const rtDir = path3.join(home, ".dsh", "dsh-runtimes");
+    const rtDir = path4.join(home, ".dsh", "dsh-runtimes");
     try {
       for (const d of readdirSync(rtDir)) {
-        const base = path3.join(rtDir, d, "dependencies", "python");
-        list.push({ cmd: path3.join(base, "python.exe"), pre: [] });
-        list.push({ cmd: path3.join(base, exe), pre: [] });
-        list.push({ cmd: path3.join(base, "bin", "python3"), pre: [] });
+        const base = path4.join(rtDir, d, "dependencies", "python");
+        list.push({ cmd: path4.join(base, "python.exe"), pre: [] });
+        list.push({ cmd: path4.join(base, exe), pre: [] });
+        list.push({ cmd: path4.join(base, "bin", "python3"), pre: [] });
       }
     } catch {
     }
@@ -5028,7 +5082,7 @@ var PY_NOT_FOUND = '\u627E\u4E0D\u5230\u53EF\u7528\u7684 Python \u89E3\u91CA\u56
 function resolvePython() {
   if (_pyResolved) return _pyResolved;
   for (const c of _pythonCandidates()) {
-    if (path3.isAbsolute(c.cmd) && !existsSync2(c.cmd)) continue;
+    if (path4.isAbsolute(c.cmd) && !existsSync3(c.cmd)) continue;
     if (_pythonUsable(c)) {
       _pyResolved = c;
       return c;
@@ -5046,13 +5100,14 @@ function runElevated(action = "start") {
     return Promise.resolve({ ok: false, error: "\u63D0\u6743\u542F\u52A8\u53EA\u652F\u6301 Windows(\u5F53\u524D\u5E73\u53F0 " + process.platform + ")" });
   }
   if (!ROOT) return Promise.resolve({ ok: false, error: coreNotFoundError() });
-  if (!existsSync2(SCRIPT_PATH)) {
+  if (!existsSync3(SCRIPT_PATH)) {
     return Promise.resolve({ ok: false, error: "browserctl.py \u4E0D\u5B58\u5728: " + SCRIPT_PATH });
   }
   const py = resolvePython();
   if (py.missing) return Promise.resolve({ ok: false, error: PY_NOT_FOUND });
+  ensureDshIdentityEnv2();
   const argList = [...py.pre, SCRIPT_PATH, action].map(_psQuote).join(",");
-  const cmd = "$ErrorActionPreference='Stop'; try { $p = Start-Process -FilePath " + _psQuote(py.cmd) + " -ArgumentList @(" + argList + ") -WorkingDirectory " + _psQuote(path3.dirname(SCRIPT_PATH)) + " -Verb RunAs -WindowStyle Hidden -PassThru; Write-Output ('ELEVATED_PID=' + $p.Id) } catch { Write-Output ('ELEVATE_ERROR=' + $_.Exception.Message); exit 3 }";
+  const cmd = "$ErrorActionPreference='Stop'; try { $p = Start-Process -FilePath " + _psQuote(py.cmd) + " -ArgumentList @(" + argList + ") -WorkingDirectory " + _psQuote(path4.dirname(SCRIPT_PATH)) + " -Verb RunAs -WindowStyle Hidden -PassThru; Write-Output ('ELEVATED_PID=' + $p.Id) } catch { Write-Output ('ELEVATE_ERROR=' + $_.Exception.Message); exit 3 }";
   return new Promise((resolve) => {
     let out = "";
     let err = "";
@@ -5108,14 +5163,14 @@ function runAntivirusFix(timeoutMs = 18e4) {
     return Promise.resolve({ ok: false, error: "\u6740\u8F6F\u4FEE\u590D\u53EA\u652F\u6301 Windows(\u5F53\u524D\u5E73\u53F0 " + process.platform + ")" });
   }
   if (!ROOT) return Promise.resolve({ ok: false, error: coreNotFoundError() });
-  const avScript = path3.join(ROOT, "fix-antivirus.ps1");
-  if (!existsSync2(avScript)) {
+  const avScript = path4.join(ROOT, "fix-antivirus.ps1");
+  if (!existsSync3(avScript)) {
     return Promise.resolve({ ok: false, error: "fix-antivirus.ps1 \u4E0D\u5B58\u5728: " + avScript });
   }
-  const avLog = path3.join(path3.dirname(SCRIPT_PATH), "browserctl_antivirus.log");
+  const avLog = path4.join(path4.dirname(SCRIPT_PATH), "browserctl_antivirus.log");
   const inner = "& " + _psQuote(avScript) + " -NoPause *>&1 | Out-File -FilePath " + _psQuote(avLog) + " -Encoding utf8";
   const b64 = Buffer.from(inner, "utf16le").toString("base64");
-  const cmd = "$ErrorActionPreference='Stop'; try { $p = Start-Process -FilePath " + _psQuote("powershell.exe") + " -ArgumentList @(" + ["-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", b64].map(_psQuote).join(",") + ") -WorkingDirectory " + _psQuote(path3.dirname(avScript)) + " -Verb RunAs -WindowStyle Hidden -PassThru; Write-Output ('FIX_PID=' + $p.Id); $p.WaitForExit(); Write-Output ('FIX_EXIT=' + $p.ExitCode) } catch { Write-Output ('ELEVATE_ERROR=' + $_.Exception.Message); exit 3 }";
+  const cmd = "$ErrorActionPreference='Stop'; try { $p = Start-Process -FilePath " + _psQuote("powershell.exe") + " -ArgumentList @(" + ["-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", b64].map(_psQuote).join(",") + ") -WorkingDirectory " + _psQuote(path4.dirname(avScript)) + " -Verb RunAs -WindowStyle Hidden -PassThru; Write-Output ('FIX_PID=' + $p.Id); $p.WaitForExit(); Write-Output ('FIX_EXIT=' + $p.ExitCode) } catch { Write-Output ('ELEVATE_ERROR=' + $_.Exception.Message); exit 3 }";
   return new Promise((resolve) => {
     let out = "";
     let err = "";
@@ -5464,7 +5519,7 @@ async function tunnelGuard(res) {
 }
 function startLogFd() {
   try {
-    if (existsSync3(START_LOG) && statSync(START_LOG).size > START_LOG_MAX) {
+    if (existsSync4(START_LOG) && statSync(START_LOG).size > START_LOG_MAX) {
       truncateSync(START_LOG, 0);
     }
     return openSync2(START_LOG, "a");
@@ -5482,11 +5537,12 @@ function startLogTail(n = 25) {
   }
 }
 function spawnEnv() {
+  ensureDshIdentityEnv();
   return process.platform === "win32" ? { ...process.env, BC_FWD_PROBE_SEC: "75" } : process.env;
 }
 function runBrowserctl(args) {
   const script = SCRIPT_PATH;
-  if (!existsSync3(script)) {
+  if (!existsSync4(script)) {
     return { started: false, error: ROOT ? "browserctl.py \u4E0D\u5B58\u5728: " + script : coreNotFoundError() };
   }
   const py = resolvePython();
@@ -5494,7 +5550,7 @@ function runBrowserctl(args) {
   const creationflags = process.platform === "win32" ? 8 | 512 | 16777216 | 134217728 : 0;
   const fd = startLogFd();
   const child = spawn3(py.cmd, [...py.pre, script, ...args], {
-    cwd: path4.dirname(script),
+    cwd: path5.dirname(script),
     // 有 fd 就把子进程输出落盘(失败原因可回读);拿不到 fd 才退回忽略
     stdio: fd === null ? "ignore" : ["ignore", fd, fd],
     detached: true,
@@ -5515,7 +5571,7 @@ function runBrowserctl(args) {
 function runBrowserctlAsync(args, timeoutMs = 8e3) {
   return new Promise((resolve) => {
     const script = SCRIPT_PATH;
-    if (!existsSync3(script)) {
+    if (!existsSync4(script)) {
       resolve({ started: false, error: ROOT ? "browserctl.py \u4E0D\u5B58\u5728: " + script : coreNotFoundError() });
       return;
     }
@@ -5527,7 +5583,7 @@ function runBrowserctlAsync(args, timeoutMs = 8e3) {
     const creationflags = process.platform === "win32" ? 8 | 512 | 16777216 | 134217728 : 0;
     let done = false;
     const child = spawn3(py.cmd, [...py.pre, script, ...args], {
-      cwd: path4.dirname(script),
+      cwd: path5.dirname(script),
       // 同 runBrowserctl:不注入 PYTHONUTF8(见其注释,2026-11-09 已撤);探活窗口同注入。
       stdio: "ignore",
       detached: true,
@@ -5737,9 +5793,9 @@ async function buildTunnel() {
 
 // src/host/gate-readers.js
 import crypto2 from "node:crypto";
-import { closeSync as closeSync3, existsSync as existsSync4, openSync as openSync3, readFileSync as readFileSync6, readSync as readSync3, statSync as statSync2 } from "node:fs";
+import { closeSync as closeSync3, existsSync as existsSync5, openSync as openSync3, readFileSync as readFileSync6, readSync as readSync3, statSync as statSync2 } from "node:fs";
 import os from "node:os";
-import path5 from "node:path";
+import path6 from "node:path";
 function applyOfficialSession(j) {
   const sec = readSecrets();
   sec.server_mode = "official";
@@ -5870,13 +5926,13 @@ function exportDir() {
   } catch {
   }
   const candidates = [
-    path5.join(base, "Desktop"),
-    path5.join(base, "Downloads"),
+    path6.join(base, "Desktop"),
+    path6.join(base, "Downloads"),
     base
   ];
   for (const dir of candidates) {
     try {
-      if (existsSync4(dir) && statSync2(dir).isDirectory()) return dir;
+      if (existsSync5(dir) && statSync2(dir).isDirectory()) return dir;
     } catch {
     }
   }
@@ -5995,10 +6051,12 @@ var ensure = async (req, res, url) => {
 var status = async (req, res, url) => {
   const fwd = await portOpen(gatePort());
   const ready = tunnelReady();
+  const dsh = dshBindingInfo();
   sendJson(res, 200, {
     forwarder: fwd,
     link: secretLink(),
     startError: fwd ? "" : tunnelState.lastEnsureError,
+    dsh: { pinned: !!dsh.pinned, port: dsh.port, origin: dsh.origin },
     tunnel: {
       ok: ready.ok,
       error: ready.ok ? "" : String(ready.error || ""),
@@ -6499,7 +6557,7 @@ var ROUTES3 = {
 // src/host/routes/account.js
 import { spawn as spawn4 } from "node:child_process";
 import crypto3 from "node:crypto";
-import path6 from "node:path";
+import path7 from "node:path";
 var oauthBegin = async (req, res, url) => {
   if (req.method !== "POST") {
     sendJson(res, 405, { ok: false, error: "POST only" });
@@ -6557,7 +6615,7 @@ var oauthOpen = async (req, res, url) => {
   for (const [bin, args] of candidates) {
     try {
       const child = spawn4(bin, args, {
-        cwd: path6.dirname(SCRIPT_PATH),
+        cwd: path7.dirname(SCRIPT_PATH),
         stdio: "ignore",
         detached: true,
         windowsHide: true
@@ -6799,14 +6857,14 @@ var ROUTES4 = {
 import { spawn as spawn6 } from "node:child_process";
 import net2 from "node:net";
 import os2 from "node:os";
-import { existsSync as existsSync6, mkdirSync as mkdirSync2, readFileSync as readFileSync8, rmSync as rmSync3, statSync as statSync3, writeFileSync as writeFileSync2 } from "node:fs";
-import path8 from "node:path";
+import { existsSync as existsSync7, mkdirSync as mkdirSync2, readFileSync as readFileSync8, rmSync as rmSync3, statSync as statSync3, writeFileSync as writeFileSync2 } from "node:fs";
+import path9 from "node:path";
 
 // src/host/update.js
 import { spawn as spawn5 } from "node:child_process";
 import crypto4 from "node:crypto";
-import { copyFileSync, existsSync as existsSync5, mkdirSync, readdirSync as readdirSync2, readFileSync as readFileSync7, realpathSync, renameSync as renameSync2, rmSync as rmSync2 } from "node:fs";
-import path7 from "node:path";
+import { copyFileSync, existsSync as existsSync6, mkdirSync, readdirSync as readdirSync2, readFileSync as readFileSync7, realpathSync, renameSync as renameSync2, rmSync as rmSync2 } from "node:fs";
+import path8 from "node:path";
 function cmpVersion(a, b) {
   const pa = String(a || "").replace(/^v/i, "").split(".").map((x) => Number(x) || 0);
   const pb = String(b || "").replace(/^v/i, "").split(".").map((x) => Number(x) || 0);
@@ -6867,7 +6925,7 @@ function validatePackageRoot(extDir, currentVersion) {
   }
   let pkgVer = "";
   try {
-    pkgVer = String(JSON.parse(readFileSync7(path7.join(pkgRoot, "package.json"), "utf8")).version || "");
+    pkgVer = String(JSON.parse(readFileSync7(path8.join(pkgRoot, "package.json"), "utf8")).version || "");
   } catch {
   }
   if (!pkgVer) {
@@ -6877,7 +6935,7 @@ function validatePackageRoot(extDir, currentVersion) {
     return { ok: false, error: "\u5BFC\u5165\u7684\u5305\u7248\u672C(v" + pkgVer + ")\u6BD4\u5F53\u524D\u7248\u672C(v" + String(currentVersion || "?") + ")\u65E7,\u5DF2\u4E2D\u6B62;\u5982\u9700\u56DE\u9000\u8BF7\u5148\u5378\u8F7D\u518D\u624B\u52A8\u5B89\u88C5\u65E7\u7248" };
   }
   for (const f of ["lib/index.js", "lib/client.js", "browserctl.py", "cordis.patch.yml"]) {
-    if (!existsSync5(path7.join(pkgRoot, f))) {
+    if (!existsSync6(path8.join(pkgRoot, f))) {
       return { ok: false, error: "\u5B89\u88C5\u5305\u7F3A\u5173\u952E\u6587\u4EF6 " + f + ",\u5DF2\u4E2D\u6B62" };
     }
   }
@@ -6938,13 +6996,13 @@ function isRuntimeArtifact(basename) {
 function findPackageRoot(dir, depth) {
   if (depth > 3) return null;
   try {
-    if (existsSync5(path7.join(dir, "package.json")) && existsSync5(path7.join(dir, "browserctl.py"))) return dir;
+    if (existsSync6(path8.join(dir, "package.json")) && existsSync6(path8.join(dir, "browserctl.py"))) return dir;
   } catch {
   }
   try {
     for (const e of readdirSync2(dir, { withFileTypes: true })) {
       if (!e.isDirectory()) continue;
-      const found = findPackageRoot(path7.join(dir, e.name), depth + 1);
+      const found = findPackageRoot(path8.join(dir, e.name), depth + 1);
       if (found) return found;
     }
   } catch {
@@ -6994,8 +7052,8 @@ async function copyTreeInto(srcDir, dstDir, result) {
     return;
   }
   for (const entry of entries) {
-    const s = path7.join(srcDir, entry.name);
-    const d = path7.join(dstDir, entry.name);
+    const s = path8.join(srcDir, entry.name);
+    const d = path8.join(dstDir, entry.name);
     if (entry.isDirectory()) {
       if (/^__pycache__$/i.test(entry.name)) continue;
       try {
@@ -7103,7 +7161,7 @@ var config = async (req, res, url) => {
   }
   const sec = readSecrets();
   const canElevate = process.platform === "win32";
-  const canFixAv = canElevate && existsSync6(path8.join(ROOT || "", "fix-antivirus.ps1"));
+  const canFixAv = canElevate && existsSync7(path9.join(ROOT || "", "fix-antivirus.ps1"));
   if (sec.server_mode === "selfhost") {
     sendJson(res, 200, {
       mode: "selfhost",
@@ -7201,11 +7259,11 @@ var updateApply = async (req, res, url) => {
   }
   let gitRoot = null;
   for (let d = updForm.dir, i = 0; d && i < 8; i++) {
-    if (existsSync6(path8.join(d, ".git"))) {
+    if (existsSync7(path9.join(d, ".git"))) {
       gitRoot = d;
       break;
     }
-    const parent = path8.dirname(d);
+    const parent = path9.dirname(d);
     if (parent === d) break;
     d = parent;
   }
@@ -7244,9 +7302,9 @@ var updateApply = async (req, res, url) => {
     await runBrowserctlAsync(["stop"], 3e4);
     await new Promise((r) => setTimeout(r, 1500));
     applyProgress.phase = "downloading";
-    const tmpDir = path8.join(os2.tmpdir(), "dshremote-update-" + Date.now());
+    const tmpDir = path9.join(os2.tmpdir(), "dshremote-update-" + Date.now());
     mkdirSync2(tmpDir, { recursive: true });
-    const zipPath = path8.join(tmpDir, "update.zip");
+    const zipPath = path9.join(tmpDir, "update.zip");
     let buf = null;
     try {
       const ctrl = new AbortController();
@@ -7285,9 +7343,9 @@ var updateApply = async (req, res, url) => {
       fail(500, { ok: false, error: PY_NOT_FOUND });
       return;
     }
-    const extDir = path8.join(tmpDir, "pkg");
+    const extDir = path9.join(tmpDir, "pkg");
     mkdirSync2(extDir, { recursive: true });
-    const scriptPath = path8.join(tmpDir, "_extract.py");
+    const scriptPath = path9.join(tmpDir, "_extract.py");
     writeFileSync2(scriptPath, EXTRACT_PY, "utf8");
     const xr = await runProcessAsync(py.cmd, [...py.pre, scriptPath, zipPath, extDir], 6e4);
     if (xr.status !== 0 || xr.out.indexOf("EXTRACTED") === -1) {
@@ -7301,7 +7359,7 @@ var updateApply = async (req, res, url) => {
     }
     let pkgVer = "";
     try {
-      pkgVer = String(JSON.parse(readFileSync8(path8.join(pkgRoot, "package.json"), "utf8")).version || "");
+      pkgVer = String(JSON.parse(readFileSync8(path9.join(pkgRoot, "package.json"), "utf8")).version || "");
     } catch {
     }
     if (pkgVer !== rel.latest) {
@@ -7309,7 +7367,7 @@ var updateApply = async (req, res, url) => {
       return;
     }
     for (const f of ["lib/index.js", "lib/client.js", "browserctl.py", "cordis.patch.yml"]) {
-      if (!existsSync6(path8.join(pkgRoot, f))) {
+      if (!existsSync7(path9.join(pkgRoot, f))) {
         fail(422, { ok: false, error: "\u5B89\u88C5\u5305\u7F3A\u5173\u952E\u6587\u4EF6 " + f + ",\u5DF2\u4E2D\u6B62" });
         return;
       }
@@ -7371,11 +7429,11 @@ var updateImport = async (req, res, url) => {
   const impForm = detectInstallForm();
   let gitRoot = null;
   for (let d = impForm.dir, i = 0; d && i < 8; i++) {
-    if (existsSync6(path8.join(d, ".git"))) {
+    if (existsSync7(path9.join(d, ".git"))) {
       gitRoot = d;
       break;
     }
-    const parent = path8.dirname(d);
+    const parent = path9.dirname(d);
     if (parent === d) break;
     d = parent;
   }
@@ -7416,19 +7474,19 @@ var updateImport = async (req, res, url) => {
     sendJson(res, code, obj);
   };
   try {
-    const tmpDir = path8.join(os2.tmpdir(), "dshremote-import-" + Date.now());
+    const tmpDir = path9.join(os2.tmpdir(), "dshremote-import-" + Date.now());
     mkdirSync2(tmpDir, { recursive: true });
     applyProgress = { phase: "validating", pct: 20, done: 0, total: buf.length, error: "", at: Date.now() };
-    const zipPath = path8.join(tmpDir, "import.zip");
+    const zipPath = path9.join(tmpDir, "import.zip");
     writeFileSync2(zipPath, buf);
     const py = resolvePython();
     if (py.missing) {
       fail(500, { ok: false, error: PY_NOT_FOUND });
       return;
     }
-    const extDir = path8.join(tmpDir, "pkg");
+    const extDir = path9.join(tmpDir, "pkg");
     mkdirSync2(extDir, { recursive: true });
-    const scriptPath = path8.join(tmpDir, "_extract.py");
+    const scriptPath = path9.join(tmpDir, "_extract.py");
     writeFileSync2(scriptPath, EXTRACT_PY, "utf8");
     applyProgress.pct = 40;
     const xr = await runProcessAsync(py.cmd, [...py.pre, scriptPath, zipPath, extDir], 6e4);
@@ -7494,13 +7552,13 @@ var ticketExportDiag = async (req, res, url) => {
   if (dirParam) {
     let resolved = "";
     try {
-      resolved = path8.resolve(dirParam);
+      resolved = path9.resolve(dirParam);
     } catch (e) {
       resolved = "";
     }
     let okDir = false;
     try {
-      okDir = !!resolved && existsSync6(resolved) && statSync3(resolved).isDirectory();
+      okDir = !!resolved && existsSync7(resolved) && statSync3(resolved).isDirectory();
     } catch {
       okDir = false;
     }
@@ -7662,7 +7720,7 @@ var ticketExportDiag = async (req, res, url) => {
   } catch {
   }
   try {
-    const nt = readJsonFile(path8.join(CORE_DIR, "browserctl_notifications.json"));
+    const nt = readJsonFile(path9.join(CORE_DIR, "browserctl_notifications.json"));
     const rows = Array.isArray(nt) ? nt.filter((x) => x && typeof x === "object") : [];
     if (rows.length) {
       parts.push("---- \u63A8\u9001\u901A\u77E5\u5386\u53F2\uFF08\u5171 " + rows.length + " \u6761\uFF0C\u5217\u6700\u8FD1 3 \u6761\uFF09----");
@@ -7687,10 +7745,10 @@ var ticketExportDiag = async (req, res, url) => {
   const baseName = "DSH\u8BCA\u65AD\u65E5\u5FD7-" + y + mo + dd + "-" + hh + mi + ss + ".txt";
   let name2 = baseName;
   for (let i = 2; i <= 9; i++) {
-    if (!existsSync6(path8.join(targetDir, name2))) break;
+    if (!existsSync7(path9.join(targetDir, name2))) break;
     name2 = baseName.replace(/\.txt$/, "-" + i + ".txt");
   }
-  const full = path8.join(targetDir, name2);
+  const full = path9.join(targetDir, name2);
   const fileContent = "\uFEFF" + content;
   try {
     writeFileSync2(full, fileContent, "utf8");
@@ -7718,11 +7776,11 @@ var ticketReveal = async (req, res, url) => {
   const p = String(url.searchParams.get("path") || "").trim();
   let resolved = "";
   try {
-    resolved = p ? path8.resolve(p) : "";
+    resolved = p ? path9.resolve(p) : "";
   } catch {
     resolved = "";
   }
-  if (!resolved || !existsSync6(resolved)) {
+  if (!resolved || !existsSync7(resolved)) {
     sendJson(res, 400, { ok: false, error: "\u6587\u4EF6\u4E0D\u5B58\u5728: " + (resolved || p) });
     return;
   }
@@ -7904,6 +7962,7 @@ function startTunnelSelfHeal() {
 // src/index.js
 var inject = ["webServer"];
 function apply(ctx, config2 = {}) {
+  rememberWebServer(ctx.webServer);
   ctx.effect(() => ctx.webServer.register({
     kind: "prefix",
     path: "/browserctl/api",
@@ -8042,8 +8101,8 @@ function apply(ctx, config2 = {}) {
   }, "dshremote: tunnel self-heal");
   if (process.platform === "win32") {
     ctx.effect(() => {
-      const script = path9.join(CORE_DIR, "win_push.py");
-      if (!existsSync7(script)) return void 0;
+      const script = path10.join(CORE_DIR, "win_push.py");
+      if (!existsSync8(script)) return void 0;
       const py = resolvePython();
       if (py.missing) {
         ctx.logger.warn("dshremote: \u672A\u627E\u5230 Python,\u8DF3\u8FC7 Windows \u63A8\u9001\u9A7B\u7559(\u96A7\u9053\u529F\u80FD\u4E0D\u53D7\u5F71\u54CD)");
@@ -8129,11 +8188,11 @@ function apply(ctx, config2 = {}) {
           "if alive:",
           "    sys.exit(0)",
           "subprocess.Popen([sys.executable, " + JSON.stringify(String(SCRIPT_PATH)) + ', "stop"],',
-          "    cwd=" + JSON.stringify(String(path9.dirname(SCRIPT_PATH))) + ",",
+          "    cwd=" + JSON.stringify(String(path10.dirname(SCRIPT_PATH))) + ",",
           '    creationflags=(0x00000008 | 0x00000200 | 0x01000000 | 0x08000000) if os.name == "nt" else 0)'
         ].join("\n");
         const stopper = spawn7(py.cmd, [...py.pre, "-c", guard], {
-          cwd: path9.dirname(SCRIPT_PATH),
+          cwd: path10.dirname(SCRIPT_PATH),
           stdio: "ignore",
           detached: true,
           windowsHide: true,

@@ -69,7 +69,12 @@ del _std_stream
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 FRPC = HERE / "frpc.exe"
-CRED = Path.home() / ".dsh" / ".credentials.yaml"
+# 多 DSH 感知(2026-12-19):插件宿主半会注入 BC_DSH_CRED 指向「本 app」的凭据文件
+# (~/.dsh-harness/.credentials.yaml 等,由 DSH_PROFILE_DIR 上两级推导)。
+# 一台机器装多个 DSH(原版 + DSH NEXT)时,写死 ~/.dsh 会把别的 app 的密钥当成
+# 自己的——铸出的远程 Cookie 全是别人的身份,手机扫码后看到的是另一个 DSH 的面板
+# (kb/2026-12-19 隔离环境扫码事故的第 3 层根因)。未注入时保持旧行为,kit/老环境零影响。
+CRED = Path(os.environ.get("BC_DSH_CRED") or (Path.home() / ".dsh" / ".credentials.yaml"))
 STATE = HERE / "browserctl_state.json"
 
 # 无窗口运行外部命令(否则无控制台的父进程每次拉起 tasklist/netstat 都会闪 CMD 窗口)
@@ -238,7 +243,6 @@ AUTHORITY = "127.0.0.1"  # nginx 侧统一改写 Host/Origin 为 loopback,栅栏
 FWD_PORT = 3080
 REMOTE_PORT = 17901
 COOKIE_LIFETIME_DAYS = 30
-
 # ---- FRP 入口 ----
 # 官方托管模式所有用户的隧道都连官方 frps。这里必须用**域名**而不是硬编码服务器 IP:
 #   1) 开源仓库里生产服务器 IP 按约定脱敏,若默认值留空,frpc 会把 serverAddr 写成空串,
@@ -722,8 +726,78 @@ _dsh_probe_last_err = [0.0]
 
 # ---------------- DSH 端口探测 ----------------
 
+def _env_int(name):
+    """读 1..65535 的十进制整数(端口/PID);缺省/畸形返回 0(视为未提供)。"""
+    try:
+        v = int(str(os.environ.get(name, "")).strip())
+    except (TypeError, ValueError):
+        return 0
+    return v if 1 <= v <= 65535 else 0
+
+
+# 宿主绑定(2026-12-19 多 DSH 感知):插件宿主半每次 spawn 闸机时注入——
+#   BC_DSH_PORT      本 app 的 DSH Web GUI 端口(插件从 webServer.getOrigin() 解析,最可信);
+#   BC_DSH_ORIGIN    同上但带协议形态(http://127.0.0.1:63963),PORT 缺省时从这里解析;
+#   BC_DSH_HOST_PID  本插件宿主进程 PID(GUI 监听者,闸机用它做次级候选);
+#   BC_DSH_PIN=0     逃生门:关掉宿主绑定退回旧探测链(排障用)。
+# 一台机器同时跑原版(DeepSeek Harness)和 DSH NEXT 时,旧探测链会把别的 app 当成自己:
+# state 缓存是装另一个 app 之前落下的旧值;全局 netstat 按端口号升序枚举,实测
+# 52359 < 63963,原版永远排在后面——用户在原版里扫码,手机被带进 dsh next 的面板。
+# 所以只要宿主报了名,就【只信宿主】:候选 = 宿主端口 + 本宿主 PID 的 LISTENING 端口,
+# 绝不回退 state 缓存/DSH_WEB_URL/全局扫描。GUI 暂时没起来时宁可探测失败(fwd 会按
+# 请求热路径重试),也不能错控到另一个 DSH。BC_DSH_* 全缺省时走旧链,老环境逐字节不变。
+BC_DSH_PIN = str(os.environ.get("BC_DSH_PIN", "")).strip() != "0"
+BC_DSH_PORT = _env_int("BC_DSH_PORT")
+if BC_DSH_PIN and not BC_DSH_PORT:
+    _m = re.search(r":(\d+)", os.environ.get("BC_DSH_ORIGIN", ""))
+    BC_DSH_PORT = int(_m.group(1)) if _m else 0
+BC_DSH_HOST_PID = _env_int("BC_DSH_HOST_PID") if BC_DSH_PIN else 0
+
+
 def dsh_candidates():
-    """候选端口: state 缓存 → DSH_WEB_URL 环境变量 → netstat(按 DSH 进程名,兼容 DSH NEXT.exe / DeepSeek Harness.exe)。"""
+    """候选端口。
+
+    宿主绑定(BC_DSH_PORT/BC_DSH_HOST_PID 存在且 BC_DSH_PIN≠0)时【只信宿主】:
+      ① BC_DSH_PORT(宿主 origin 解析) → ② 本宿主 PID 名下的 127.0.0.1 LISTENING 端口。
+    绝不回退 state 缓存/DSH_WEB_URL/全局 netstat 扫描——多 DSH 机器上那三条会把
+    别的 app 当成自己(缓存陈旧 + netstat 按端口号升序,见上方块注释)。
+
+    无宿主绑定时保持旧行为(逐字节兼容):
+    state 缓存 → DSH_WEB_URL 环境变量 → netstat(按 DSH 进程名,兼容 DSH NEXT.exe /
+    DeepSeek Harness.exe)。
+    """
+    if BC_DSH_PIN and (BC_DSH_PORT or BC_DSH_HOST_PID):
+        ports = []
+        if BC_DSH_PORT:
+            ports.append(BC_DSH_PORT)
+        if BC_DSH_HOST_PID:
+            try:
+                # 只按 PID 精确匹配本宿主进程的 127.0.0.1 LISTENING,不需要 tasklist——
+                # GUI 监听者就是插件宿主所在进程(实测原版 42072→63963、NEXT 36012→52359)。
+                ns = _run_hidden(
+                    ["netstat", "-ano", "-p", "tcp"], capture_output=True, text=True,
+                    errors="replace", timeout=15,
+                ).stdout
+                for line in ns.splitlines():
+                    f = line.split()
+                    if len(f) >= 5 and f[3] == "LISTENING" and f[1].startswith("127.0.0.1:"):
+                        try:
+                            if int(f[4]) == BC_DSH_HOST_PID:
+                                ports.append(int(f[1].rsplit(":", 1)[1]))
+                        except ValueError:
+                            pass
+            except Exception as e:
+                # 不能裸吞,节流记日志,口径同旧链(kb/04 第 12 条)
+                now = time.time()
+                if now - _dsh_probe_last_err[0] > 60:
+                    _dsh_probe_last_err[0] = now
+                    print("[port] 宿主 PID 端口枚举异常(60s 内不重复记录): %r" % (e,), flush=True)
+        seen, uniq = set(), []
+        for p in ports:
+            if p not in seen:
+                seen.add(p)
+                uniq.append(p)
+        return uniq
     ports = []
     try:
         st = read_state()
@@ -805,6 +879,12 @@ def detect_port():
             if read_state().get("dsh_port") != p:
                 update_state(lambda s: {**s, "dsh_port": p})
             return p
+    if BC_DSH_PIN and (BC_DSH_PORT or BC_DSH_HOST_PID):
+        raise SystemExit(
+            "宿主绑定的 DSH Web 端口未就绪(%s);多 DSH 模式下不回退全局扫描,"
+            "以免控制到另一个 DSH。请确认本 app 已完全启动后重试。"
+            % (("候选端口 %d" % BC_DSH_PORT) if BC_DSH_PORT
+               else "按宿主 PID 未找到 127.0.0.1 LISTENING 端口"))
     raise SystemExit("未探测到 DSH Web 端口;请确认 DeepSeek 助手已启动")
 
 
@@ -819,7 +899,15 @@ def b64url_decode(s):
 
 
 def load_secret():
-    text = CRED.read_text(encoding="utf-8")
+    try:
+        text = CRED.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        # BC_DSH_CRED 是多 DSH 感知(2026-12-19)新增的注入点:路径指错时给可读原因,
+        # 而不是裸 FileNotFoundError(traceback 里才看得到路径,面板/日志上一头雾水)。
+        raise SystemExit(
+            "未找到 DSH 凭据文件: %s\n"
+            "(插件宿主注入的 BC_DSH_CRED 指向了不存在的文件;多 DSH 机器请确认"
+            "本 app 数据目录里的 .credentials.yaml 存在)" % CRED)
     m = re.search(r"client-connection/browser-session:\s*\n\s*kind: grant[\s\S]*?secret:\s*(\S+)", text)
     if not m:
         raise SystemExit("未在 %s 找到 browser-session 密钥" % CRED)
@@ -840,8 +928,6 @@ def mint_cookie(days=COOKIE_LIFETIME_DAYS):
     value = "v%d.%s.%s" % (payload["version"], body, sig)
     name = "dsh-auth-" + b64url_encode(hashlib.sha256(AUTHORITY.encode()).digest())
     return name, value, payload
-
-
 # ---- Office 在线预览：复用 DSH 随附 LibreOffice Kit 转 PDF -----------------
 #
 # DSH 原生 documentpreview 对 Word/PowerPoint 先转 PDF；这里也对 XLS 用同法兜底。
@@ -5465,6 +5551,14 @@ CLAIM_ERR_CODES = frozenset({
     "not_bound",           # 账号未绑定(webpair 首连竞态提示)
     "app_unverified",      # E2(2026-12-10):App 签名指纹校验开启且未通过(app_verify_enabled)
     "bc_gate_mint_failed", # 2026-12-12:claim 受理但种 bc-gate 会话失败(缺 link_secret/内部异常)
+    # ---- webpair(同账号网页一键配对,2026-12-19 补登记) ----
+    # 闸机 _gate_webpair_claim 会发出这 6 个码,此前没登记 → App 按头分档全落空。
+    "bad_ticket",          # 票据格式/解码失败/超长效期(伪造)
+    "bad_sig",             # 票据签名无效
+    "expired",             # 票据过期(60s+宽限)
+    "wrong_port",          # 票据端口与本机 remote_port 不符
+    "disabled",            # 电脑端总开关 webpair_enabled 未开
+    "replay",              # 票据 nonce 已消费(一次性)
 })
 
 
@@ -13279,7 +13373,7 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
             pass
         return str(ip or "")
 
-    def _claim_deny(self, code, err_code, title, detail):
+    def _claim_deny(self, code, err_code, title, detail, cat="pair"):
         """claim 拒绝统一出口(2026-11-29 防呆):事件留痕 + 拒绝页 + 错误码头。
 
         事件只放 grant 前 4 位与打码 IP,不把可用凭据/真实地址写进 events.json;
@@ -13291,7 +13385,7 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
         「已帮你重试/重发」语义;恢复路径(重生成二维码)必须由用户显式触发。"""
         try:
             if str(err_code) not in CLAIM_ERR_CODES:
-                _append_event("pair", "claim 拒绝码未登记,已归一化: %s" % str(err_code)[:60])
+                _append_event(cat, "claim 拒绝码未登记,已归一化: %s" % str(err_code)[:60])
                 err_code = "link_invalid"
         except Exception:
             pass
@@ -13315,7 +13409,7 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
                 own = int((read_state() or {}).get("remote_port") or 0)
             except Exception:
                 own = 0
-            _append_event("pair", "claim 拒绝 code=%s grant=%s… inst=%s 本机=%s ip=%s ua=%s"
+            _append_event(cat, "claim 拒绝 code=%s grant=%s… inst=%s 本机=%s ip=%s ua=%s"
                           % (err_code, (grant or "")[:4], inst_q or "-", own or "-",
                              self._mask_ip(self._client_ip()),
                              (self.headers.get("User-Agent") or "")[:36]))
@@ -13876,7 +13970,7 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
 
     _WEBPAIR_NONCE = OrderedDict()   # nonce -> 过期时刻（验签通过后才登记，防预烧）
     _WEBPAIR_NONCE_MAX = 400
-    _WEBPAIR_NONCE_TTL = 180         # 票据 60s + 时钟偏差余量
+    _WEBPAIR_NONCE_TTL = 420         # 票据 60s + 过期宽限 60s + 慢钟容忍(未来票上限 300s)
 
     def _webpair_enabled(self):
         return bool(gate_state().get("webpair_enabled"))
@@ -13889,14 +13983,18 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
 
     def _webpair_inst(self):
         """本机稳定实例 id：首次生成后永久落 state（端口会变，绑定按它索引）。"""
-        st = gate_state()
-        inst = str(st.get("inst_id") or "").strip()
-        if re.match(r"^[A-Za-z0-9_-]{8,64}$", inst):
+        try:
+            st = gate_state()
+            inst = str(st.get("inst_id") or "").strip()
+            if re.match(r"^[A-Za-z0-9_-]{8,64}$", inst):
+                return inst
+            inst = _secrets.token_hex(16)
+            # 字段级写，避免覆盖并发写者
+            update_state(lambda s: s if s.get("inst_id") else {**s, "inst_id": inst})
             return inst
-        inst = _secrets.token_hex(16)
-        # 字段级写，避免覆盖并发写者
-        update_state(lambda s: s if s.get("inst_id") else {**s, "inst_id": inst})
-        return inst
+        except Exception:
+            # 生成失败回空串:验签侧落 wrong_instance 拒绝,绝不让 claim 线程 500
+            return ""
 
     def _webpair_nonce_take(self, nonce):
         """票据 nonce 一次性：已见过直接拒。登记发生在全部校验通过之后。"""
@@ -13942,10 +14040,14 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
             exp = float(payload.get("exp") or 0) / 1000.0
         except (TypeError, ValueError):
             return None, "bad_ticket"
-        if exp <= now:
+        # 2026-12-19 时钟宽容:票据的 exp 由服务器时钟签发,却用电脑端本地钟判定,
+        # 原实现零容忍——电脑钟快 ~58s 每张票秒过期、慢 ≥2min 全落 bad_ticket
+        # (文案还误报「被篡改」)。过期判定加 60s 宽限、未来票上限放宽到 300s
+        # (正常票最远 exp=签发+60s,超出仍按伪造拒,防「长效票据」绕过一次性);
+        # nonce TTL 同步放宽到 420s,兜住最坏情况下的重放窗。
+        if exp <= now - 60:
             return None, "expired"
-        # 签发端只给 60s；超过 180s 的一律视为伪造（防"长效票据"绕过一次性语义）
-        if exp > now + 180:
+        if exp > now + 300:
             return None, "bad_ticket"
         uid = str(payload.get("uid") or "")
         if not re.match(r"^u[a-f0-9]{16}$", uid):
@@ -13976,9 +14078,9 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
     def _webpair_err_text(code):
         return {
             "not_initialized": "本机闸机尚未初始化，请先在电脑端启动一次控制。",
-            "bad_ticket": "配对票据格式不正确，请在网页重新点击「连接」。",
+            "bad_ticket": "配对票据无效，请在网页重新点击「连接」；若反复出现，请检查这台电脑的系统时钟是否准确。",
             "bad_sig": "配对票据签名无效，可能被篡改，请重新发起。",
-            "expired": "配对票据已过期（有效期 60 秒），请回到网页重新点击「连接」。",
+            "expired": "配对票据已过期（有效期 60 秒），请回到网页重新点击「连接」；若每次都提示过期，请检查电脑系统时钟。",
             "wrong_instance": "这张票据不是给这台电脑的，请确认当前连接的设备。",
             "wrong_port": "电脑端口已变化，请回到网页重新点击「连接」。",
             "disabled": "这台电脑未开启「允许同账号网页配对」，请在电脑面板打开后再试。",
@@ -13991,8 +14093,11 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
         if not claim_allowed(self._client_ip()):
             _append_event("webpair", "网页配对票据拒绝 code=too_many_attempts ip=%s"
                           % self._mask_ip(self._client_ip()))
-            self._send_json(429, {"ok": False, "error": "尝试过于频繁,请稍后再试"},
-                            headers=[("X-Gate-Claim-Err", "too_many_attempts")])
+            # F7 对齐(pair 侧 2026-12-18):claim 是浏览器整页导航,429 不能回裸 JSON
+            # (手机浏览器会直接渲染);App 仍按 X-Gate-Claim-Err 头分档,不读 body。
+            self._claim_deny(429, "too_many_attempts", "尝试过于频繁",
+                             "这个配对入口的尝试次数太多了。请等一分钟后再试，"
+                             "或回官网重新点击「连接」。", cat="webpair")
             return
         from urllib.parse import urlsplit, parse_qs
         try:
@@ -14001,10 +14106,11 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
             token = ""
         payload, err = self._webpair_verify(token)
         if payload is None:
-            _append_event("webpair", "网页配对票据拒绝 code=%s ip=%s"
-                          % (err, self._mask_ip(self._client_ip())))
-            self._send(403, self.PAIR_PAGE % ("网页配对失败", self._webpair_err_text(err), ""),
-                       "text/html; charset=utf-8", headers=[("X-Gate-Claim-Err", err)])
+            # 2026-12-19:拒绝统一走 _claim_deny 出口——错误码归一化(未登记码落
+            # link_invalid)+X-Gate-Build 头+「复制这段说明」动作槽,与 pair claim
+            # 同口径;cat=webpair 让事件留在「网页配对」分类。
+            self._claim_deny(403, err, "网页配对失败", self._webpair_err_text(err),
+                             cat="webpair")
             return
         self._webpair_issue_cookie(payload)
 
@@ -14023,6 +14129,11 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
         with _gate_lock:
             _sessions[dev] = {"ip": ip, "ua": ua, "name": name, "kind": "web",
                               "webpair": True,
+                              # 2026-12-19:与 pair claim 同为「电脑侧授权」链路(票据=
+                              # link_secret HMAC + 本地同意表双重把关),允许首次登记
+                              # 设备公钥;缺这个标记时 enforce_dev_sig 机器上网页配对
+                              # 用户永远过不了 L1 验签引导页(dev-bind 拒绝无标记会话)。
+                              "_fresh_pair": True,
                               # 做实 2FA(G10,防呆排查 2026-12-18):与 claim 同口径,
                               # 2FA 开启时需过动态码才放行面板
                               "verified": not bool(gate_state().get("totp_enabled")),
@@ -14031,6 +14142,14 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
         st = gate_state()
         secret = st.get("link_secret")
         headers = [("Referrer-Policy", "no-referrer")]
+        if not secret:
+            # 与 pair claim 同口径(2026-12-12):缺 link_secret 不静默——记事件+挂
+            # X-Gate-Claim-Err 头,否则「跳转成功但面板被引导页拦下」零痕迹可查。
+            try:
+                _append_event("webpair", "网页配对未种 bc-gate: state 缺 link_secret")
+            except BaseException:
+                pass
+            headers.append(("X-Gate-Claim-Err", "bc_gate_mint_failed"))
         try:
             _device_ensure(dev, _sess_snapshot)
             _dump_sessions()
@@ -14088,7 +14207,9 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
                         rest.append(x)
                 if not any(str(b.get("uid") or "") == uid for b in bindings):
                     bindings.append({"uid": uid, "email": email,
-                                     "approvedAt": int(time.time())})
+                                     # 2026-12-19:毫秒口径对齐服务端,避免下次心跳
+                                     # 同步因单位不同把整表当「已变化」重写一遍。
+                                     "approvedAt": int(time.time() * 1000)})
                 pending = rest
             elif action == "deny":
                 pending = [x for x in pending if str(x.get("uid") or "") != uid]
@@ -14134,6 +14255,13 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
         uid = str(body.get("uid") or "").strip()
         if not re.match(r"^u[a-f0-9]{16}$", uid):
             self._send_json(400, {"ok": False, "error": "缺少申请账号"})
+            return
+        if action == "approve" and not self._webpair_enabled():
+            # 2026-12-19:开关未开时明确拦下同意。原实现放行 → 绑定写进服务端 →
+            # 网页跳 claim 恒 403 disabled,用户被引进死胡同(通知/申请卡/同意全程
+            # 都没人拦)。拒绝/移除不受限——清理动作随时可做。
+            self._send_json(409, {"ok": False,
+                                  "error": "请先打开「允许同账号网页配对」开关，再同意网页申请"})
             return
         ok, msg = _webpair_gate_approve(action, uid)
         if not ok:
@@ -17178,6 +17306,14 @@ def _webpair_poll_tick():
             _webpair_sync_tick({"webpair_bindings": data.get("bindings"),
                                 "webpair_pending": data.get("pending")})
     except Exception as e:
+        if int(getattr(e, "code", 0) or 0) == 403:
+            # 归属校验失败(inst 已被服务端判给另一账号):面板申请/同意会一直失败,
+            # 必须在事件环留痕,否则「点了同意没反应」无迹可查(2026-12-19)。
+            try:
+                _append_event("webpair", "webpair 轮询被拒(403): inst 归属可能已变化"
+                                          "(电脑端换过账号),需原账号网页端解绑后重配")
+            except Exception:
+                pass
         _aux_warn("webpair", "webpair 轮询失败: " + repr(e))
 
 
@@ -17335,6 +17471,10 @@ def _gate_heartbeat_tick():
             "hostname": _gate_hostname(),
             "gateVersion": GATE_VERSION_NAME,
             "gateVersionCode": GATE_VERSION_CODE,
+            # webpair 总开关随心跳上报(2026-12-19):服务端存进 gateInstances,
+            # 网页「我的电脑」提前显示「未开启网页配对」,不必撞 403 才知道。
+            # 老服务端忽略本字段。
+            "webpairEnabled": bool(st.get("webpair_enabled")),
             "leaseV1": 1,
             "businessAt": _business_snapshot()[0],
             "busyUntil": _business_snapshot()[1],
@@ -17475,6 +17615,11 @@ def _webpair_sync_tick(hb):
                                     "webpair_pending": new_pending})
         for x in new_pending:
             if x["uid"] in old_pending_keys:
+                continue
+            # 2026-12-19:总开关未开时不推安全通知。原实现通知照发、申请卡照出、
+            # 服务端 approve 照写,最后 claim 才被 disabled 拦下——用户被引进死胡同。
+            # (申请卡仍会同步进面板,同意时闸机会明确回「请先打开开关」。)
+            if not st.get("webpair_enabled"):
                 continue
             _push_notify("security", "网页请求配对",
                          "%s 请求通过网页连接本机。打开电脑面板「网页配对」，点同意后网页自动进入。"

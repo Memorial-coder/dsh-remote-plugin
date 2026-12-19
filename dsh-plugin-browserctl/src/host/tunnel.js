@@ -238,6 +238,9 @@ function startLogTail(n = 25) {
 // 2026-12-03 事故:首版把 const childEnv 写在 runBrowserctl 里、Async 里也引用,
 // ReferenceError「childEnv is not defined」让所有 ensure 启动直接失败。
 function spawnEnv() {
+  // 多 DSH 感知(2026-12-19):spawn 前把「本 app 身份」种进 process.env(见
+  // dsh-identity.js)。幂等;getOrigin 就绪前重复调用,成功后零开销。
+  ensureDshIdentityEnv()
   return process.platform === 'win32' ? { ...process.env, BC_FWD_PROBE_SEC: '75' } : process.env
 }
 

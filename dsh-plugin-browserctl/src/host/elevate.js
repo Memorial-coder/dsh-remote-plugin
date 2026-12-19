@@ -7,6 +7,7 @@ import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { ROOT, SCRIPT_PATH, coreNotFoundError } from './const.js'
+import { ensureDshIdentityEnv } from './dsh-identity.js'
 
 // ---- Python 解释器定位 ------------------------------------------------------
 // 很多用户机器上**没有装 Python**。但 DSH 自己就带了一个运行时:
@@ -102,6 +103,9 @@ function runElevated(action = 'start') {
   }
   const py = resolvePython()
   if (py.missing) return Promise.resolve({ ok: false, error: PY_NOT_FOUND })
+  // 多 DSH 感知(2026-12-19):提权路径也要带「本 app 身份」——Start-Process 继承
+  // 当前进程环境,先确保 process.env 里种好了 BC_DSH_*(见 dsh-identity.js)。
+  ensureDshIdentityEnv()
   // 用 Start-Process -Verb RunAs 走 Windows 自己的 UAC 流程;参数逐个单引号引用,
   // 路径里有空格/中文都不会被拆。(这里不能用 spawn 的 shell:false 直接提权,
   // CreateProcess 没有「顺便帮我弹 UAC」的开关。)
