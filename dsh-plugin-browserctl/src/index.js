@@ -17,14 +17,17 @@ import {
   GATE_WRITE_PATHS,
   OFFICIAL_API_BASE,
   SCRIPT_PATH,
+  VERSION,
   adminHeaders,
 } from './host/const.js'
+import { versionsPayload } from './host/hostver.js'
 import { tunnelState } from './host/tunnel-state.js'
 import { readSecrets, readState } from './host/state-io.js'
 import { buildTunnel, gatePort } from './host/tunnel.js'
 import { resolvePython } from './host/elevate.js'
 import { apiAuthorized, csrfBlocked, sendJson } from './host/auth.js'
 import { ROUTES } from './host/routes/index.js'
+import { startTunnelSelfHeal } from './host/selfheal.js'
 
 export const inject = ['webServer']
 
@@ -135,6 +138,63 @@ export function apply(ctx, config = {}) {
       res.end(text)
     },
   }), 'dshremote: gate proxy')
+  // 版本采集与上报(2026-12-14,工单诊断「版本信息」三件套):DSH 启动 + 每 6h,把
+  // {plugin, edition, hostApp, hostAppVersion, dsh} 上报两处:
+  //   ① 本机闸机 POST /<GATE_PFX>/versions(管理令牌)——闸机写 state.client_versions,
+  //     面板根页注入 <meta name=bc-versions>,App 诊断桥/网页端从此可读宿主版本;
+  //   ② 官方模式已登录时 POST 官网 /api/client/versions(Bearer server_token)——
+  //     服务端按用户记录,管理后台版本统计 + 工单诊断包 server.versions 的数据源。
+  // 失败一律静默(遥测绝不影响主功能);探测本身在 hostver.js 里 try/catch 全兜。
+  ctx.effect(() => {
+    let timer = null
+    let interval = null
+    let stopped = false
+    const push = async () => {
+      if (stopped) return
+      try {
+        const body = JSON.stringify(versionsPayload(VERSION))
+        try {
+          await fetch('http://127.0.0.1:' + gatePort() + GATE_PFX + '/versions', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', ...adminHeaders() },
+            body,
+            signal: AbortSignal.timeout(5000),
+          })
+        } catch { /* 闸机没跑/被占用:下个周期再试 */ }
+        try {
+          const sec = readSecrets()
+          if (sec.server_mode === 'official' && sec.server_token) {
+            await fetch(OFFICIAL_API_BASE + '/api/client/versions', {
+              method: 'POST',
+              headers: { 'content-type': 'application/json', authorization: 'Bearer ' + sec.server_token },
+              body,
+              signal: AbortSignal.timeout(8000),
+            })
+          }
+        } catch { /* 官网不可达:静默 */ }
+      } catch { /* versionsPayload 不应抛,双保险 */ }
+    }
+    try {
+      timer = setTimeout(() => {
+        void push()
+        interval = setInterval(push, 6 * 3600 * 1000)
+        if (interval && interval.unref) interval.unref()
+      }, 8000)
+      if (timer.unref) timer.unref()
+    } catch { /* ignore */ }
+    return () => {
+      stopped = true
+      if (timer) clearTimeout(timer)
+      if (interval) clearInterval(interval)
+    }
+  }, 'dshremote: client versions telemetry')
+  // 隧道后台自愈(2026-12-19):心跳 401/403 连败(服务端回收端口/密钥失效)→ 自动
+  // stop→claim 新端口→start;DSH 重启后自动恢复「上次在跑」的隧道。幂等 + 冷却 +
+  // 与 ensure 路由共用并发互斥,绝不重复建隧道、绝不违背用户的停止意愿。
+  ctx.effect(() => {
+    startTunnelSelfHeal()
+    return undefined
+  }, 'dshremote: tunnel self-heal')
   // Windows 推送驻留:插件加载时拉起 win_push.py(长轮询本机闸机 push-poll,
   // 把安全事件/测试推送弹成 Windows 通知中心通知)。闸机没跑时它自己退避轮询,
   // 无需额外管理;随 DSH 进程退出而结束(detached:false,不脱离作业对象)。

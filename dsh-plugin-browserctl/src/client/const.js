@@ -6,6 +6,10 @@ export const NS = 'browserctl'
 // 测试副本标记:更新「自动弹窗」与「一键自更新」对测试版禁用(工作区被覆盖就丢开发态),
 // 但版本检查/「关于」按钮红点保留——测试副本同样能看到「有新版」提示,手动检查不受影响
 export const IS_TEST = /-test$/.test(NS)
+// 面板开关同步事件(按 NS 命名空间,双装互不串台):DSH 0.3 槽位系统强制「一个 store
+// handle 只能挂一个 scope」(按钮=root / 面板=session),按钮与面板各持独立 store,
+// 开关状态经此事件单向同步(监听方只应用、不再转发,无回环)。
+export const PANEL_EVT = 'bc:panel:' + NS
 // 样式节点 id 按 NS 派生:双装时两份插件各用各的 <style>,不再互相覆盖
 export const STYLE_ID = NS + '/styles'
 // 插件版本号(「关于」面板展示)。单一来源 = package.json 的 version:
@@ -18,6 +22,12 @@ export const ABOUT_LINKS = {
   github: 'https://github.com/Memorial-coder/dsh-remote-plugin',
   app: 'https://github.com/Memorial-coder/dsh-remote-plugin/releases/latest',
   qq: 'https://qm.qq.com/q/K6RXqOKLAu',
+}
+// 用户协议/隐私政策(2026-12-16):三端唯一内容源=官网文档页,插件/App 只放链接不放全文。
+// 以后改协议只改 dsh-remote-server/web-src/docs/,三端入口自动一致,不再多处同步。
+export const LEGAL_LINKS = {
+  terms: 'https://remote.ymzcc.com/dsh-remote/docs/terms.html',
+  privacy: 'https://remote.ymzcc.com/dsh-remote/docs/privacy.html',
 }
 // 包安装形态(npm/github)用户的更新命令;版本源已定 GitHub Release,更新引导统一指 github: 通道
 export const PLUGIN_ADD_CMD = 'dsh plugin add github:Memorial-coder/dsh-remote-plugin'
@@ -82,7 +92,11 @@ export function consumeOpenSessionHash(openSession) {
 export function apiPrefix() {
   try {
     const p = String((typeof location !== 'undefined' && location.pathname) || '')
-    let m = /^\/p\/(1[6-9]\d{4})(?=\/|$)/.exec(p)
+    // 2026-12-04 修复:旧正则 1[6-9]\d{4} 是 6 位数,而 /p/ 后是 5 位端口
+    // (allowPorts 16000-19000,池已扩 15000-20999),对任何合法端口都不命中,
+    // 远程端口形态面板的 API 前缀适配整体失效(扫码进远控端后全接口 502 的原始病灶)。
+    // 现按真实端口池匹配 5 位:1[5-9]\d{3} = 15000-19999,20\d{3} = 20000-20999。
+    let m = /^\/p\/(1[5-9]\d{3}|20\d{3})(?=\/|$)/.exec(p)
     if (m) return '/p/' + m[1]
     m = /^\/dsh-remote\/p\/([a-z0-9]{8,32})(?=\/|$)/.exec(p)
     if (m) return '/dsh-remote/p/' + m[1]

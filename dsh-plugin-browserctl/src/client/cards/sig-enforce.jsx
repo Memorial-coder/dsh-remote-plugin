@@ -1,7 +1,7 @@
 // ---------- L1 设备签名强制卡(sigTitle;健康行+重启闸机随卡走) ----------
 // 纯搬移自 client.jsx,零逻辑改动。sig/sig-health/kick 三接口联动整体搬。
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { API_P } from '../const.js'
 import { kickViaGate } from '../actions.js'
 import { useToast } from '../hooks.js'
@@ -83,6 +83,15 @@ export function SigEnforceCard({ t, reloadToken }) {
     document.addEventListener('visibilitychange', onVis)
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', onVis) }
   }, [])
+  // 迟到定时器清理(2026-12-04):restartGate 的 2s×5 探活 setInterval 原先只在 n>=5 自清,
+  // 组件中途卸载(切页签/关面板)会漏清并继续空转 loadHealth。存进 ref,卸载时统一清掉。
+  const restartTimerRef = useRef(null)
+  const mountedRef = useRef(true)
+  useEffect(() => () => {
+    mountedRef.current = false
+    if (restartTimerRef.current) clearInterval(restartTimerRef.current)
+  }, [])
+  const isMounted = () => mountedRef.current
   async function restartGate() {
     if (restarting) return
     setRestarting(true)
@@ -96,6 +105,7 @@ export function SigEnforceCard({ t, reloadToken }) {
       await loadHealth()
       if (n >= 5) { clearInterval(timer); setRestarting(false) }
     }, 2000)
+    restartTimerRef.current = timer
   }
   async function revokeAll() {
     if (acting) return
@@ -121,7 +131,7 @@ export function SigEnforceCard({ t, reloadToken }) {
       // isLocalCall(本机回环且无转发头)时 host 自动附 X-BC-Admin,闸机 purge 分支
       // 才放行;远程面板无管理令牌自动降级为普通 kick(与「一键去重」同一通道)。
       // kb/06 #43 教训:异步操作必须核对响应,purged=false 绝不假报「已删除」。
-      const r = await kickViaGate({ dev, purge: 1, onKicked: refetch })
+      const r = await kickViaGate({ dev, purge: 1, onKicked: refetch, alive: isMounted })
       const j = (r && r.ok) ? await r.json().catch(() => ({})) : null
       if (r && r.ok) {
         if (j && j.purged) {

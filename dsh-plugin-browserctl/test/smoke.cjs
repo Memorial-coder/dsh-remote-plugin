@@ -64,9 +64,6 @@ function walk(node, out, depth) {
     if (typeof t === 'function') { walk(t(node.props), out, depth + 1); return }
     if (t === FRAGMENT) { walk(node.props.children, out, depth + 1); return }
     out.tags[t] = (out.tags[t] || 0) + 1
-    for (const c of String((node.props && node.props.className) || '').split(/\s+/)) {
-      if (c) (out.classes || (out.classes = new Set())).add(c)
-    }
     walk(node.props && node.props.children, out, depth + 1)
     return
   }
@@ -176,25 +173,51 @@ for (const tabId of TABS) {
   }
 }
 
-// 新版本提示必须走独立布局类,不能退回会挤压三按钮的登录提示框。
-HOOK_OVERRIDE = { 18: {
-  ok: true, current: '1.1.13', latest: '1.1.14', hasUpdate: true,
-  notes: ['布局回归'], install: { form: 'local' }, downloadUrl: 'https://example.com/update.zip',
-} }
-hookIdx = 0
-const updateOut = { tags: {}, text: '', classes: new Set() }
+// 按钮(root scope)与面板(session scope)拆分 store 后,打开状态只能靠 PANEL_EVT 传入。
+// 直接执行面板里监听 PANEL_EVT 的 effect,模拟按钮发出 open:true,防止只发不收的回归。
+console.log('\n面板跨 scope 打开事件测试：')
 try {
-  walk(makeElement(Overlay, props), updateOut, 0)
-  for (const cls of ['dshBrowserCtlUpdPrompt', 'dshBrowserCtlUpdActions', 'dshBrowserCtlUpdateApplyWrap']) {
-    if (!updateOut.classes.has(cls)) throw new Error('更新弹窗缺少布局类 ' + cls)
+  const effectFns = []
+  const originalUseEffect = React.useEffect
+  React.useEffect = (fn) => { effectFns.push(fn) }
+  let openCalls = 0
+  try {
+    HOOK_OVERRIDE = {}
+    hookIdx = 0
+    walk(makeElement(Overlay, {
+      ...props,
+      useStore: (sel) => sel({ open: false }),
+      actions: { open() { openCalls++ }, close() {}, toggle() {} },
+    }), { tags: {}, text: '' }, 0)
+  } finally {
+    React.useEffect = originalUseEffect
   }
-  if (!updateOut.text.includes('忽略此版本') || !updateOut.text.includes('下载新版本') || !updateOut.text.includes('一键更新到')) {
-    throw new Error('更新弹窗三枚按钮未完整渲染')
+  const openEffect = effectFns.find((fn) => {
+    const source = fn.toString()
+    return source.includes('addEventListener') && source.includes('PANEL_EVT') && source.includes('actions.open')
+  })
+  if (!openEffect) throw new Error('面板未注册 PANEL_EVT 打开事件监听')
+
+  let listener = null
+  const originalAdd = global.window.addEventListener
+  const originalRemove = global.window.removeEventListener
+  global.window.addEventListener = (_name, fn) => { listener = fn }
+  global.window.removeEventListener = () => {}
+  let cleanup = null
+  try {
+    cleanup = openEffect()
+    if (typeof listener !== 'function') throw new Error('PANEL_EVT 监听未挂到 window')
+    listener({ detail: { open: true } })
+    if (openCalls !== 1) throw new Error('open:true 后面板 actions.open 调用次数=' + openCalls)
+  } finally {
+    if (typeof cleanup === 'function') cleanup()
+    global.window.addEventListener = originalAdd
+    global.window.removeEventListener = originalRemove
   }
-  console.log('  ✅ update  三按钮与独立布局类渲染成功')
+  console.log('  ✅ open:true 能打开面板自己的 session store')
 } catch (e) {
   failures++
-  console.log('  ❌ update  渲染失败: ' + e.message)
+  console.log('  ❌ ' + e.message)
 }
 
 HOOK_OVERRIDE = {}

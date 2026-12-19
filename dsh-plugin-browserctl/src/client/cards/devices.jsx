@@ -4,7 +4,7 @@
 // 已配对列表:kick/ban 双通道与轮询节奏零改动,只动渲染位置与挂载(接口契约不变)。
 // B2 破坏性确认补齐:单台踢出 / 全部踢下线 = 两段式 armed 确认(与 SigEnforce 确认等级拉齐)。
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { API_P } from '../const.js'
 import { fmtRelative, kindOf } from '../fmt.js'
 import { kickViaGate, banViaGate } from '../actions.js'
@@ -59,23 +59,44 @@ export function DevicesSection({ t, reloadToken, onRefresh, disabled }) {
   const [banAddOpen, setBanAddOpen] = useState(false)
   const [banIp, setBanIp] = useState('')
   const anyBusy = disabled || busy
+  // 设备/黑名单数据拉取(2026-12-04 抽函数:reloadToken 变化与下方 45s 轻轮询共用同一份 fetch)
+  const loadTotp = () => fetch(API_P + '/browserctl/api/totp', { cache: 'no-store' })
+    .then(r => r.text().then(tx => { try { return JSON.parse(tx) } catch { return { error: 'HTTP ' + r.status } } }))
+  const loadBlacklist = () => fetch(API_P + '/browserctl-gate/blacklist', { cache: 'no-store' })
+    .then(r => r.ok ? r.json() : Promise.reject())
   useEffect(() => {
     let alive = true
-    fetch(API_P + '/browserctl/api/totp', { cache: 'no-store' })
-      .then(r => r.text().then(tx => { try { return JSON.parse(tx) } catch { return { error: 'HTTP ' + r.status } } }))
-      .then(j => { if (alive) setData(j) })
-      .catch(() => {})
+    loadTotp().then(j => { if (alive) setData(j) }).catch(() => {})
     return () => { alive = false }
   }, [reloadToken])
   // 黑名单列表(闸机端点优先,失败回空列表——与原 BlacklistCard 一致)
   useEffect(() => {
     let alive = true
-    fetch(API_P + '/browserctl-gate/blacklist', { cache: 'no-store' })
-      .then(r => r.ok ? r.json() : Promise.reject())
+    loadBlacklist()
       .then(j => { if (alive) setBlackData(Array.isArray(j.blacklist) ? j.blacklist : []) })
       .catch(() => { if (alive) setBlackData([]) })
     return () => { alive = false }
   }, [reloadToken])
+  // 设备页周期刷新(2026-12-04):面板心跳每 2 分钟只报活、首拍后才 bump 过一次 reloadToken,
+  // 面板久开时设备数据从此静止。这里自挂 45s 轻轮询补齐(本卡只在设备页签挂载,轮询随之只在
+  // 设备页跑);不 bump reloadToken——那会连带 useQr 重拉 /api/pair 转动配对码、webpair/状态
+  // 轮询整组重启,影响面远大于设备数据本身,所以选了设备卡自轮询这条修法。
+  useEffect(() => {
+    const h = setInterval(() => {
+      loadTotp().then(j => setData(j)).catch(() => {})
+      loadBlacklist()
+        .then(j => setBlackData(Array.isArray(j.blacklist) ? j.blacklist : []))
+        .catch(() => setBlackData([]))
+    }, 45000)
+    return () => clearInterval(h)
+  }, [])
+  // 「在线 N 分钟 / 最后活跃」纯本地 ticker(2026-12-04):60s 一次 re-render 只重算
+  // 相对时间(fmtOnline/fmtRelative),不拉任何接口。
+  const [, setLocalTick] = useState(0)
+  useEffect(() => {
+    const h = setInterval(() => setLocalTick(x => x + 1), 60000)
+    return () => clearInterval(h)
+  }, [])
   // 心跳保活已上移到面板根(BrowserCtlOverlay):任意页签打开都算在线,
   // 否则切到别的页签 10 分钟后设备会被误判为"离线"。
 
@@ -172,6 +193,11 @@ export function DevicesSection({ t, reloadToken, onRefresh, disabled }) {
     return () => clearTimeout(id)
   }, [banConfirm])
 
+  // 组件存活标志(2026-12-04 迟到定时器清理):kickViaGate 成功后的 1.2s/2.5s 补拉定时器
+  // 不受本组件生命周期管理,卸载后用 alive 判据拦截,不再空发 onRefresh。
+  const mountedRef = useRef(true)
+  useEffect(() => () => { mountedRef.current = false }, [])
+  const isMounted = () => mountedRef.current
   // armed 确认目标键:单个 dev 或重复组 dev 数组 → 稳定字符串(两段式确认/忙碌态比对用)
   const kickTargetOf = dev => {
     const devs = Array.isArray(dev) ? dev : (dev ? [dev] : null)
@@ -192,14 +218,14 @@ export function DevicesSection({ t, reloadToken, onRefresh, disabled }) {
     try {
       let ok = true
       if (!devs) {
-        const r = await kickViaGate({ onKicked: onRefresh })
+        const r = await kickViaGate({ onKicked: onRefresh, alive: isMounted })
         ok = !!(r && r.ok)
       } else {
         for (const d of devs) {
           // purge:1(2026-11-27):手动清理(踢下线/解除配对)连档案 husk 一起删——否则安全卡
           // 设备凭证列表只增不减(kb/06 #43),设备页清了、凭证页还留着。远程面板无管理令牌
           // 自动降级为普通 kick(P4 口径,与签名卡 revoke/一键去重同一通道);全部踢下线不删档。
-          const r = await kickViaGate({ dev: d, purge: 1, onKicked: devs.length === 1 ? onRefresh : undefined })
+          const r = await kickViaGate({ dev: d, purge: 1, onKicked: devs.length === 1 ? onRefresh : undefined, alive: isMounted })
           if (!(r && r.ok)) ok = false
         }
         if (devs.length > 1) onRefresh()   // 整组踢:最后统一补拉一次
@@ -235,8 +261,10 @@ export function DevicesSection({ t, reloadToken, onRefresh, disabled }) {
     setBanning(dev || ip || '')
     setBanMsg('')
     try {
-      // 黑名单双通道统一走 banViaGate(闸机 /blacklist 优先 + host /api/blacklist-add 兜底)
-      const r = await banViaGate({ dev, ip, name })
+      // 黑名单双通道统一走 banViaGate(闸机 /blacklist 优先 + host /api/blacklist-add 兜底)。
+      // 兜底值本地化(2026-12-04):旧版在 actions.js 里写死中文「未知/管理员封禁」,en 面板
+      // 拉黑也会写进中文档案;现在由调用方用 t() 生成,档案里存的是当前语言字面值。
+      const r = await banViaGate({ dev, ip, name: name || t('devUnknown'), reason: t('banReasonAdmin') })
       const ok = !!(r && r.ok)
       setBanOk(ok)
       setBanMsg({ text: ok ? t('bannedOk').replace('{n}', name || ip || '') : t('banAddFail'), ok })
@@ -276,6 +304,11 @@ export function DevicesSection({ t, reloadToken, onRefresh, disabled }) {
       setBusy(false)
     }
   }
+
+  // 黑名单历史档案存的是写入时的字面值:旧版 actions.js 兜底写死中文「未知/管理员封禁」。
+  // 展示层对已知枚举做映射兜底(只影响显示,不改档案数据);未知字面值原样透出。
+  const banNameDisplay = n => (n === '未知' ? t('devUnknown') : (n || 'unknown'))
+  const banReasonDisplay = reason => (reason === '管理员封禁' ? t('banReasonAdmin') : (reason || ''))
 
   // 解禁(迁自 BlacklistCard:闸机端点失败回退插件本地端点,查询串参数)
   async function unban(ip) {
@@ -360,7 +393,7 @@ export function DevicesSection({ t, reloadToken, onRefresh, disabled }) {
               <InRow key={s.dev} first={i === 0} hint={kickHint(s._dupDevs) || banHint(s.dev, s.ip)}>
                 <div className="dshBrowserCtlDevInfo">
                   <div className="dshBrowserCtlDevTop">
-                    <span className="dshBrowserCtlDevPlatform" title={s.ua || ''}>{s.name || fmtPlatform(s.ua)}</span>
+                    <span className="dshBrowserCtlDevPlatform" title={s.ua || ''}>{s.name || fmtPlatform(s.ua, t)}</span>
                     <KindTag item={s} t={t} />
                     {(s._dupN || 1) > 1 && <span className="dshBrowserCtlDupBadge">{t('dupBadge').replace('{n}', String(s._dupN))}</span>}
                     <span className="dshBrowserCtlDevSeen">
@@ -399,7 +432,7 @@ export function DevicesSection({ t, reloadToken, onRefresh, disabled }) {
                       <KindTag item={d} t={t} />
                       <span className="dshBrowserCtlDevSeen">
                         <span className="dshBrowserCtlHistDot" data-on="false">
-                          <i />{t('lastSeenOnline').replace('{d}', fmtRelative(d.last_seen))}
+                          <i />{t('lastSeenOnline').replace('{d}', fmtRelative(d.last_seen, t))}
                         </span>
                       </span>
                     </div>
@@ -453,10 +486,10 @@ export function DevicesSection({ t, reloadToken, onRefresh, disabled }) {
               {blacklist.map((r, i) => (
                 <InRow key={i} first={i === 0 && !banAddOpen}>
                   <span className="dshBrowserCtlBanInfo" title={r.ip}>
-                    <span style={{ color: 'var(--dsw-alias-label-primary,inherit)', fontWeight: 500 }}>{r.name || 'unknown'}</span>
+                    <span style={{ color: 'var(--dsw-alias-label-primary,inherit)', fontWeight: 500 }}>{banNameDisplay(r.name)}</span>
                     {' '}
                     <span style={{ color: 'var(--dsw-alias-label-secondary,#a6aab2)' }}>{r.ip}</span>
-                    <span className="dshBrowserCtlBanReason">{r.reason ? ' · ' + r.reason : ''}</span>
+                    <span className="dshBrowserCtlBanReason">{r.reason ? ' · ' + banReasonDisplay(r.reason) : ''}</span>
                   </span>
                   <Button variant="ghost" size="sm" disabled={anyBusy} onClick={() => unban(r.ip)}>{t('banUnban')}</Button>
                 </InRow>
@@ -485,7 +518,7 @@ export function DevicesSection({ t, reloadToken, onRefresh, disabled }) {
                       {(s._dupN || 1) > 1 && <span className="dshBrowserCtlDupBadge">{t('dupBadge').replace('{n}', String(s._dupN))}</span>}
                     </div>
                     <div className="dshBrowserCtlDevIp">
-                      {s.ip || 'unknown'}{s.ts ? ' · ' + fmtRelative(s.ts) : ''}
+                      {s.ip || 'unknown'}{s.ts ? ' · ' + fmtRelative(s.ts, t) : ''}
                     </div>
                   </div>
                   <div className="dshBrowserCtlDevActions">

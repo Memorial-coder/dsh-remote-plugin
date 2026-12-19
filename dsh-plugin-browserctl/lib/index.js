@@ -1573,10 +1573,10 @@ var require_segments = __commonJS({
       const segs = getSegmentsFromString(data, Utils.isKanjiModeEnabled());
       const nodes = buildNodes(segs);
       const graph = buildGraph(nodes, version);
-      const path9 = dijkstra.find_path(graph.map, "start", "end");
+      const path10 = dijkstra.find_path(graph.map, "start", "end");
       const optimizedSegs = [];
-      for (let i = 1; i < path9.length - 1; i++) {
-        optimizedSegs.push(graph.table[path9[i]].node);
+      for (let i = 1; i < path10.length - 1; i++) {
+        optimizedSegs.push(graph.table[path10[i]].node);
       }
       return exports.fromArray(mergeSegments(optimizedSegs));
     };
@@ -4053,7 +4053,7 @@ var require_png2 = __commonJS({
       });
       png.pack();
     };
-    exports.renderToFile = function renderToFile(path9, qrData, options, cb) {
+    exports.renderToFile = function renderToFile(path10, qrData, options, cb) {
       if (typeof cb === "undefined") {
         cb = options;
         options = void 0;
@@ -4064,7 +4064,7 @@ var require_png2 = __commonJS({
         called = true;
         cb.apply(null, args);
       };
-      const stream = fs.createWriteStream(path9);
+      const stream = fs.createWriteStream(path10);
       stream.on("error", done);
       stream.on("close", done);
       exports.renderToFileStream(stream, qrData, options);
@@ -4126,14 +4126,14 @@ var require_utf8 = __commonJS({
       }
       return output;
     };
-    exports.renderToFile = function renderToFile(path9, qrData, options, cb) {
+    exports.renderToFile = function renderToFile(path10, qrData, options, cb) {
       if (typeof cb === "undefined") {
         cb = options;
         options = void 0;
       }
       const fs = __require("fs");
       const utf8 = exports.render(qrData, options);
-      fs.writeFile(path9, utf8, cb);
+      fs.writeFile(path10, utf8, cb);
     };
   }
 });
@@ -4254,7 +4254,7 @@ var require_svg_tag = __commonJS({
       return str;
     }
     function qrToPath(data, size, margin) {
-      let path9 = "";
+      let path10 = "";
       let moveBy = 0;
       let newRow = false;
       let lineLength = 0;
@@ -4265,19 +4265,19 @@ var require_svg_tag = __commonJS({
         if (data[i]) {
           lineLength++;
           if (!(i > 0 && col > 0 && data[i - 1])) {
-            path9 += newRow ? svgCmd("M", col + margin, 0.5 + row + margin) : svgCmd("m", moveBy, 0);
+            path10 += newRow ? svgCmd("M", col + margin, 0.5 + row + margin) : svgCmd("m", moveBy, 0);
             moveBy = 0;
             newRow = false;
           }
           if (!(col + 1 < size && data[i + 1])) {
-            path9 += svgCmd("h", lineLength);
+            path10 += svgCmd("h", lineLength);
             lineLength = 0;
           }
         } else {
           moveBy++;
         }
       }
-      return path9;
+      return path10;
     }
     exports.render = function render(qrData, options, cb) {
       const opts = Utils.getOptions(options);
@@ -4285,10 +4285,10 @@ var require_svg_tag = __commonJS({
       const data = qrData.modules.data;
       const qrcodesize = size + opts.margin * 2;
       const bg = !opts.color.light.a ? "" : "<path " + getColorAttrib(opts.color.light, "fill") + ' d="M0 0h' + qrcodesize + "v" + qrcodesize + 'H0z"/>';
-      const path9 = "<path " + getColorAttrib(opts.color.dark, "stroke") + ' d="' + qrToPath(data, size, opts.margin) + '"/>';
+      const path10 = "<path " + getColorAttrib(opts.color.dark, "stroke") + ' d="' + qrToPath(data, size, opts.margin) + '"/>';
       const viewBox = 'viewBox="0 0 ' + qrcodesize + " " + qrcodesize + '"';
       const width = !opts.width ? "" : 'width="' + opts.width + '" height="' + opts.width + '" ';
-      const svgTag = '<svg xmlns="http://www.w3.org/2000/svg" ' + width + viewBox + ' shape-rendering="crispEdges">' + bg + path9 + "</svg>\n";
+      const svgTag = '<svg xmlns="http://www.w3.org/2000/svg" ' + width + viewBox + ' shape-rendering="crispEdges">' + bg + path10 + "</svg>\n";
       if (typeof cb === "function") {
         cb(null, svgTag);
       }
@@ -4302,7 +4302,7 @@ var require_svg = __commonJS({
   "node_modules/qrcode/lib/renderer/svg.js"(exports) {
     var svgTagRenderer = require_svg_tag();
     exports.render = svgTagRenderer.render;
-    exports.renderToFile = function renderToFile(path9, qrData, options, cb) {
+    exports.renderToFile = function renderToFile(path10, qrData, options, cb) {
       if (typeof cb === "undefined") {
         cb = options;
         options = void 0;
@@ -4310,7 +4310,7 @@ var require_svg = __commonJS({
       const fs = __require("fs");
       const svgTag = exports.render(qrData, options);
       const xmlStr = '<?xml version="1.0" encoding="utf-8"?><!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">' + svgTag;
-      fs.writeFile(path9, xmlStr, cb);
+      fs.writeFile(path10, xmlStr, cb);
     };
   }
 });
@@ -4468,8 +4468,8 @@ var require_server = __commonJS({
         cb
       };
     }
-    function getTypeFromFilename(path9) {
-      return path9.slice((path9.lastIndexOf(".") - 1 >>> 0) + 2).toLowerCase();
+    function getTypeFromFilename(path10) {
+      return path10.slice((path10.lastIndexOf(".") - 1 >>> 0) + 2).toLowerCase();
     }
     function getRendererFromType(type) {
       switch (type) {
@@ -4533,17 +4533,17 @@ var require_server = __commonJS({
       const renderer = getRendererFromType(params.opts.type);
       return render(renderer.renderToBuffer, text, params);
     };
-    exports.toFile = function toFile(path9, text, opts, cb) {
-      if (typeof path9 !== "string" || !(typeof text === "string" || typeof text === "object")) {
+    exports.toFile = function toFile(path10, text, opts, cb) {
+      if (typeof path10 !== "string" || !(typeof text === "string" || typeof text === "object")) {
         throw new Error("Invalid argument");
       }
       if (arguments.length < 3 && !canPromise()) {
         throw new Error("Too few arguments provided");
       }
       const params = checkParams(text, opts, cb);
-      const type = params.opts.type || getTypeFromFilename(path9);
+      const type = params.opts.type || getTypeFromFilename(path10);
       const renderer = getRendererFromType(type);
-      const renderToFile = renderer.renderToFile.bind(null, path9);
+      const renderToFile = renderer.renderToFile.bind(null, path10);
       return render(renderToFile, text, params);
     };
     exports.toFileStream = function toFileStream(stream, text, opts) {
@@ -4568,7 +4568,7 @@ var require_lib = __commonJS({
 // src/index.js
 import { spawn as spawn7 } from "node:child_process";
 import { existsSync as existsSync7 } from "node:fs";
-import path8 from "node:path";
+import path9 from "node:path";
 
 // src/host/const.js
 import { existsSync, readFileSync } from "node:fs";
@@ -4624,7 +4624,7 @@ function adminHeaders() {
   }
   return {};
 }
-var VERSION = true ? "1.1.18" : "dev";
+var VERSION = true ? "1.1.19" : "dev";
 var OFFICIAL_API_BASE = "https://remote.ymzcc.com/dsh-remote";
 var OAUTH_CLIENT_ID = "dsh-plugin-desktop";
 var PLUGIN_VERSION_API = OFFICIAL_API_BASE + "/api/plugin/version";
@@ -4671,6 +4671,8 @@ var CSRF_PROTECTED = /* @__PURE__ */ new Set([
   "/browserctl/api/ensure",
   "/browserctl/api/stop",
   "/browserctl/api/update-apply",
+  // 2026-12-19:导入插件包更新(POST 文件体,覆盖安装)——同 update-apply 口径纳入防护
+  "/browserctl/api/update-import",
   "/browserctl/api/elevate",
   "/browserctl/api/link",
   "/browserctl/api/pair",
@@ -4699,6 +4701,7 @@ var CSRF_PROTECTED = /* @__PURE__ */ new Set([
   "/browserctl/api/fix-av",
   "/browserctl/api/repair-tunnel",
   "/browserctl/api/session-days",
+  "/browserctl/api/computer-name",
   // 2026-12-11(M2/P1,测试报告):带副作用的 GET 不算只读——export-diag 可把诊断 txt
   // 写进 ?dir= 指定的任意已存在目录,qr 会铸造 24h 引导 token;此前登记在只读白名单,
   // 本机恶意网页的跨站 GET(no-cors)可无 CSRF 触发。与 ticket/reveal 同口径纳入防护:
@@ -4723,6 +4726,132 @@ var GATE_WRITE_PATHS = [
 ];
 var LOCAL_ONLY_DENY = { ok: false, error: "\u4EC5\u9650\u5728\u8FD9\u53F0\u7535\u8111\u4E0A\u64CD\u4F5C(\u8FDC\u7A0B\u9762\u677F\u4E0D\u80FD\u6267\u884C\u6B64\u64CD\u4F5C)" };
 
+// src/host/hostver.js
+import { closeSync, openSync, readFileSync as readFileSync2, readSync } from "node:fs";
+import path2 from "node:path";
+var EDITION_LABELS = {
+  "dsh-next": "DSH.Next",
+  official: "DeepSeek \u5B98\u65B9",
+  other: "\u5176\u4ED6\u8F6F\u4EF6"
+};
+function editionLabel(edition) {
+  return EDITION_LABELS[edition] || "\u5176\u4ED6\u8F6F\u4EF6";
+}
+function readAsarJsonManual(asarPath, innerPath) {
+  let fd = -1;
+  try {
+    fd = openSync(asarPath, "r");
+    const sizeBuf = Buffer.alloc(8);
+    if (readSync(fd, sizeBuf, 0, 8, 0) !== 8) return null;
+    const headerSize = sizeBuf.readUInt32LE(4);
+    if (!headerSize || headerSize > 64 * 1024 * 1024) return null;
+    const headerBuf = Buffer.alloc(headerSize);
+    if (readSync(fd, headerBuf, 0, headerSize, 8) !== headerSize) return null;
+    const jsonLen = headerBuf.readUInt32LE(4);
+    if (!jsonLen || jsonLen > headerSize - 8) return null;
+    const header = JSON.parse(headerBuf.slice(8, 8 + jsonLen).toString("utf8"));
+    let node = header;
+    for (const part of String(innerPath).split("/").filter(Boolean)) {
+      const files = node && node.files;
+      node = files ? files[part] || null : null;
+      if (!node) return null;
+    }
+    if (!node || node.offset === void 0 || node.size === void 0 || node.files) return null;
+    const base = 8 + headerSize;
+    const buf = Buffer.alloc(Number(node.size) || 0);
+    if (!buf.length) return null;
+    if (readSync(fd, buf, 0, buf.length, base + Number(node.offset)) !== buf.length) return null;
+    return JSON.parse(buf.toString("utf8"));
+  } catch {
+    return null;
+  } finally {
+    if (fd >= 0) {
+      try {
+        closeSync(fd);
+      } catch {
+      }
+    }
+  }
+}
+function readPkgJson(asarPath, innerPath) {
+  try {
+    const txt = readFileSync2(path2.join(asarPath, innerPath), "utf8");
+    const m = JSON.parse(txt);
+    if (m && typeof m === "object") return m;
+  } catch {
+  }
+  return readAsarJsonManual(asarPath, innerPath);
+}
+function asarCandidates() {
+  const list = [];
+  const envDir = String(process.env.DSH_INSTALL_DIR || "").trim();
+  if (envDir && envDir.toLowerCase().endsWith(".asar")) list.push(envDir);
+  try {
+    const exeDir = path2.dirname(String(process.execPath || ""));
+    if (exeDir) {
+      list.push(path2.join(exeDir, "resources", "app.asar"));
+      list.push(path2.join(exeDir, "..", "Resources", "app.asar"));
+    }
+  } catch {
+  }
+  return [...new Set(list)];
+}
+function classifyEdition(pkgName) {
+  const name2 = String(pkgName || "").toLowerCase();
+  let exe = "";
+  try {
+    exe = String(process.execPath || "").toLowerCase();
+  } catch {
+    exe = "";
+  }
+  if (name2.includes("desktop-next") || name2.includes("dsh-next") || exe.includes("dsh next") || exe.includes("dsh-next")) return "dsh-next";
+  if (name2.includes("deepseek-harness") || exe.includes("deepseek harness")) return "official";
+  return "other";
+}
+var _cached = null;
+function readHostVersions() {
+  if (_cached) return _cached;
+  const out = { edition: "other", editionLabel: editionLabel("other"), hostApp: "", hostAppVersion: "", dshVersion: "", exe: "" };
+  try {
+    out.exe = path2.basename(String(process.execPath || ""));
+  } catch {
+    out.exe = "";
+  }
+  for (const asar of asarCandidates()) {
+    const m = readPkgJson(asar, "package.json");
+    if (!m || !m.version) continue;
+    out.hostApp = String(m.name || "").slice(0, 60);
+    out.hostAppVersion = String(m.version || "").slice(0, 40);
+    out.edition = classifyEdition(out.hostApp);
+    out.editionLabel = editionLabel(out.edition);
+    const dshPkg = readPkgJson(asar, "node_modules/@deepseek-ai/dsh/package.json");
+    if (dshPkg && dshPkg.version) out.dshVersion = String(dshPkg.version).slice(0, 40);
+    if (!out.dshVersion && m.dependencies && m.dependencies["@deepseek-ai/dsh"]) {
+      out.dshVersion = String(m.dependencies["@deepseek-ai/dsh"]).slice(0, 40);
+    }
+    break;
+  }
+  _cached = out;
+  return out;
+}
+function hostVersionLines() {
+  const h = readHostVersions();
+  const lines = [];
+  lines.push("\u5BBF\u4E3B\u73AF\u5883: " + h.editionLabel + (h.hostApp ? "\uFF08" + h.hostApp + (h.hostAppVersion ? " " + h.hostAppVersion : "") + "\uFF09" : "") + (h.exe && !h.hostApp ? "\uFF08" + h.exe + "\uFF09" : ""));
+  lines.push("DSH \u8FD0\u884C\u65F6: " + (h.dshVersion || "-"));
+  return lines;
+}
+function versionsPayload(pluginVersion) {
+  const h = readHostVersions();
+  return {
+    plugin: String(pluginVersion || "").slice(0, 40),
+    edition: h.edition,
+    hostApp: h.hostApp,
+    hostAppVersion: h.hostAppVersion,
+    dsh: h.dshVersion
+  };
+}
+
 // src/host/tunnel-state.js
 var tunnelState = {
   // 本 DSH 会话是否已建过隧道。首次 ensure(DSH 刚启动)必须重建:claim 全新随机端口,
@@ -4739,7 +4868,7 @@ var tunnelState = {
 
 // src/host/state-io.js
 import { spawn } from "node:child_process";
-import { chmodSync, readFileSync as readFileSync2, renameSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, readFileSync as readFileSync3, renameSync, rmSync, writeFileSync } from "node:fs";
 function atomicWrite(file, data) {
   const tmp = file + ".tmp";
   writeFileSync(tmp, data, "utf8");
@@ -4786,7 +4915,7 @@ function hardenFileAcl(file) {
 }
 function readState() {
   try {
-    return JSON.parse(readFileSync2(STATE_PATH, "utf8"));
+    return JSON.parse(readFileSync3(STATE_PATH, "utf8"));
   } catch {
     return {};
   }
@@ -4803,7 +4932,7 @@ function pidAlive(pid) {
 }
 function readBlacklist() {
   try {
-    const rows = JSON.parse(readFileSync2(BLACKLIST_PATH, "utf8"));
+    const rows = JSON.parse(readFileSync3(BLACKLIST_PATH, "utf8"));
     return Array.isArray(rows) ? rows : [];
   } catch {
     return [];
@@ -4833,7 +4962,7 @@ function writeStateFields(patch) {
 }
 function readSecrets() {
   try {
-    return JSON.parse(readFileSync2(SECRETS_PATH, "utf8"));
+    return JSON.parse(readFileSync3(SECRETS_PATH, "utf8"));
   } catch {
     return {};
   }
@@ -4845,31 +4974,31 @@ function writeSecrets(sec) {
 // src/host/tunnel.js
 import { spawn as spawn3 } from "node:child_process";
 import net from "node:net";
-import { closeSync, existsSync as existsSync3, openSync, readFileSync as readFileSync4, readSync, statSync, truncateSync } from "node:fs";
-import path3 from "node:path";
+import { closeSync as closeSync2, existsSync as existsSync3, openSync as openSync2, readFileSync as readFileSync5, readSync as readSync2, statSync, truncateSync } from "node:fs";
+import path4 from "node:path";
 
 // src/host/elevate.js
 import { spawn as spawn2, spawnSync } from "node:child_process";
-import { existsSync as existsSync2, readdirSync, readFileSync as readFileSync3 } from "node:fs";
-import path2 from "node:path";
+import { existsSync as existsSync2, readdirSync, readFileSync as readFileSync4 } from "node:fs";
+import path3 from "node:path";
 var _pyResolved = null;
 function _pythonCandidates() {
   const exe = process.platform === "win32" ? "python.exe" : "python3";
   const list = [];
   const envPy = process.env.BROWSERCTL_PYTHON || process.env.DSHREMOTE_PYTHON;
   if (envPy) list.push({ cmd: envPy, pre: [] });
-  const root = path2.dirname(SCRIPT_PATH);
-  list.push({ cmd: path2.join(root, "python", exe), pre: [] });
-  list.push({ cmd: path2.join(root, "python", "bin", "python3"), pre: [] });
+  const root = path3.dirname(SCRIPT_PATH);
+  list.push({ cmd: path3.join(root, "python", exe), pre: [] });
+  list.push({ cmd: path3.join(root, "python", "bin", "python3"), pre: [] });
   const home = process.env.USERPROFILE || process.env.HOME || "";
   if (home) {
-    const rtDir = path2.join(home, ".dsh", "dsh-runtimes");
+    const rtDir = path3.join(home, ".dsh", "dsh-runtimes");
     try {
       for (const d of readdirSync(rtDir)) {
-        const base = path2.join(rtDir, d, "dependencies", "python");
-        list.push({ cmd: path2.join(base, "python.exe"), pre: [] });
-        list.push({ cmd: path2.join(base, exe), pre: [] });
-        list.push({ cmd: path2.join(base, "bin", "python3"), pre: [] });
+        const base = path3.join(rtDir, d, "dependencies", "python");
+        list.push({ cmd: path3.join(base, "python.exe"), pre: [] });
+        list.push({ cmd: path3.join(base, exe), pre: [] });
+        list.push({ cmd: path3.join(base, "bin", "python3"), pre: [] });
       }
     } catch {
     }
@@ -4899,7 +5028,7 @@ var PY_NOT_FOUND = '\u627E\u4E0D\u5230\u53EF\u7528\u7684 Python \u89E3\u91CA\u56
 function resolvePython() {
   if (_pyResolved) return _pyResolved;
   for (const c of _pythonCandidates()) {
-    if (path2.isAbsolute(c.cmd) && !existsSync2(c.cmd)) continue;
+    if (path3.isAbsolute(c.cmd) && !existsSync2(c.cmd)) continue;
     if (_pythonUsable(c)) {
       _pyResolved = c;
       return c;
@@ -4923,7 +5052,7 @@ function runElevated(action = "start") {
   const py = resolvePython();
   if (py.missing) return Promise.resolve({ ok: false, error: PY_NOT_FOUND });
   const argList = [...py.pre, SCRIPT_PATH, action].map(_psQuote).join(",");
-  const cmd = "$ErrorActionPreference='Stop'; try { $p = Start-Process -FilePath " + _psQuote(py.cmd) + " -ArgumentList @(" + argList + ") -WorkingDirectory " + _psQuote(path2.dirname(SCRIPT_PATH)) + " -Verb RunAs -WindowStyle Hidden -PassThru; Write-Output ('ELEVATED_PID=' + $p.Id) } catch { Write-Output ('ELEVATE_ERROR=' + $_.Exception.Message); exit 3 }";
+  const cmd = "$ErrorActionPreference='Stop'; try { $p = Start-Process -FilePath " + _psQuote(py.cmd) + " -ArgumentList @(" + argList + ") -WorkingDirectory " + _psQuote(path3.dirname(SCRIPT_PATH)) + " -Verb RunAs -WindowStyle Hidden -PassThru; Write-Output ('ELEVATED_PID=' + $p.Id) } catch { Write-Output ('ELEVATE_ERROR=' + $_.Exception.Message); exit 3 }";
   return new Promise((resolve) => {
     let out = "";
     let err = "";
@@ -4979,14 +5108,14 @@ function runAntivirusFix(timeoutMs = 18e4) {
     return Promise.resolve({ ok: false, error: "\u6740\u8F6F\u4FEE\u590D\u53EA\u652F\u6301 Windows(\u5F53\u524D\u5E73\u53F0 " + process.platform + ")" });
   }
   if (!ROOT) return Promise.resolve({ ok: false, error: coreNotFoundError() });
-  const avScript = path2.join(ROOT, "fix-antivirus.ps1");
+  const avScript = path3.join(ROOT, "fix-antivirus.ps1");
   if (!existsSync2(avScript)) {
     return Promise.resolve({ ok: false, error: "fix-antivirus.ps1 \u4E0D\u5B58\u5728: " + avScript });
   }
-  const avLog = path2.join(path2.dirname(SCRIPT_PATH), "browserctl_antivirus.log");
+  const avLog = path3.join(path3.dirname(SCRIPT_PATH), "browserctl_antivirus.log");
   const inner = "& " + _psQuote(avScript) + " -NoPause *>&1 | Out-File -FilePath " + _psQuote(avLog) + " -Encoding utf8";
   const b64 = Buffer.from(inner, "utf16le").toString("base64");
-  const cmd = "$ErrorActionPreference='Stop'; try { $p = Start-Process -FilePath " + _psQuote("powershell.exe") + " -ArgumentList @(" + ["-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", b64].map(_psQuote).join(",") + ") -WorkingDirectory " + _psQuote(path2.dirname(avScript)) + " -Verb RunAs -WindowStyle Hidden -PassThru; Write-Output ('FIX_PID=' + $p.Id); $p.WaitForExit(); Write-Output ('FIX_EXIT=' + $p.ExitCode) } catch { Write-Output ('ELEVATE_ERROR=' + $_.Exception.Message); exit 3 }";
+  const cmd = "$ErrorActionPreference='Stop'; try { $p = Start-Process -FilePath " + _psQuote("powershell.exe") + " -ArgumentList @(" + ["-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", b64].map(_psQuote).join(",") + ") -WorkingDirectory " + _psQuote(path3.dirname(avScript)) + " -Verb RunAs -WindowStyle Hidden -PassThru; Write-Output ('FIX_PID=' + $p.Id); $p.WaitForExit(); Write-Output ('FIX_EXIT=' + $p.ExitCode) } catch { Write-Output ('ELEVATE_ERROR=' + $_.Exception.Message); exit 3 }";
   return new Promise((resolve) => {
     let out = "";
     let err = "";
@@ -5001,7 +5130,7 @@ function runAntivirusFix(timeoutMs = 18e4) {
     };
     const tailLog = (n = 1500) => {
       try {
-        const buf = readFileSync3(avLog);
+        const buf = readFileSync4(avLog);
         let t;
         if (buf.length >= 2 && buf[0] === 255 && buf[1] === 254) t = buf.toString("utf16le").slice(1);
         else if (buf.length >= 3 && buf[0] === 239 && buf[1] === 187 && buf[2] === 191) t = buf.toString("utf8").slice(1);
@@ -5237,13 +5366,13 @@ function readTextTail(file, maxBytes = 65536) {
     if (!info.isFile() || info.size <= 0) return "";
     const start = Math.max(0, info.size - maxBytes);
     const len = info.size - start;
-    const fd = openSync(file, "r");
+    const fd = openSync2(file, "r");
     try {
       const buf = Buffer.alloc(len);
-      readSync(fd, buf, 0, len, start);
+      readSync2(fd, buf, 0, len, start);
       return decodeLogBuffer(buf);
     } finally {
-      closeSync(fd);
+      closeSync2(fd);
     }
   } catch {
     return "";
@@ -5271,6 +5400,13 @@ function tunnelReady() {
     ts: Number(st.tunnel_ts) || 0,
     pending: false
   };
+  if (st.lease_lost === 1) {
+    const leaseErr = String(st.tunnel_error || "\u670D\u52A1\u7AEF\u5DF2\u56DE\u6536\u7AEF\u53E3\u6216\u8FDE\u63A5\u5BC6\u94A5\u5931\u6548:\u6B63\u5728\u81EA\u52A8\u91CD\u5EFA\u96A7\u9053");
+    tunnel.ok = false;
+    tunnel.error = leaseErr;
+    tunnel.pending = true;
+    return { ok: false, error: leaseErr, tunnel };
+  }
   const hasFlag = Object.prototype.hasOwnProperty.call(st, "tunnel_ok");
   if ((!hasFlag || st.tunnel_ok !== true) && pid > 0 && pidAlive(pid)) {
     if (want > 0 && lastSuccessPort(readTextTail(FRPC_LOG)) === want) {
@@ -5331,14 +5467,14 @@ function startLogFd() {
     if (existsSync3(START_LOG) && statSync(START_LOG).size > START_LOG_MAX) {
       truncateSync(START_LOG, 0);
     }
-    return openSync(START_LOG, "a");
+    return openSync2(START_LOG, "a");
   } catch {
     return null;
   }
 }
 function startLogTail(n = 25) {
   try {
-    const txt = decodeLogBuffer(readFileSync4(START_LOG));
+    const txt = decodeLogBuffer(readFileSync5(START_LOG));
     const lines = txt.split(/\r?\n/).filter((l) => l.trim());
     return lines.slice(-n).join("\n");
   } catch {
@@ -5358,7 +5494,7 @@ function runBrowserctl(args) {
   const creationflags = process.platform === "win32" ? 8 | 512 | 16777216 | 134217728 : 0;
   const fd = startLogFd();
   const child = spawn3(py.cmd, [...py.pre, script, ...args], {
-    cwd: path3.dirname(script),
+    cwd: path4.dirname(script),
     // 有 fd 就把子进程输出落盘(失败原因可回读);拿不到 fd 才退回忽略
     stdio: fd === null ? "ignore" : ["ignore", fd, fd],
     detached: true,
@@ -5367,7 +5503,7 @@ function runBrowserctl(args) {
   });
   if (fd !== null) {
     try {
-      closeSync(fd);
+      closeSync2(fd);
     } catch {
     }
   }
@@ -5391,7 +5527,7 @@ function runBrowserctlAsync(args, timeoutMs = 8e3) {
     const creationflags = process.platform === "win32" ? 8 | 512 | 16777216 | 134217728 : 0;
     let done = false;
     const child = spawn3(py.cmd, [...py.pre, script, ...args], {
-      cwd: path3.dirname(script),
+      cwd: path4.dirname(script),
       // 同 runBrowserctl:不注入 PYTHONUTF8(见其注释,2026-11-09 已撤);探活窗口同注入。
       stdio: "ignore",
       detached: true,
@@ -5601,9 +5737,9 @@ async function buildTunnel() {
 
 // src/host/gate-readers.js
 import crypto2 from "node:crypto";
-import { closeSync as closeSync2, existsSync as existsSync4, openSync as openSync2, readFileSync as readFileSync5, readSync as readSync2, statSync as statSync2 } from "node:fs";
+import { closeSync as closeSync3, existsSync as existsSync4, openSync as openSync3, readFileSync as readFileSync6, readSync as readSync3, statSync as statSync2 } from "node:fs";
 import os from "node:os";
-import path4 from "node:path";
+import path5 from "node:path";
 function applyOfficialSession(j) {
   const sec = readSecrets();
   sec.server_mode = "official";
@@ -5685,10 +5821,10 @@ function tailLogText(file, maxBytes) {
     const st = statSync2(file);
     if (!Number(st.size)) return { text: "", truncated: false };
     const start = Math.max(0, Number(st.size) - maxBytes);
-    const fd = openSync2(file, "r");
+    const fd = openSync3(file, "r");
     try {
       const buf = Buffer.alloc(Number(st.size) - start);
-      readSync2(fd, buf, 0, buf.length, start);
+      readSync3(fd, buf, 0, buf.length, start);
       let text = decodeLogBuffer(buf);
       if (start > 0) {
         const nl = text.indexOf("\n");
@@ -5697,7 +5833,7 @@ function tailLogText(file, maxBytes) {
       }
       return { text, truncated: false };
     } finally {
-      closeSync2(fd);
+      closeSync3(fd);
     }
   } catch {
     return { text: "", truncated: false };
@@ -5708,20 +5844,23 @@ function diagRedact(input) {
   s = s.replace(/\u001b\[[0-9;]*[A-Za-z]/g, "");
   s = s.replace(/\beyJ[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{6,}\b/g, "***");
   s = s.replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, "$1***");
-  s = s.replace(/\b(token|secret|password|passwd|pwd|sig|signature|apikey|api_key|access_key|auth_key|privkey)\s*([=:])\s*("[^"]*"|'[^']*'|[^\s,;&"'}]+)/gi, "$1$2***");
-  s = s.replace(/([?&])(k|at)=[^&\s"'<>]+/gi, "$1$2=***");
-  s = s.replace(/(^|[\s\[])(cookie|set-cookie|authorization)[ \t]*:[ \t]*[^\r\n]+/gim, "$1$2: ***");
+  s = s.replace(/\b(token|access_token|refresh_token|secret|password|passwd|pwd|sig|signature|apikey|api_key|key|code|session|frp_token|server_token|access_key|auth_key|privkey)\b("?|'?)\s*([=:])\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s&,;"'}]{3,})/gi, '$1$2$3"***"');
+  s = s.replace(/(?:^|[?&;])(k|at|g|ticket|cookie|sessid)=[^&\s;"'<>]+/gim, "$1$2=***");
+  s = s.replace(/(^|[\s\[])(cookie|set-cookie|authorization|x-bc-admin|x-api-key)[ \t]*:[ \t]*[^\r\n]+/gim, "$1$2: ***");
+  s = s.replace(/\b(sshpass\s+-p\s+)(\S+)/gi, "$1***");
+  s = s.replace(/\b[A-Z2-7]{32}={0,6}\b/g, "***");
   s = s.replace(/\b[0-9a-f]{32,}\b/gi, "***");
   s = s.replace(/\b[A-Za-z0-9_-]{40,}\b/g, "***");
   s = s.replace(/[A-Z]:\\Users\\[^\\\s"']+/gi, (m) => m.split("\\").slice(0, 2).join("\\") + "\\***");
   s = s.replace(/\/home\/[^/\s"']+/g, "/home/***");
   s = s.replace(/\b[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})\b/g, "***@$1");
-  s = s.replace(/(?<![\w./-])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\w.])/g, (m, a, b, c, d) => {
+  s = s.replace(/(?<![\w./-])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\w/-])/g, (m, a, b, c, d) => {
     const n = [a, b, c, d].map(Number);
     if (n.some((x) => x > 255)) return m;
     if (m === "127.0.0.1" || m === "0.0.0.0" || m === "255.255.255.255") return m;
     return a + "." + b + ".x.x";
   });
+  s = s.replace(/(?<![\w/])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?=\.[A-Za-z0-9]{1,8}\b)/g, (m, a, b) => a + "." + b + ".x.x");
   return s;
 }
 function exportDir() {
@@ -5731,8 +5870,8 @@ function exportDir() {
   } catch {
   }
   const candidates = [
-    path4.join(base, "Desktop"),
-    path4.join(base, "Downloads"),
+    path5.join(base, "Desktop"),
+    path5.join(base, "Downloads"),
     base
   ];
   for (const dir of candidates) {
@@ -5777,7 +5916,7 @@ function base32Encode(buf) {
 }
 function readSessions() {
   try {
-    let rows = JSON.parse(readFileSync5(SESSIONS_PATH, "utf8"));
+    let rows = JSON.parse(readFileSync6(SESSIONS_PATH, "utf8"));
     if (!Array.isArray(rows)) return [];
     const now = Date.now() / 1e3;
     const seen = /* @__PURE__ */ new Map();
@@ -5798,7 +5937,7 @@ function readSessions() {
 }
 function readEvents() {
   try {
-    const rows = JSON.parse(readFileSync5(EVENTS_PATH, "utf8"));
+    const rows = JSON.parse(readFileSync6(EVENTS_PATH, "utf8"));
     return Array.isArray(rows) ? rows.slice(-60) : [];
   } catch {
     return [];
@@ -5806,7 +5945,7 @@ function readEvents() {
 }
 function readDevices() {
   try {
-    const rows = JSON.parse(readFileSync5(DEVICES_PATH, "utf8"));
+    const rows = JSON.parse(readFileSync6(DEVICES_PATH, "utf8"));
     return Array.isArray(rows) ? rows : [];
   } catch {
     return [];
@@ -6254,6 +6393,27 @@ var sig = async (req, res, url) => {
   }
   return;
 };
+var computerName = async (req, res, url) => {
+  const isPost = req.method === "POST";
+  if (isPost && !isLocalCall(req)) {
+    sendJson(res, 403, LOCAL_ONLY_DENY);
+    return;
+  }
+  try {
+    const nm = encodeURIComponent(url.searchParams.get("name") || "");
+    const target = "http://127.0.0.1:" + gatePort() + "/browserctl-gate/computer-name" + (isPost ? "?name=" + nm : "");
+    const r = await fetch(target, {
+      method: isPost ? "POST" : "GET",
+      headers: adminHeaders(),
+      signal: AbortSignal.timeout(6e3)
+    });
+    const j = await r.json().catch(() => ({}));
+    sendJson(res, r.status, j && j.ok ? j : { ok: false, error: j && j.error || "\u95F8\u673A\u8FD4\u56DE " + r.status });
+  } catch (e) {
+    sendJson(res, 503, { ok: false, error: "\u95F8\u673A\u672A\u8FD0\u884C\u6216\u4E0D\u53EF\u8FBE: " + String(e) });
+  }
+  return;
+};
 var sigToggle = async (req, res, url) => {
   if (!isLocalCall(req)) {
     sendJson(res, 403, LOCAL_ONLY_DENY);
@@ -6328,6 +6488,7 @@ var ROUTES3 = {
   "/browserctl/api/blacklist-remove": blacklistRemove,
   "/browserctl/api/blacklist-add": blacklistAdd,
   "/browserctl/api/session-days": sessionDays,
+  "/browserctl/api/computer-name": computerName,
   "/browserctl/api/sig": sig,
   "/browserctl/api/sig-toggle": sigToggle,
   "/browserctl/api/sig-health": sigHealth,
@@ -6338,7 +6499,7 @@ var ROUTES3 = {
 // src/host/routes/account.js
 import { spawn as spawn4 } from "node:child_process";
 import crypto3 from "node:crypto";
-import path5 from "node:path";
+import path6 from "node:path";
 var oauthBegin = async (req, res, url) => {
   if (req.method !== "POST") {
     sendJson(res, 405, { ok: false, error: "POST only" });
@@ -6396,7 +6557,7 @@ var oauthOpen = async (req, res, url) => {
   for (const [bin, args] of candidates) {
     try {
       const child = spawn4(bin, args, {
-        cwd: path5.dirname(SCRIPT_PATH),
+        cwd: path6.dirname(SCRIPT_PATH),
         stdio: "ignore",
         detached: true,
         windowsHide: true
@@ -6638,13 +6799,14 @@ var ROUTES4 = {
 import { spawn as spawn6 } from "node:child_process";
 import net2 from "node:net";
 import os2 from "node:os";
-import { existsSync as existsSync6, mkdirSync as mkdirSync2, readFileSync as readFileSync6, rmSync as rmSync3, statSync as statSync3, writeFileSync as writeFileSync2 } from "node:fs";
-import path7 from "node:path";
+import { existsSync as existsSync6, mkdirSync as mkdirSync2, readFileSync as readFileSync8, rmSync as rmSync3, statSync as statSync3, writeFileSync as writeFileSync2 } from "node:fs";
+import path8 from "node:path";
 
 // src/host/update.js
 import { spawn as spawn5 } from "node:child_process";
-import { copyFileSync, existsSync as existsSync5, mkdirSync, readdirSync as readdirSync2, realpathSync, renameSync as renameSync2, rmSync as rmSync2 } from "node:fs";
-import path6 from "node:path";
+import crypto4 from "node:crypto";
+import { copyFileSync, existsSync as existsSync5, mkdirSync, readdirSync as readdirSync2, readFileSync as readFileSync7, realpathSync, renameSync as renameSync2, rmSync as rmSync2 } from "node:fs";
+import path7 from "node:path";
 function cmpVersion(a, b) {
   const pa = String(a || "").replace(/^v/i, "").split(".").map((x) => Number(x) || 0);
   const pb = String(b || "").replace(/^v/i, "").split(".").map((x) => Number(x) || 0);
@@ -6677,17 +6839,66 @@ async function fetchJson(url, ms, headers) {
 function splitNotes(text) {
   return String(text || "").split(/\r?\n/).map((s) => s.trim()).filter((s) => /^[-*]\s+/.test(s)).map((s) => s.replace(/^[-*]\s+/, "").trim()).filter(Boolean).slice(0, 20);
 }
+function normalizeReleaseSha256(value) {
+  const raw = String(value || "").trim().toLowerCase().replace(/^sha256:/, "");
+  return /^[0-9a-f]{64}$/.test(raw) ? raw : "";
+}
+function verifyUpdateDownload(buf, release) {
+  const expected = normalizeReleaseSha256(release && release.zipSha256);
+  if (!expected) return { ok: false, error: "\u66F4\u65B0\u6E90\u672A\u63D0\u4F9B SHA-256 \u6458\u8981\uFF0C\u4E3A\u907F\u514D\u6267\u884C\u672A\u6821\u9A8C\u4EE3\u7801\u5DF2\u4E2D\u6B62" };
+  const actual = crypto4.createHash("sha256").update(buf).digest("hex");
+  if (actual !== expected) {
+    return { ok: false, error: "\u5B89\u88C5\u5305 SHA-256 \u6821\u9A8C\u4E0D\u7B26\uFF0C\u5DF2\u653E\u5F03\uFF08\u671F\u671B " + expected + "\uFF0C\u5B9E\u5F97 " + actual + "\uFF09" };
+  }
+  if (release.zipSize && buf.length !== release.zipSize) {
+    return { ok: false, error: "\u5B89\u88C5\u5305\u5927\u5C0F\u6821\u9A8C\u4E0D\u7B26(\u671F\u671B " + release.zipSize + " \u5B57\u8282,\u5B9E\u5F97 " + buf.length + " \u5B57\u8282),\u5DF2\u653E\u5F03" };
+  }
+  return { ok: true, sha256: actual };
+}
+function looksLikeZip(buf) {
+  if (!buf || buf.length < 4) return false;
+  const sig2 = buf.subarray(0, 4).toString("latin1");
+  return sig2 === "PK" || sig2 === "PK";
+}
+function validatePackageRoot(extDir, currentVersion) {
+  const pkgRoot = findPackageRoot(extDir, 0);
+  if (!pkgRoot) {
+    return { ok: false, error: "\u5B89\u88C5\u5305\u91CC\u627E\u4E0D\u5230\u63D2\u4EF6\u5305\u6839(package.json + browserctl.py),\u5DF2\u4E2D\u6B62" };
+  }
+  let pkgVer = "";
+  try {
+    pkgVer = String(JSON.parse(readFileSync7(path7.join(pkgRoot, "package.json"), "utf8")).version || "");
+  } catch {
+  }
+  if (!pkgVer) {
+    return { ok: false, error: "\u5B89\u88C5\u5305 package.json \u7F3A version \u5B57\u6BB5\u6216\u65E0\u6CD5\u89E3\u6790,\u5DF2\u4E2D\u6B62" };
+  }
+  if (cmpVersion(pkgVer, String(currentVersion || "")) < 0) {
+    return { ok: false, error: "\u5BFC\u5165\u7684\u5305\u7248\u672C(v" + pkgVer + ")\u6BD4\u5F53\u524D\u7248\u672C(v" + String(currentVersion || "?") + ")\u65E7,\u5DF2\u4E2D\u6B62;\u5982\u9700\u56DE\u9000\u8BF7\u5148\u5378\u8F7D\u518D\u624B\u52A8\u5B89\u88C5\u65E7\u7248" };
+  }
+  for (const f of ["lib/index.js", "lib/client.js", "browserctl.py", "cordis.patch.yml"]) {
+    if (!existsSync5(path7.join(pkgRoot, f))) {
+      return { ok: false, error: "\u5B89\u88C5\u5305\u7F3A\u5173\u952E\u6587\u4EF6 " + f + ",\u5DF2\u4E2D\u6B62" };
+    }
+  }
+  return { ok: true, pkgRoot, pkgVer, sameVersion: cmpVersion(pkgVer, String(currentVersion || "")) === 0 };
+}
 async function fetchLatestRelease() {
   const siteOrigin = new URL(OFFICIAL_API_BASE).origin;
+  let officialWithoutSha = null;
   try {
     const j = await fetchJson(PLUGIN_VERSION_API, 5e3);
     const latest = String(j && j.version || "").trim();
     if (latest) {
       let du = String(j && (j.website_download_url || j.download_url) || "");
-      const zipSize = Array.isArray(j && j.zips) && j.zips[0] ? Number(j.zips[0].size) || 0 : 0;
+      const zip = Array.isArray(j && j.zips) && j.zips[0] ? j.zips[0] : null;
+      const zipSize = zip ? Number(zip.size) || 0 : 0;
+      const zipSha256 = normalizeReleaseSha256(zip && (zip.sha256 || zip.digest));
       if (!du && zipSize) du = String(j.zips[0].url || "");
       if (du && du.startsWith("/")) du = siteOrigin + du;
-      return { latest, downloadUrl: du, notes: splitNotes(j && j.release_notes), source: "official-api", zipSize };
+      const rel = { latest, downloadUrl: du, notes: splitNotes(j && j.release_notes), source: "official-api", zipSize, zipSha256 };
+      if (zipSha256) return rel;
+      officialWithoutSha = rel;
     }
   } catch {
   }
@@ -6703,11 +6914,20 @@ async function fetchLatestRelease() {
       const zip = assets.find((a) => PLUGIN_ZIP_RE.test(String(a && a.name || "")));
       if (zip) du = String(zip.browser_download_url || "");
       if (!du) du = GITHUB_RELEASES_PAGE;
-      return { latest, downloadUrl: du, notes: splitNotes(j && j.body), source: "github", zipSize: zip ? Number(zip.size) || 0 : 0 };
+      const rel = {
+        latest,
+        downloadUrl: du,
+        notes: splitNotes(j && j.body),
+        source: "github",
+        zipSize: zip ? Number(zip.size) || 0 : 0,
+        zipSha256: normalizeReleaseSha256(zip && zip.digest)
+      };
+      if (officialWithoutSha && cmpVersion(officialWithoutSha.latest, latest) > 0) return officialWithoutSha;
+      return rel;
     }
   } catch {
   }
-  return null;
+  return officialWithoutSha;
 }
 function isRuntimeArtifact(basename) {
   if (basename === "browserctl.py") return false;
@@ -6718,13 +6938,13 @@ function isRuntimeArtifact(basename) {
 function findPackageRoot(dir, depth) {
   if (depth > 3) return null;
   try {
-    if (existsSync5(path6.join(dir, "package.json")) && existsSync5(path6.join(dir, "browserctl.py"))) return dir;
+    if (existsSync5(path7.join(dir, "package.json")) && existsSync5(path7.join(dir, "browserctl.py"))) return dir;
   } catch {
   }
   try {
     for (const e of readdirSync2(dir, { withFileTypes: true })) {
       if (!e.isDirectory()) continue;
-      const found = findPackageRoot(path6.join(dir, e.name), depth + 1);
+      const found = findPackageRoot(path7.join(dir, e.name), depth + 1);
       if (found) return found;
     }
   } catch {
@@ -6774,8 +6994,8 @@ async function copyTreeInto(srcDir, dstDir, result) {
     return;
   }
   for (const entry of entries) {
-    const s = path6.join(srcDir, entry.name);
-    const d = path6.join(dstDir, entry.name);
+    const s = path7.join(srcDir, entry.name);
+    const d = path7.join(dstDir, entry.name);
     if (entry.isDirectory()) {
       if (/^__pycache__$/i.test(entry.name)) continue;
       try {
@@ -6816,6 +7036,7 @@ async function copyTreeInto(srcDir, dstDir, result) {
 var updateCheckCache = null;
 var updateApplying = false;
 var applyProgress = { phase: "idle", pct: 0, done: 0, total: 0, error: "", at: 0 };
+var IMPORT_MAX_BYTES = 64 * 1024 * 1024;
 var sysinfo = async (req, res, url) => {
   try {
     const r = await fetch("http://127.0.0.1:" + gatePort() + "/browserctl-gate/sysinfo", {
@@ -6882,7 +7103,7 @@ var config = async (req, res, url) => {
   }
   const sec = readSecrets();
   const canElevate = process.platform === "win32";
-  const canFixAv = canElevate && existsSync6(path7.join(ROOT || "", "fix-antivirus.ps1"));
+  const canFixAv = canElevate && existsSync6(path8.join(ROOT || "", "fix-antivirus.ps1"));
   if (sec.server_mode === "selfhost") {
     sendJson(res, 200, {
       mode: "selfhost",
@@ -6891,6 +7112,7 @@ var config = async (req, res, url) => {
       remotePort: Number(sec.frp_remote_port) || 0,
       hasToken: !!sec.frp_token,
       version: VERSION,
+      hostEnv: readHostVersions(),
       canElevate,
       canFixAv
     });
@@ -6899,6 +7121,7 @@ var config = async (req, res, url) => {
       mode: "official",
       account: sec.server_uid ? { email: sec.server_email || "", uid: sec.server_uid, remotePort: Number(sec.frp_remote_port) || null } : null,
       version: VERSION,
+      hostEnv: readHostVersions(),
       canElevate,
       canFixAv
     });
@@ -6953,6 +7176,9 @@ var updateCheck = async (req, res, url) => {
     app,
     // 安装形态(local=解压目录/link,package=npm/github)+ 本次结果来源,供前端分形态给更新指引
     install: detectInstallForm(),
+    // DSH profile 名(host 进程环境变量):「关于」页据此把安装命令补全成
+    // dsh plugin add … --profile <name>,第三方照抄不会再报缺 --profile。
+    profile: String(process.env.DSH_PROFILE || "").trim(),
     source: rel.source || ""
   });
   return;
@@ -6969,16 +7195,17 @@ var updateApply = async (req, res, url) => {
   }
   const updForm = detectInstallForm();
   if (updForm.form !== "local") {
-    sendJson(res, 400, { ok: false, error: "\u5F53\u524D\u662F\u5305\u5B89\u88C5(node_modules),\u8BF7\u7528\u547D\u4EE4\u884C\u66F4\u65B0:" + GITHUB_ADD_CMD });
+    const profile = String(process.env.DSH_PROFILE || "").trim();
+    sendJson(res, 400, { ok: false, error: "\u5F53\u524D\u662F\u5305\u5B89\u88C5(node_modules),\u8BF7\u7528\u547D\u4EE4\u884C\u66F4\u65B0:" + (profile ? GITHUB_ADD_CMD + " --profile " + profile : GITHUB_ADD_CMD) });
     return;
   }
   let gitRoot = null;
   for (let d = updForm.dir, i = 0; d && i < 8; i++) {
-    if (existsSync6(path7.join(d, ".git"))) {
+    if (existsSync6(path8.join(d, ".git"))) {
       gitRoot = d;
       break;
     }
-    const parent = path7.dirname(d);
+    const parent = path8.dirname(d);
     if (parent === d) break;
     d = parent;
   }
@@ -7002,7 +7229,7 @@ var updateApply = async (req, res, url) => {
   try {
     const rel = await fetchLatestRelease();
     if (!rel) {
-      fail(200, { ok: false, error: "\u65E0\u6CD5\u83B7\u53D6\u6700\u65B0\u7248\u672C(\u5B98\u7F51\u4E0E GitHub \u5747\u5931\u8D25)" });
+      fail(502, { ok: false, error: "\u65E0\u6CD5\u83B7\u53D6\u6700\u65B0\u7248\u672C(\u5B98\u7F51\u4E0E GitHub \u5747\u5931\u8D25)" });
       return;
     }
     if (cmpVersion(rel.latest, VERSION) <= 0) {
@@ -7011,15 +7238,15 @@ var updateApply = async (req, res, url) => {
       return;
     }
     if (!rel.downloadUrl || !/\.zip(?:\?|$)/i.test(rel.downloadUrl)) {
-      fail(200, { ok: false, error: "\u66F4\u65B0\u6E90\u6CA1\u6709\u53EF\u7528\u7684 zip \u76F4\u94FE" });
+      fail(502, { ok: false, error: "\u66F4\u65B0\u6E90\u6CA1\u6709\u53EF\u7528\u7684 zip \u76F4\u94FE" });
       return;
     }
     await runBrowserctlAsync(["stop"], 3e4);
     await new Promise((r) => setTimeout(r, 1500));
     applyProgress.phase = "downloading";
-    const tmpDir = path7.join(os2.tmpdir(), "dshremote-update-" + Date.now());
+    const tmpDir = path8.join(os2.tmpdir(), "dshremote-update-" + Date.now());
     mkdirSync2(tmpDir, { recursive: true });
-    const zipPath = path7.join(tmpDir, "update.zip");
+    const zipPath = path8.join(tmpDir, "update.zip");
     let buf = null;
     try {
       const ctrl = new AbortController();
@@ -7043,46 +7270,47 @@ var updateApply = async (req, res, url) => {
         clearTimeout(timer);
       }
     } catch (e) {
-      fail(200, { ok: false, error: "\u4E0B\u8F7D\u5B89\u88C5\u5305\u5931\u8D25:" + String(e && e.message || e) });
+      fail(502, { ok: false, error: "\u4E0B\u8F7D\u5B89\u88C5\u5305\u5931\u8D25:" + String(e && e.message || e) });
       return;
     }
-    if (rel.zipSize && buf.length !== rel.zipSize) {
-      fail(200, { ok: false, error: "\u5B89\u88C5\u5305\u5927\u5C0F\u6821\u9A8C\u4E0D\u7B26(\u671F\u671B " + rel.zipSize + " \u5B57\u8282,\u5B9E\u5F97 " + buf.length + " \u5B57\u8282),\u5DF2\u653E\u5F03" });
+    const integrity = verifyUpdateDownload(buf, rel);
+    if (!integrity.ok) {
+      fail(422, { ok: false, error: integrity.error });
       return;
     }
     writeFileSync2(zipPath, buf);
     applyProgress.phase = "unpacking";
     const py = resolvePython();
     if (py.missing) {
-      fail(200, { ok: false, error: PY_NOT_FOUND });
+      fail(500, { ok: false, error: PY_NOT_FOUND });
       return;
     }
-    const extDir = path7.join(tmpDir, "pkg");
+    const extDir = path8.join(tmpDir, "pkg");
     mkdirSync2(extDir, { recursive: true });
-    const scriptPath = path7.join(tmpDir, "_extract.py");
+    const scriptPath = path8.join(tmpDir, "_extract.py");
     writeFileSync2(scriptPath, EXTRACT_PY, "utf8");
     const xr = await runProcessAsync(py.cmd, [...py.pre, scriptPath, zipPath, extDir], 6e4);
     if (xr.status !== 0 || xr.out.indexOf("EXTRACTED") === -1) {
-      fail(200, { ok: false, error: "\u89E3\u5305\u5931\u8D25,\u4E34\u65F6\u76EE\u5F55\u5DF2\u4FDD\u7559\u4F9B\u624B\u52A8\u5904\u7406:" + tmpDir, detail: xr.out.slice(-400) });
+      fail(500, { ok: false, error: "\u89E3\u5305\u5931\u8D25,\u4E34\u65F6\u76EE\u5F55\u5DF2\u4FDD\u7559\u4F9B\u624B\u52A8\u5904\u7406:" + tmpDir, detail: xr.out.slice(-400) });
       return;
     }
     const pkgRoot = findPackageRoot(extDir, 0);
     if (!pkgRoot) {
-      fail(200, { ok: false, error: "\u5B89\u88C5\u5305\u91CC\u627E\u4E0D\u5230\u63D2\u4EF6\u5305\u6839(package.json + browserctl.py),\u5DF2\u4E2D\u6B62" });
+      fail(422, { ok: false, error: "\u5B89\u88C5\u5305\u91CC\u627E\u4E0D\u5230\u63D2\u4EF6\u5305\u6839(package.json + browserctl.py),\u5DF2\u4E2D\u6B62" });
       return;
     }
     let pkgVer = "";
     try {
-      pkgVer = String(JSON.parse(readFileSync6(path7.join(pkgRoot, "package.json"), "utf8")).version || "");
+      pkgVer = String(JSON.parse(readFileSync8(path8.join(pkgRoot, "package.json"), "utf8")).version || "");
     } catch {
     }
     if (pkgVer !== rel.latest) {
-      fail(200, { ok: false, error: "\u5305\u5185\u7248\u672C(" + (pkgVer || "\u672A\u77E5") + ")\u4E0E\u76EE\u6807\u7248\u672C(" + rel.latest + ")\u4E0D\u4E00\u81F4,\u5DF2\u4E2D\u6B62" });
+      fail(422, { ok: false, error: "\u5305\u5185\u7248\u672C(" + (pkgVer || "\u672A\u77E5") + ")\u4E0E\u76EE\u6807\u7248\u672C(" + rel.latest + ")\u4E0D\u4E00\u81F4,\u5DF2\u4E2D\u6B62" });
       return;
     }
     for (const f of ["lib/index.js", "lib/client.js", "browserctl.py", "cordis.patch.yml"]) {
-      if (!existsSync6(path7.join(pkgRoot, f))) {
-        fail(200, { ok: false, error: "\u5B89\u88C5\u5305\u7F3A\u5173\u952E\u6587\u4EF6 " + f + ",\u5DF2\u4E2D\u6B62" });
+      if (!existsSync6(path8.join(pkgRoot, f))) {
+        fail(422, { ok: false, error: "\u5B89\u88C5\u5305\u7F3A\u5173\u952E\u6587\u4EF6 " + f + ",\u5DF2\u4E2D\u6B62" });
         return;
       }
     }
@@ -7093,7 +7321,7 @@ var updateApply = async (req, res, url) => {
     const fatal = result.errors.filter((e) => !/^frpc\.exe$/i.test(e.file));
     rmSync3(tmpDir, { recursive: true, force: true });
     if (fatal.length) {
-      fail(200, {
+      fail(500, {
         ok: false,
         error: "\u90E8\u5206\u6587\u4EF6\u8986\u76D6\u5931\u8D25(\u88AB\u5360\u7528):" + fatal.map((e) => e.file).join(", ") + "\u3002\u8BF7\u5173\u95ED\u5360\u7528\u7A0B\u5E8F\u540E\u91CD\u8BD5",
         copied: result.copied
@@ -7126,6 +7354,131 @@ var updateApplyStatus = async (req, res, url) => {
   sendJson(res, 200, { ok: true, applying: updateApplying, ...applyProgress });
   return;
 };
+var updateImport = async (req, res, url) => {
+  if ((req.method || "GET") !== "POST") {
+    sendJson(res, 405, { ok: false, error: "POST only" });
+    return;
+  }
+  if (/-test$/.test(name)) {
+    sendJson(res, 403, { ok: false, error: "\u6D4B\u8BD5\u526F\u672C\u4E0D\u652F\u6301\u5BFC\u5165\u66F4\u65B0:\u8986\u76D6\u5DE5\u4F5C\u533A\u4F1A\u4E22\u5F00\u53D1\u6001,\u8BF7\u7528\u53D1\u5E03\u5DE5\u5177\u540C\u6B65\u6B63\u5F0F\u7248" });
+    return;
+  }
+  if (updateApplying) {
+    sendJson(res, 409, { ok: false, error: "\u5DF2\u6709\u4E00\u6B21\u66F4\u65B0\u5728\u8FDB\u884C\u4E2D,\u8BF7\u7A0D\u5019" });
+    return;
+  }
+  applyProgress = { phase: "idle", pct: 0, done: 0, total: 0, error: "", at: Date.now() };
+  const impForm = detectInstallForm();
+  let gitRoot = null;
+  for (let d = impForm.dir, i = 0; d && i < 8; i++) {
+    if (existsSync6(path8.join(d, ".git"))) {
+      gitRoot = d;
+      break;
+    }
+    const parent = path8.dirname(d);
+    if (parent === d) break;
+    d = parent;
+  }
+  if (gitRoot) {
+    sendJson(res, 403, { ok: false, error: "\u63D2\u4EF6\u76EE\u5F55\u4F4D\u4E8E git \u4ED3\u5E93\u5185,\u5BFC\u5165\u66F4\u65B0\u4F1A\u5F04\u810F\u5DE5\u4F5C\u533A;\u8BF7\u5728\u4ED3\u5E93 git pull,\u6216\u628A zip \u89E3\u538B\u5230\u72EC\u7ACB\u76EE\u5F55\u5B89\u88C5" });
+    return;
+  }
+  let buf = null;
+  try {
+    buf = await readRawBody(req, IMPORT_MAX_BYTES);
+  } catch (e) {
+    const msg = String(e && e.message || e);
+    if (msg.indexOf("PAYLOAD_TOO_LARGE") === 0) {
+      sendJson(res, 413, { ok: false, error: "\u6587\u4EF6\u8D85\u8FC7 " + Math.round(IMPORT_MAX_BYTES / 1024 / 1024) + "MB \u4E0A\u9650,\u4E0D\u662F\u6709\u6548\u7684\u63D2\u4EF6\u5305" });
+    } else {
+      sendJson(res, 400, { ok: false, error: "\u8BFB\u53D6\u4E0A\u4F20\u5185\u5BB9\u5931\u8D25:" + msg });
+    }
+    return;
+  }
+  if (!buf || !buf.length) {
+    sendJson(res, 400, { ok: false, error: "\u6CA1\u6709\u6536\u5230\u6587\u4EF6\u5185\u5BB9,\u8BF7\u91CD\u65B0\u9009\u62E9 zip \u5B89\u88C5\u5305" });
+    return;
+  }
+  if (!looksLikeZip(buf)) {
+    sendJson(res, 422, { ok: false, error: "\u6240\u9009\u6587\u4EF6\u4E0D\u662F zip \u5B89\u88C5\u5305(\u53EF\u80FD\u6CA1\u4E0B\u5B8C\u6216\u9009\u9519\u6587\u4EF6),\u8BF7\u91CD\u65B0\u4E0B\u8F7D\u5B98\u65B9 zip" });
+    return;
+  }
+  updateApplying = true;
+  const fail = (code, obj) => {
+    applyProgress = {
+      phase: "error",
+      pct: applyProgress.pct,
+      done: applyProgress.done,
+      total: applyProgress.total,
+      error: String(obj.error || ""),
+      at: Date.now()
+    };
+    sendJson(res, code, obj);
+  };
+  try {
+    const tmpDir = path8.join(os2.tmpdir(), "dshremote-import-" + Date.now());
+    mkdirSync2(tmpDir, { recursive: true });
+    applyProgress = { phase: "validating", pct: 20, done: 0, total: buf.length, error: "", at: Date.now() };
+    const zipPath = path8.join(tmpDir, "import.zip");
+    writeFileSync2(zipPath, buf);
+    const py = resolvePython();
+    if (py.missing) {
+      fail(500, { ok: false, error: PY_NOT_FOUND });
+      return;
+    }
+    const extDir = path8.join(tmpDir, "pkg");
+    mkdirSync2(extDir, { recursive: true });
+    const scriptPath = path8.join(tmpDir, "_extract.py");
+    writeFileSync2(scriptPath, EXTRACT_PY, "utf8");
+    applyProgress.pct = 40;
+    const xr = await runProcessAsync(py.cmd, [...py.pre, scriptPath, zipPath, extDir], 6e4);
+    if (xr.status !== 0 || xr.out.indexOf("EXTRACTED") === -1) {
+      fail(500, { ok: false, error: "\u89E3\u5305\u5931\u8D25,\u5B89\u88C5\u5305\u53EF\u80FD\u5DF2\u635F\u574F,\u4E34\u65F6\u76EE\u5F55\u5DF2\u4FDD\u7559\u4F9B\u624B\u52A8\u5904\u7406:" + tmpDir, detail: xr.out.slice(-400) });
+      return;
+    }
+    applyProgress.pct = 70;
+    const v = validatePackageRoot(extDir, VERSION);
+    if (!v.ok) {
+      fail(422, { ok: false, error: v.error });
+      return;
+    }
+    applyProgress.phase = "stopping";
+    applyProgress.pct = 80;
+    await runBrowserctlAsync(["stop"], 3e4);
+    await new Promise((r) => setTimeout(r, 1500));
+    const result = { copied: 0, skipped: [], errors: [] };
+    applyProgress.phase = "copying";
+    applyProgress.pct = 98;
+    await copyTreeInto(v.pkgRoot, PKG_ROOT, result);
+    const fatal = result.errors.filter((e) => !/^frpc\.exe$/i.test(e.file));
+    rmSync3(tmpDir, { recursive: true, force: true });
+    if (fatal.length) {
+      fail(500, {
+        ok: false,
+        error: "\u90E8\u5206\u6587\u4EF6\u8986\u76D6\u5931\u8D25(\u88AB\u5360\u7528):" + fatal.map((e) => e.file).join(", ") + "\u3002\u8BF7\u5173\u95ED\u5360\u7528\u7A0B\u5E8F\u540E\u91CD\u8BD5",
+        copied: result.copied
+      });
+      return;
+    }
+    applyProgress = { phase: "done", pct: 100, done: buf.length, total: buf.length, error: "", at: Date.now() };
+    const warnings = [];
+    if (v.sameVersion) warnings.push("\u5BFC\u5165\u5305\u4E0E\u5F53\u524D\u7248\u672C\u76F8\u540C,\u5DF2\u6309\u4FEE\u590D\u65B9\u5F0F\u91CD\u65B0\u5B89\u88C5");
+    if (result.errors.length) warnings.push("frpc.exe \u88AB\u5360\u7528\u672A\u66F4\u65B0(\u65E7\u7248\u53EF\u7EE7\u7EED\u7528,\u91CD\u542F DSH \u540E\u53EF\u518D\u8BD5)");
+    sendJson(res, 200, {
+      ok: true,
+      updatedVersion: v.pkgVer,
+      filesCopied: result.copied,
+      skippedRuntime: result.skipped.length,
+      ...v.sameVersion ? { sameVersion: true } : {},
+      ...warnings.length ? { warning: warnings.join(";") } : {},
+      restartRequired: true
+    });
+  } catch (e) {
+    fail(500, { ok: false, error: "\u5BFC\u5165\u66F4\u65B0\u5931\u8D25:" + (e && e.message || String(e)) });
+  } finally {
+    updateApplying = false;
+  }
+};
 var ticketExportDiag = async (req, res, url) => {
   if ((req.method || "GET") !== "GET") {
     sendJson(res, 405, { ok: false, error: "GET only" });
@@ -7141,7 +7494,7 @@ var ticketExportDiag = async (req, res, url) => {
   if (dirParam) {
     let resolved = "";
     try {
-      resolved = path7.resolve(dirParam);
+      resolved = path8.resolve(dirParam);
     } catch (e) {
       resolved = "";
     }
@@ -7171,6 +7524,7 @@ var ticketExportDiag = async (req, res, url) => {
   parts.push("DSH \u8FDC\u7A0B\u52A9\u624B \xB7 \u8BCA\u65AD\u65E5\u5FD7\u5BFC\u51FA");
   parts.push("\u5BFC\u51FA\u65F6\u95F4: " + y + "-" + mo + "-" + dd + " " + hh + ":" + mi + ":" + ss);
   parts.push("\u63D2\u4EF6\u7248\u672C: " + VERSION);
+  for (const line of hostVersionLines()) parts.push(line);
   parts.push("\u8FDE\u63A5\u6A21\u5F0F: " + String(sec.server_mode || "unknown"));
   parts.push("\u95F8\u673A: running=" + !!st.fwd_pid + " port=" + (Number(st.fwd_port) || 3080) + " remotePort=" + (Number(st.remote_port) || 0) + " tunnelOk=" + (st.tunnel_ok === true) + " dshPort=" + (Number(st.dsh_port) || 0));
   if (st.last_error) parts.push("\u6700\u8FD1\u9519\u8BEF: " + diagRedact(String(st.last_error)));
@@ -7186,7 +7540,7 @@ var ticketExportDiag = async (req, res, url) => {
   };
   const readJsonFile = (file) => {
     try {
-      const v = JSON.parse(readFileSync6(file, "utf8"));
+      const v = JSON.parse(readFileSync8(file, "utf8"));
       return v;
     } catch {
       return null;
@@ -7308,7 +7662,7 @@ var ticketExportDiag = async (req, res, url) => {
   } catch {
   }
   try {
-    const nt = readJsonFile(path7.join(CORE_DIR, "browserctl_notifications.json"));
+    const nt = readJsonFile(path8.join(CORE_DIR, "browserctl_notifications.json"));
     const rows = Array.isArray(nt) ? nt.filter((x) => x && typeof x === "object") : [];
     if (rows.length) {
       parts.push("---- \u63A8\u9001\u901A\u77E5\u5386\u53F2\uFF08\u5171 " + rows.length + " \u6761\uFF0C\u5217\u6700\u8FD1 3 \u6761\uFF09----");
@@ -7333,10 +7687,10 @@ var ticketExportDiag = async (req, res, url) => {
   const baseName = "DSH\u8BCA\u65AD\u65E5\u5FD7-" + y + mo + dd + "-" + hh + mi + ss + ".txt";
   let name2 = baseName;
   for (let i = 2; i <= 9; i++) {
-    if (!existsSync6(path7.join(targetDir, name2))) break;
+    if (!existsSync6(path8.join(targetDir, name2))) break;
     name2 = baseName.replace(/\.txt$/, "-" + i + ".txt");
   }
-  const full = path7.join(targetDir, name2);
+  const full = path8.join(targetDir, name2);
   const fileContent = "\uFEFF" + content;
   try {
     writeFileSync2(full, fileContent, "utf8");
@@ -7364,7 +7718,7 @@ var ticketReveal = async (req, res, url) => {
   const p = String(url.searchParams.get("path") || "").trim();
   let resolved = "";
   try {
-    resolved = p ? path7.resolve(p) : "";
+    resolved = p ? path8.resolve(p) : "";
   } catch {
     resolved = "";
   }
@@ -7390,6 +7744,7 @@ var ROUTES5 = {
   "/browserctl/api/update-check": updateCheck,
   "/browserctl/api/update-apply": updateApply,
   "/browserctl/api/update-apply/status": updateApplyStatus,
+  "/browserctl/api/update-import": updateImport,
   "/browserctl/api/ticket/export-diag": ticketExportDiag,
   "/browserctl/api/ticket/reveal": ticketReveal
 };
@@ -7423,32 +7778,31 @@ var webpairGet = async (req, res) => {
     sendJson(res, 503, { ok: false, error: "\u95F8\u673A\u672A\u8FD0\u884C\u6216\u4E0D\u53EF\u8FBE" });
   }
 };
-var webpairPost = async (req, res) => {
+var webpairPost = async (req, res, url) => {
   if (!isLocalCall2(req)) {
     sendJson(res, 403, DENY_REMOTE);
     return;
   }
-  let raw = "";
-  try {
-    raw = (await readRawBody(req)).toString("utf8");
-  } catch {
-    raw = "";
-  }
   let body = {};
   try {
-    body = raw ? JSON.parse(raw) : {};
+    const raw = (await readRawBody(req)).toString("utf8");
+    if (raw) body = JSON.parse(raw);
   } catch {
-    sendJson(res, 400, { ok: false, error: "\u8BF7\u6C42\u683C\u5F0F\u9519\u8BEF" });
-    return;
+    body = {};
   }
-  if (!body || typeof body !== "object") {
-    sendJson(res, 400, { ok: false, error: "\u8BF7\u6C42\u683C\u5F0F\u9519\u8BEF" });
-    return;
-  }
-  const action = String(body.action || "");
+  if (!body || typeof body !== "object" || Array.isArray(body)) body = {};
+  const q = url && url.searchParams || null;
+  const action = String(body.action || q && q.get("action") || "");
   if (!["toggle", "approve", "deny", "revoke"].includes(action)) {
     sendJson(res, 400, { ok: false, error: "\u672A\u77E5\u64CD\u4F5C" });
     return;
+  }
+  if (action === "toggle") {
+    if (body.enabled === void 0 && q && q.get("enabled") !== null) {
+      body.enabled = q.get("enabled") === "1";
+    }
+  } else if (!body.uid && q && q.get("uid")) {
+    body.uid = String(q.get("uid"));
   }
   try {
     const r = await fetch(adminUrl(), {
@@ -7464,7 +7818,7 @@ var webpairPost = async (req, res) => {
   }
 };
 var ROUTES6 = {
-  "/browserctl/api/webpair": (req, res) => req.method === "POST" ? webpairPost(req, res) : webpairGet(req, res)
+  "/browserctl/api/webpair": (req, res, url) => req.method === "POST" ? webpairPost(req, res, url) : webpairGet(req, res)
 };
 
 // src/host/routes/index.js
@@ -7476,6 +7830,76 @@ var ROUTES7 = {
   ...ROUTES5,
   ...ROUTES6
 };
+
+// src/host/selfheal.js
+var SELF_HEAL_INTERVAL_MS = 60 * 1e3;
+var SELF_HEAL_COOLDOWN_MS = 10 * 60 * 1e3;
+var BOOT_ENSURE_DELAY_MS = 20 * 1e3;
+function officialReady() {
+  let sec = null;
+  try {
+    sec = readSecrets();
+  } catch {
+    return null;
+  }
+  if (!sec || sec.server_mode !== "official" || !sec.server_token) return null;
+  return sec;
+}
+async function runEnsure(reason) {
+  if (tunnelState.ensureRunning) return;
+  let settle;
+  const gate = new Promise((r) => {
+    settle = r;
+  });
+  tunnelState.ensureRunning = gate;
+  try {
+    await buildTunnel();
+  } catch {
+  } finally {
+    if (tunnelState.ensureRunning === gate) tunnelState.ensureRunning = null;
+    settle();
+  }
+}
+async function selfHealTick() {
+  if (!officialReady()) return;
+  const st = readState();
+  if (st.lease_lost !== 1) return;
+  if (String(st.tunnel_mode || "active") !== "active") return;
+  if (!await portOpen(gatePort())) return;
+  const now = Date.now();
+  if (now - (tunnelState.lastSelfHealAt || 0) < SELF_HEAL_COOLDOWN_MS) return;
+  tunnelState.lastSelfHealAt = now;
+  await runEnsure("lease_lost");
+  try {
+    if (tunnelReady().ok && readState().lease_lost === 1) {
+      writeStateFields({ lease_lost: 0 });
+    }
+  } catch {
+  }
+}
+async function bootEnsureTick() {
+  if (!officialReady()) return;
+  const st = readState();
+  if (!(Number(st.remote_port) > 0)) return;
+  if (st.tunnel_ok !== true) return;
+  if (await portOpen(gatePort())) return;
+  if (Array.isArray(st.elevated_leftovers) && st.elevated_leftovers.length) return;
+  await runEnsure("boot");
+}
+var selfHealTimer = null;
+function startTunnelSelfHeal() {
+  if (selfHealTimer) return;
+  selfHealTimer = setInterval(() => {
+    selfHealTick().catch(() => {
+    });
+  }, SELF_HEAL_INTERVAL_MS);
+  if (selfHealTimer.unref) selfHealTimer.unref();
+  const boot = setTimeout(() => {
+    bootEnsureTick().catch(() => {
+    });
+  }, BOOT_ENSURE_DELAY_MS);
+  if (boot.unref) boot.unref();
+}
 
 // src/index.js
 var inject = ["webServer"];
@@ -7565,9 +7989,60 @@ function apply(ctx, config2 = {}) {
       res.end(text);
     }
   }), "dshremote: gate proxy");
+  ctx.effect(() => {
+    let timer = null;
+    let interval = null;
+    let stopped = false;
+    const push = async () => {
+      if (stopped) return;
+      try {
+        const body = JSON.stringify(versionsPayload(VERSION));
+        try {
+          await fetch("http://127.0.0.1:" + gatePort() + GATE_PFX + "/versions", {
+            method: "POST",
+            headers: { "content-type": "application/json", ...adminHeaders() },
+            body,
+            signal: AbortSignal.timeout(5e3)
+          });
+        } catch {
+        }
+        try {
+          const sec = readSecrets();
+          if (sec.server_mode === "official" && sec.server_token) {
+            await fetch(OFFICIAL_API_BASE + "/api/client/versions", {
+              method: "POST",
+              headers: { "content-type": "application/json", authorization: "Bearer " + sec.server_token },
+              body,
+              signal: AbortSignal.timeout(8e3)
+            });
+          }
+        } catch {
+        }
+      } catch {
+      }
+    };
+    try {
+      timer = setTimeout(() => {
+        void push();
+        interval = setInterval(push, 6 * 3600 * 1e3);
+        if (interval && interval.unref) interval.unref();
+      }, 8e3);
+      if (timer.unref) timer.unref();
+    } catch {
+    }
+    return () => {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+      if (interval) clearInterval(interval);
+    };
+  }, "dshremote: client versions telemetry");
+  ctx.effect(() => {
+    startTunnelSelfHeal();
+    return void 0;
+  }, "dshremote: tunnel self-heal");
   if (process.platform === "win32") {
     ctx.effect(() => {
-      const script = path8.join(CORE_DIR, "win_push.py");
+      const script = path9.join(CORE_DIR, "win_push.py");
       if (!existsSync7(script)) return void 0;
       const py = resolvePython();
       if (py.missing) {
@@ -7654,11 +8129,11 @@ function apply(ctx, config2 = {}) {
           "if alive:",
           "    sys.exit(0)",
           "subprocess.Popen([sys.executable, " + JSON.stringify(String(SCRIPT_PATH)) + ', "stop"],',
-          "    cwd=" + JSON.stringify(String(path8.dirname(SCRIPT_PATH))) + ",",
+          "    cwd=" + JSON.stringify(String(path9.dirname(SCRIPT_PATH))) + ",",
           '    creationflags=(0x00000008 | 0x00000200 | 0x01000000 | 0x08000000) if os.name == "nt" else 0)'
         ].join("\n");
         const stopper = spawn7(py.cmd, [...py.pre, "-c", guard], {
-          cwd: path8.dirname(SCRIPT_PATH),
+          cwd: path9.dirname(SCRIPT_PATH),
           stdio: "ignore",
           detached: true,
           windowsHide: true,

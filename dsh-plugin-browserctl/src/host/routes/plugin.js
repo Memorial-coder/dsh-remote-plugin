@@ -29,13 +29,17 @@ import { gatePort, runBrowserctlAsync } from '../tunnel.js'
 import { PY_NOT_FOUND, resolvePython } from '../elevate.js'
 import { apiAuthorized, csrfBlocked, readRawBody, sendJson } from '../auth.js'
 import { TICKET_DIAG_LOG_SPECS, diagRedact, exportDir, tailLogText } from '../gate-readers.js'
+import { hostVersionLines, readHostVersions } from '../hostver.js'
 import {
   cmpVersion,
   copyTreeInto,
   detectInstallForm,
   fetchLatestRelease,
   findPackageRoot,
+  looksLikeZip,
   runProcessAsync,
+  validatePackageRoot,
+  verifyUpdateDownload,
 } from '../update.js'
 
 // 检查结果 60s 内存缓存:面板每次打开自动查一次,官方接口不必每次真打(原 src/index.js L158-159)
@@ -46,6 +50,9 @@ let updateApplying = false  // 原 src/index.js L229,随 /update-apply 路由迁
 // 结果来源,这里只喂面板轮询的百分比/阶段;GET /update-apply/status 原样回读。
 // phase: idle|stopping|downloading|unpacking|copying|done|error;pct 0-100(-1=未知)。
 let applyProgress = { phase: 'idle', pct: 0, done: 0, total: 0, error: '', at: 0 }
+// 导入更新的上传体上限(2026-12-19):真包 6~7MB,64MB 与闸机 MAX_RESPONSE_BYTES 同量级;
+// 超限基本是选错文件,尽早 413。
+const IMPORT_MAX_BYTES = 64 * 1024 * 1024
 
 const sysinfo = async (req, res, url) => {
           // 遥测:闸机要求会话验证,host 代理带管理令牌;闸机侧自带 10s 缓存
@@ -132,6 +139,7 @@ const config = async (req, res, url) => {
               remotePort: Number(sec.frp_remote_port) || 0,
               hasToken: !!sec.frp_token,
               version: VERSION,
+              hostEnv: readHostVersions(),
               canElevate,
               canFixAv,
             })
@@ -140,6 +148,7 @@ const config = async (req, res, url) => {
               mode: 'official',
               account: sec.server_uid ? { email: sec.server_email || '', uid: sec.server_uid, remotePort: Number(sec.frp_remote_port) || null } : null,
               version: VERSION,
+              hostEnv: readHostVersions(),
               canElevate,
               canFixAv,
             })
@@ -200,6 +209,9 @@ const updateCheck = async (req, res, url) => {
             app,
             // 安装形态(local=解压目录/link,package=npm/github)+ 本次结果来源,供前端分形态给更新指引
             install: detectInstallForm(),
+            // DSH profile 名(host 进程环境变量):「关于」页据此把安装命令补全成
+            // dsh plugin add … --profile <name>,第三方照抄不会再报缺 --profile。
+            profile: String(process.env.DSH_PROFILE || '').trim(),
             source: rel.source || '',
           })
           return
@@ -221,7 +233,12 @@ const updateApply = async (req, res, url) => {
           }
           const updForm = detectInstallForm()
           if (updForm.form !== 'local') {
-            sendJson(res, 400, { ok: false, error: '当前是包安装(node_modules),请用命令行更新:' + GITHUB_ADD_CMD })
+            // 防呆(2026-12-19):DSH CLI 的 --profile 是必填项,裸命令第三方照抄必报
+            // required option '--profile <name>' not specified。host 进程里就有
+            // DSH_PROFILE 环境变量,能拿到就直接给完整命令。
+            const profile = String(process.env.DSH_PROFILE || '').trim()
+            sendJson(res, 400, { ok: false, error: '当前是包安装(node_modules),请用命令行更新:'
+              + (profile ? GITHUB_ADD_CMD + ' --profile ' + profile : GITHUB_ADD_CMD) })
             return
           }
           // 祖先链上任何一级是 git 仓库都拒:镜像 checkout 被覆盖会弄脏工作区,破坏同步/发版流程
@@ -248,22 +265,24 @@ const updateApply = async (req, res, url) => {
           try {
             const rel = await fetchLatestRelease()
             if (!rel) {
-              fail(200, { ok: false, error: '无法获取最新版本(官网与 GitHub 均失败)' })
-              return
-            }
+              // P5(2026-12-10 测试报告):失败分支状态码语义化——上游/网络类 502,
+              // 包校验类 422,本地执行类 500;client 只看 j.ok,行为不变。
+              fail(502, { ok: false, error: '无法获取最新版本(官网与 GitHub 均失败)' })
+            return
+          }
             if (cmpVersion(rel.latest, VERSION) <= 0) {
-              applyProgress = { phase: 'idle', pct: 0, done: 0, total: 0, error: '', at: Date.now() }
-              sendJson(res, 200, { ok: true, upToDate: true, current: VERSION, latest: rel.latest })
-              return
-            }
-            if (!rel.downloadUrl || !/\.zip(?:\?|$)/i.test(rel.downloadUrl)) {
-              fail(200, { ok: false, error: '更新源没有可用的 zip 直链' })
-              return
-            }
+            applyProgress = { phase: 'idle', pct: 0, done: 0, total: 0, error: '', at: Date.now() }
+            sendJson(res, 200, { ok: true, upToDate: true, current: VERSION, latest: rel.latest })
+            return
+          }
+          if (!rel.downloadUrl || !/\.zip(?:\?|$)/i.test(rel.downloadUrl)) {
+            fail(502, { ok: false, error: '更新源没有可用的 zip 直链' })
+            return
+          }
             // ① 停隧道:释放 frpc.exe / browserctl.py 的文件锁(不覆盖运行中的 exe)
-          await runBrowserctlAsync(['stop'], 30000)
-          await new Promise((r) => setTimeout(r, 1500)) // 等 fwd/frpc 进程完全退出
-          applyProgress.phase = 'downloading'
+            await runBrowserctlAsync(['stop'], 30000)
+            await new Promise((r) => setTimeout(r, 1500)) // 等 fwd/frpc 进程完全退出
+            applyProgress.phase = 'downloading'
             // ② 下载(内存缓冲 6~7MB;大小与官网登记值不符即弃)
             const tmpDir = path.join(os.tmpdir(), 'dshremote-update-' + Date.now())
             mkdirSync(tmpDir, { recursive: true })
@@ -295,11 +314,12 @@ const updateApply = async (req, res, url) => {
                 clearTimeout(timer)
               }
             } catch (e) {
-              fail(200, { ok: false, error: '下载安装包失败:' + String((e && e.message) || e) })
+              fail(502, { ok: false, error: '下载安装包失败:' + String((e && e.message) || e) })
               return
             }
-            if (rel.zipSize && buf.length !== rel.zipSize) {
-              fail(200, { ok: false, error: '安装包大小校验不符(期望 ' + rel.zipSize + ' 字节,实得 ' + buf.length + ' 字节),已放弃' })
+            const integrity = verifyUpdateDownload(buf, rel)
+            if (!integrity.ok) {
+              fail(422, { ok: false, error: integrity.error })
               return
             }
             writeFileSync(zipPath, buf)
@@ -307,56 +327,56 @@ const updateApply = async (req, res, url) => {
             // ③ Python 安全解包(随包解释器,零 npm 依赖)
             const py = resolvePython()
             if (py.missing) {
-              fail(200, { ok: false, error: PY_NOT_FOUND })
+              fail(500, { ok: false, error: PY_NOT_FOUND })
               return
             }
             const extDir = path.join(tmpDir, 'pkg')
             mkdirSync(extDir, { recursive: true })
             const scriptPath = path.join(tmpDir, '_extract.py')
             writeFileSync(scriptPath, EXTRACT_PY, 'utf8')
-          const xr = await runProcessAsync(py.cmd, [...py.pre, scriptPath, zipPath, extDir], 60000)
-          if (xr.status !== 0 || xr.out.indexOf('EXTRACTED') === -1) {
-            fail(200, { ok: false, error: '解包失败,临时目录已保留供手动处理:' + tmpDir, detail: xr.out.slice(-400) })
-            return
-          }
+            const xr = await runProcessAsync(py.cmd, [...py.pre, scriptPath, zipPath, extDir], 60000)
+            if (xr.status !== 0 || xr.out.indexOf('EXTRACTED') === -1) {
+              fail(500, { ok: false, error: '解包失败,临时目录已保留供手动处理:' + tmpDir, detail: xr.out.slice(-400) })
+              return
+            }
             // ④ 校验包根:版本必须与目标一致,关键文件必须在
-          const pkgRoot = findPackageRoot(extDir, 0)
-          if (!pkgRoot) {
-            fail(200, { ok: false, error: '安装包里找不到插件包根(package.json + browserctl.py),已中止' })
-            return
-          }
+            const pkgRoot = findPackageRoot(extDir, 0)
+            if (!pkgRoot) {
+              fail(422, { ok: false, error: '安装包里找不到插件包根(package.json + browserctl.py),已中止' })
+              return
+            }
             let pkgVer = ''
             try {
               pkgVer = String(JSON.parse(readFileSync(path.join(pkgRoot, 'package.json'), 'utf8')).version || '')
             } catch {}
-          if (pkgVer !== rel.latest) {
-            fail(200, { ok: false, error: '包内版本(' + (pkgVer || '未知') + ')与目标版本(' + rel.latest + ')不一致,已中止' })
-            return
-          }
-          for (const f of ['lib/index.js', 'lib/client.js', 'browserctl.py', 'cordis.patch.yml']) {
-            if (!existsSync(path.join(pkgRoot, f))) {
-              fail(200, { ok: false, error: '安装包缺关键文件 ' + f + ',已中止' })
+            if (pkgVer !== rel.latest) {
+              fail(422, { ok: false, error: '包内版本(' + (pkgVer || '未知') + ')与目标版本(' + rel.latest + ')不一致,已中止' })
               return
             }
-          }
+            for (const f of ['lib/index.js', 'lib/client.js', 'browserctl.py', 'cordis.patch.yml']) {
+              if (!existsSync(path.join(pkgRoot, f))) {
+                fail(422, { ok: false, error: '安装包缺关键文件 ' + f + ',已中止' })
+                return
+              }
+            }
             // ⑤ 覆盖(运行态白名单绝不覆盖;锁定文件重试后仍失败则如实上报)
-          const result = { copied: 0, skipped: [], errors: [] }
-          applyProgress.phase = 'copying'
-          applyProgress.pct = 98
-          await copyTreeInto(pkgRoot, PKG_ROOT, result)
+            const result = { copied: 0, skipped: [], errors: [] }
+            applyProgress.phase = 'copying'
+            applyProgress.pct = 98
+            await copyTreeInto(pkgRoot, PKG_ROOT, result)
             const fatal = result.errors.filter((e) => !/^frpc\.exe$/i.test(e.file))
             rmSync(tmpDir, { recursive: true, force: true })
-          if (fatal.length) {
-            fail(200, {
-              ok: false,
-              error: '部分文件覆盖失败(被占用):' + fatal.map((e) => e.file).join(', ') + '。请关闭占用程序后重试',
-              copied: result.copied,
-            })
-            return
-          }
-          applyProgress = { phase: 'done', pct: 100, done: applyProgress.done,
-                            total: applyProgress.total, error: '', at: Date.now() }
-          sendJson(res, 200, {
+            if (fatal.length) {
+              fail(500, {
+                ok: false,
+                error: '部分文件覆盖失败(被占用):' + fatal.map((e) => e.file).join(', ') + '。请关闭占用程序后重试',
+                copied: result.copied,
+              })
+              return
+            }
+            applyProgress = { phase: 'done', pct: 100, done: applyProgress.done,
+                              total: applyProgress.total, error: '', at: Date.now() }
+            sendJson(res, 200, {
               ok: true,
               updatedVersion: rel.latest,
               filesCopied: result.copied,
@@ -364,20 +384,148 @@ const updateApply = async (req, res, url) => {
               ...(result.errors.length ? { warning: 'frpc.exe 被占用未更新(旧版可继续用,重启 DSH 后可再试)' } : {}),
               restartRequired: true,
             })
-          } catch (e) {
-            // 补外层 catch(对齐工作区 2026-12-04):任一步抛错也必须回 JSON,否则请求
-            // 悬挂到客户端超时;进度快照同步标 error,面板轮询能看到终态。
-            fail(500, { ok: false, error: '自更新失败:' + ((e && e.message) || String(e)) })
-          } finally {
+        } catch (e) {
+            // 2026-12-04:补 catch——try 内任一步抛错(盘满/权限/文件占用)也必须回 JSON,
+            // 否则请求悬挂到客户端超时,DSH 侧还吞一条 unhandled rejection。
+          fail(500, { ok: false, error: '自更新失败:' + ((e && e.message) || String(e)) })
+        } finally {
             updateApplying = false
           }
 }
 
 const updateApplyStatus = async (req, res, url) => {
-          // 一键自更新进度轮询(只读,不进 CSRF 清单):POST 启动后面板每 600ms 拉一拍
-          // 画百分比;applying=true 表示任务在跑(面板关了再开可据此续上进度)。
+          // 一键自更新/导入更新共用的进度轮询(只读,不进 CSRF 清单):POST 启动后面板每
+          // 600ms 拉一拍画百分比;applying=true 表示任务在跑(面板关了再开可据此续上进度)。
           sendJson(res, 200, { ok: true, applying: updateApplying, ...applyProgress })
           return
+}
+
+const updateImport = async (req, res, url) => {
+          // 导入插件包更新(2026-12-19,POST,CSRF 保护清单内):给「无法在线更新/不会手动
+          // 覆盖目录」用户的兜底通道——面板在「关于→检查更新」处选已下载的官方 zip,把
+          // 文件体直传 host,复用一键自更新的解包/校验/覆盖管线完成安装。
+          // 与 update-apply 的差异:zip 来自上传而非下载(不要求能连更新源);安装形态放行
+          // local + package(npm/github 用户原生更新走 GitHub,国内常被卡,恰是最需要这条
+          // 通道的人群);其余守卫(测试副本/git 仓库/运行态白名单)与一键更新一致。
+          if ((req.method || 'GET') !== 'POST') { sendJson(res, 405, { ok: false, error: 'POST only' }); return }
+          if (/-test$/.test(name)) {
+            sendJson(res, 403, { ok: false, error: '测试副本不支持导入更新:覆盖工作区会丢开发态,请用发布工具同步正式版' })
+            return
+          }
+          if (updateApplying) {
+            sendJson(res, 409, { ok: false, error: '已有一次更新在进行中,请稍候' })
+            return
+          }
+          applyProgress = { phase: 'idle', pct: 0, done: 0, total: 0, error: '', at: Date.now() }
+          // 安装形态与 git 仓库守卫:纯 fs 检查,放在收文件之前,快速失败不打无谓的上传
+          const impForm = detectInstallForm()
+          let gitRoot = null
+          for (let d = impForm.dir, i = 0; d && i < 8; i++) {
+            if (existsSync(path.join(d, '.git'))) { gitRoot = d; break }
+            const parent = path.dirname(d)
+            if (parent === d) break
+            d = parent
+          }
+          if (gitRoot) {
+            sendJson(res, 403, { ok: false, error: '插件目录位于 git 仓库内,导入更新会弄脏工作区;请在仓库 git pull,或把 zip 解压到独立目录安装' })
+            return
+          }
+          // 收文件体(原始字节;config/webpair 已实证 POST body 可达插件路由)。
+          let buf = null
+          try {
+            buf = await readRawBody(req, IMPORT_MAX_BYTES)
+          } catch (e) {
+            const msg = String((e && e.message) || e)
+            if (msg.indexOf('PAYLOAD_TOO_LARGE') === 0) {
+              sendJson(res, 413, { ok: false, error: '文件超过 ' + Math.round(IMPORT_MAX_BYTES / 1024 / 1024) + 'MB 上限,不是有效的插件包' })
+            } else {
+              sendJson(res, 400, { ok: false, error: '读取上传内容失败:' + msg })
+            }
+            return
+          }
+          if (!buf || !buf.length) {
+            sendJson(res, 400, { ok: false, error: '没有收到文件内容,请重新选择 zip 安装包' })
+            return
+          }
+          if (!looksLikeZip(buf)) {
+            sendJson(res, 422, { ok: false, error: '所选文件不是 zip 安装包(可能没下完或选错文件),请重新下载官方 zip' })
+            return
+          }
+          updateApplying = true
+          // 失败出口统一收口:既回 JSON 也把进度快照标成 error,面板轮询能看到终态
+          const fail = (code, obj) => {
+            applyProgress = { phase: 'error', pct: applyProgress.pct, done: applyProgress.done,
+                              total: applyProgress.total, error: String(obj.error || ''), at: Date.now() }
+            sendJson(res, code, obj)
+          }
+          try {
+            const tmpDir = path.join(os.tmpdir(), 'dshremote-import-' + Date.now())
+            mkdirSync(tmpDir, { recursive: true })
+            applyProgress = { phase: 'validating', pct: 20, done: 0, total: buf.length, error: '', at: Date.now() }
+            const zipPath = path.join(tmpDir, 'import.zip')
+            writeFileSync(zipPath, buf)
+            // ① Python 安全解包(与一键更新同一条 EXTRACT_PY:逐条目防 zip-slip,全量读=逐条 CRC 校验)
+            const py = resolvePython()
+            if (py.missing) {
+              fail(500, { ok: false, error: PY_NOT_FOUND })
+              return
+            }
+            const extDir = path.join(tmpDir, 'pkg')
+            mkdirSync(extDir, { recursive: true })
+            const scriptPath = path.join(tmpDir, '_extract.py')
+            writeFileSync(scriptPath, EXTRACT_PY, 'utf8')
+            applyProgress.pct = 40
+            const xr = await runProcessAsync(py.cmd, [...py.pre, scriptPath, zipPath, extDir], 60000)
+            if (xr.status !== 0 || xr.out.indexOf('EXTRACTED') === -1) {
+              fail(500, { ok: false, error: '解包失败,安装包可能已损坏,临时目录已保留供手动处理:' + tmpDir, detail: xr.out.slice(-400) })
+              return
+            }
+            // ② 校验包根:版本可解析、不得比当前旧、关键文件齐(与一键更新同口径)
+            applyProgress.pct = 70
+            const v = validatePackageRoot(extDir, VERSION)
+            if (!v.ok) {
+              fail(422, { ok: false, error: v.error })
+              return
+            }
+            // ③ 停隧道释放 frpc.exe/browserctl.py 文件锁——校验全过才停,失败不白停
+            applyProgress.phase = 'stopping'
+            applyProgress.pct = 80
+            await runBrowserctlAsync(['stop'], 30000)
+            await new Promise((r) => setTimeout(r, 1500))
+            // ④ 覆盖(运行态白名单绝不覆盖;锁定文件重试后仍失败则如实上报)
+            const result = { copied: 0, skipped: [], errors: [] }
+            applyProgress.phase = 'copying'
+            applyProgress.pct = 98
+            await copyTreeInto(v.pkgRoot, PKG_ROOT, result)
+            const fatal = result.errors.filter((e) => !/^frpc\.exe$/i.test(e.file))
+            rmSync(tmpDir, { recursive: true, force: true })
+            if (fatal.length) {
+              fail(500, {
+                ok: false,
+                error: '部分文件覆盖失败(被占用):' + fatal.map((e) => e.file).join(', ') + '。请关闭占用程序后重试',
+                copied: result.copied,
+              })
+              return
+            }
+            applyProgress = { phase: 'done', pct: 100, done: buf.length, total: buf.length, error: '', at: Date.now() }
+            const warnings = []
+            if (v.sameVersion) warnings.push('导入包与当前版本相同,已按修复方式重新安装')
+            if (result.errors.length) warnings.push('frpc.exe 被占用未更新(旧版可继续用,重启 DSH 后可再试)')
+            sendJson(res, 200, {
+              ok: true,
+              updatedVersion: v.pkgVer,
+              filesCopied: result.copied,
+              skippedRuntime: result.skipped.length,
+              ...(v.sameVersion ? { sameVersion: true } : {}),
+              ...(warnings.length ? { warning: warnings.join(';') } : {}),
+              restartRequired: true,
+            })
+          } catch (e) {
+            // 与 update-apply 同款兜底:任一步抛错(盘满/权限/文件占用)也必须回 JSON
+            fail(500, { ok: false, error: '导入更新失败:' + ((e && e.message) || String(e)) })
+          } finally {
+            updateApplying = false
+          }
 }
 
         // ---- 工单反馈:提交/附件走网页版,本机只保留「导出诊断日志」----
@@ -418,6 +566,8 @@ const ticketExportDiag = async (req, res, url) => {
           parts.push('DSH 远程助手 · 诊断日志导出')
           parts.push('导出时间: ' + y + '-' + mo + '-' + dd + ' ' + hh + ':' + mi + ':' + ss)
           parts.push('插件版本: ' + VERSION)
+          // 2026-12-14:宿主环境版本三件套(官方/DSH.Next/其他软件 + 各自版本号)。
+          for (const line of hostVersionLines()) parts.push(line)
           parts.push('连接模式: ' + String(sec.server_mode || 'unknown'))
           parts.push('闸机: running=' + (!!st.fwd_pid)
             + ' port=' + (Number(st.fwd_port) || 3080)
@@ -636,6 +786,7 @@ export const ROUTES = {
   '/browserctl/api/update-check': updateCheck,
   '/browserctl/api/update-apply': updateApply,
   '/browserctl/api/update-apply/status': updateApplyStatus,
+  '/browserctl/api/update-import': updateImport,
   '/browserctl/api/ticket/export-diag': ticketExportDiag,
   '/browserctl/api/ticket/reveal': ticketReveal,
 }

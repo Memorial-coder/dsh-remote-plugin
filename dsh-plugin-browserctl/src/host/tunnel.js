@@ -117,6 +117,18 @@ function tunnelReady() {
     ts: Number(st.tunnel_ts) || 0,
     pending: false,
   }
+  // lease_lost(2026-12-19):闸机心跳连续 401/403(服务端已回收端口/密钥失效)时,
+  // 闸机写 state.lease_lost=1 —— 此时 frpc 可能还连着、日志仍是 start proxy success,
+  // 只看本地证据会「假就绪」,用户扫码拿到的全是 502「端口已释放」。这里优先拦下:
+  // 文案可自愈 + pending=true 让二维码自动轮询;后台自愈定时器(host/selfheal.js)
+  // 会 stop→claim 新端口→start,全程用户无感。旧闸机 state 无此字段,行为不变。
+  if (st.lease_lost === 1) {
+    const leaseErr = String(st.tunnel_error || '服务端已回收端口或连接密钥失效:正在自动重建隧道')
+    tunnel.ok = false
+    tunnel.error = leaseErr
+    tunnel.pending = true
+    return { ok: false, error: leaseErr, tunnel }
+  }
   const hasFlag = Object.prototype.hasOwnProperty.call(st, 'tunnel_ok')
   // 自愈:state 说隧道没就绪,但 frpc 进程活着、且日志里最后一条 start proxy success
   // 正是当前端口 → 隧道其实在服务。典型来源:claim 换端口后的竞态、看门狗刚重拉完、

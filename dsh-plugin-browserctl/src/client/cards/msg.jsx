@@ -4,7 +4,7 @@
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { lsSet, MSG_SEEN_KEY, API_P } from '../const.js'
 import { fmtAbsolute, MSG_STYLE_MAP, msgLinksOf, buildMsgEntries } from '../fmt.js'
-import { Button } from '../ui.jsx'
+import { Button, MODAL_STACK } from '../ui.jsx'
 import { IconCloseOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 
 /* ---------- 顶栏「通知中心」下拉(铃铛) ---------- */
@@ -26,6 +26,19 @@ export function MsgCenter({ t, loggedInHint, onClose, anchorRef }) {
   // html 有 CSS zoom 时 gBCR 是视觉像素、style 是本地像素,按 kb/10 #16 口诀除以 zoom 归一。
   const popRef = useRef(null)
   const [popStyle, setPopStyle] = useState(null)
+  // P6(2026-12-10 测试报告):入 Esc 弹窗栈。此前本弹层没入 MODAL_STACK,overlay 的
+  // Esc 处理器靠 document.querySelectorAll('[role="dialog"]') 的 DOM 探测兜底判
+  // 「还有别的弹窗」,脆弱;入栈后按「栈顶优先」统一关闭,与 BaseModal 同一套语义。
+  const closeRef = useRef(onClose)
+  closeRef.current = onClose
+  useEffect(() => {
+    const entry = { close: () => closeRef.current() }
+    MODAL_STACK.push(entry)
+    return () => {
+      const i = MODAL_STACK.indexOf(entry)
+      if (i >= 0) MODAL_STACK.splice(i, 1)
+    }
+  }, [])
   useLayoutEffect(() => {
     const anchor = anchorRef && anchorRef.current
     if (!anchor) return

@@ -1,13 +1,13 @@
-// ---------- 「关于」面板 + 用户协议/隐私政策弹窗 ----------
-// 纯搬移自 client.jsx,零逻辑改动。LEGAL_* 文档本体在 ../legal.js(零依赖数据层)。
+// ---------- 「关于」面板 ----------
+// 纯搬移自 client.jsx,零逻辑改动。用户协议/隐私政策(2026-12-16)改为外链官网文档页
+// (LEGAL_LINKS 见 const.js):三端唯一内容源,插件不再内嵌全文副本(原 ../legal.js 已删)。
 
-import { useState } from 'react'
-import { IS_TEST, VERSION, ABOUT_LINKS, PLUGIN_ADD_CMD, API_P } from '../const.js'
-import { LEGAL_VERSION, LEGAL_EFFECTIVE, LEGAL_TERMS, LEGAL_PRIVACY } from '../legal.js'
+import { useEffect, useState } from 'react'
+import { IS_TEST, NS, VERSION, ABOUT_LINKS, LEGAL_LINKS, PLUGIN_ADD_CMD, API_P } from '../const.js'
 import { Svg } from '../icons.jsx'
-import { Button, BaseModal, MODAL_Z_NESTED } from '../ui.jsx'
+import { Button, BaseModal } from '../ui.jsx'
 import { Tooltip } from '@deepseek-ai/dsh-client-ui-primitives'
-import { UpdateApplyButton } from './update.jsx'
+import { UpdateApplyButton, UpdateImportButton } from './update.jsx'
 
 /* ---------- 「关于」面板:应用名 + 版本 + 简介 + 外部链接 + 检查更新 ---------- */
 export function AboutPanel({ t, onClose, initialResult, onDismissUpdate, onCheckResult }) {
@@ -15,8 +15,22 @@ export function AboutPanel({ t, onClose, initialResult, onDismissUpdate, onCheck
   // initialResult = 打开面板时已自动检查的结果,直接展示,无需再点「检查更新」
   const [checkState, setCheckState] = useState(initialResult ? 'done' : 'idle')
   const [checkResult, setCheckResult] = useState(initialResult || null)
-  // 用户协议 / 隐私政策弹窗: null=不显示, 否则为要展示的文档对象
-  const [legalDoc, setLegalDoc] = useState(null)
+  // 宿主环境行(2026-12-14):/api/config 现带 hostEnv={edition, hostApp, hostAppVersion, dsh}。
+  // 让用户在「关于」里就能看到自己跑在哪个 DeepSeek 宿主上(官方/DSH.Next/其他软件+版本号)。
+  const [hostEnv, setHostEnv] = useState(null)
+  useEffect(() => {
+    let alive = true
+    fetch(API_P + '/browserctl/api/config', { cache: 'no-store' })
+      .then(r => r.json())
+      .then(j => { if (alive && j && j.hostEnv) setHostEnv(j.hostEnv) })
+      .catch(() => {})
+    return () => { alive = false }
+  }, [])
+  const hostEnvText = hostEnv
+    ? t('hostEnvLine')
+        .replace('{host}', (hostEnv.editionLabel || '') + (hostEnv.hostAppVersion ? ' ' + hostEnv.hostAppVersion : ''))
+        .replace('{dsh}', hostEnv.dsh || '?')
+    : null
   const links = [
     { key: 'website', href: ABOUT_LINKS.website, icon: 'globe', label: t('aboutWebsite') },
     { key: 'github', href: ABOUT_LINKS.github, icon: 'link', label: t('aboutGithub') },
@@ -47,12 +61,24 @@ export function AboutPanel({ t, onClose, initialResult, onDismissUpdate, onCheck
   // 一键自更新可见性:本地目录形态且非测试副本。下载按钮的主次随它切换:
   // 有一键更新时下载是备用路径(描边 secondary);没有时(测试副本/包安装)下载就是主 CTA(白底 primary)
   const canApplyOneClick = !!(hasUpdate && checkResult.install && checkResult.install.form === 'local' && !IS_TEST)
+  // 防呆(2026-12-19):--profile 是 DSH CLI 必填项。host 在 update-check 里下发
+  // 本机 profile 名,能拿到就直接展示完整命令;拿不到(旧 host)退回裸命令 + 补法提示。
+  const profileSuffix = checkResult && checkResult.profile ? ' --profile ' + checkResult.profile : ''
   return (
     <BaseModal t={t} title={t('about')} onClose={onClose} className="dshBrowserCtlPanelNested">
       <div className="dshBrowserCtlAboutApp">
           <span className="dshBrowserCtlAboutAppName">{t('tab')}</span>
           <span className="dshBrowserCtlAboutAppVersion">v{VERSION}</span>
         </div>
+        {/* F3(2026-12-10,防同名仿冒):亮明插件注册 ID,装错插件的用户可自查 */}
+        <p style={{ margin: '4px 0 0', fontSize: 11, lineHeight: '16px', color: 'var(--dsw-alias-label-tertiary,#8b8f98)', textAlign: 'center' }}>
+          {t('aboutPluginId').replace('{id}', NS)}
+        </p>
+        {hostEnvText && (
+          <p style={{ margin: '2px 0 0', fontSize: 11, lineHeight: '16px', color: 'var(--dsw-alias-label-tertiary,#8b8f98)', textAlign: 'center' }}>
+            {hostEnvText}
+          </p>
+        )}
         <p className="dshBrowserCtlAboutDesc">{t('aboutDesc')}</p>
         <div className="dshBrowserCtlAboutLinks">
           {links.map(l => (
@@ -63,13 +89,13 @@ export function AboutPanel({ t, onClose, initialResult, onDismissUpdate, onCheck
           ))}
         </div>
         <div className="dshBrowserCtlAboutLegal">
-          <button type="button" className="dshBrowserCtlAboutLegalLink" onClick={() => setLegalDoc(LEGAL_TERMS)}>
+          <a className="dshBrowserCtlAboutLegalLink" href={LEGAL_LINKS.terms} target="_blank" rel="noopener noreferrer">
             {t('legalTerms')}
-          </button>
+          </a>
           <span className="dshBrowserCtlAboutLegalSep" aria-hidden="true">·</span>
-          <button type="button" className="dshBrowserCtlAboutLegalLink" onClick={() => setLegalDoc(LEGAL_PRIVACY)}>
+          <a className="dshBrowserCtlAboutLegalLink" href={LEGAL_LINKS.privacy} target="_blank" rel="noopener noreferrer">
             {t('legalPrivacy')}
-          </button>
+          </a>
         </div>
         <div className="dshBrowserCtlAboutUpdate">
           <Tooltip label={t('updateRecheckTip')}>
@@ -83,6 +109,12 @@ export function AboutPanel({ t, onClose, initialResult, onDismissUpdate, onCheck
               {checkState === 'loading' ? t('updateChecking') : checkState === 'done' ? t('updateRecheck') : t('updateCheck')}
             </Button>
           </Tooltip>
+          {/* 导入插件包更新(2026-12-19):独立于检查结果——更新源连不上时也能导入。
+              测试副本由 host 半拒绝(覆盖工作区会丢开发态),按钮仍展示以便发现入口。
+              位置(用户拍板 2026-12-19):检查按钮与版本对比行之间 */}
+          <div className="dshBrowserCtlAboutUpdateSep" aria-hidden="true" />
+          <p className="dshBrowserCtlAboutUpdateLabel">{t('updateImportLabel')}</p>
+          <UpdateImportButton t={t} />
           {checkState === 'done' && (
             <>
               {(hasUpdate || upToDate) && (
@@ -121,9 +153,10 @@ export function AboutPanel({ t, onClose, initialResult, onDismissUpdate, onCheck
                     </p>
                   )}
                   {checkResult.install && checkResult.install.form === 'package' && (
-                    <p className="dshBrowserCtlAboutUpdateGuide">
-                      {t('updateGuidePackage').replace('{cmd}', PLUGIN_ADD_CMD)}
-                    </p>
+                    <>
+                      <p className="dshBrowserCtlAboutUpdateGuide">{t('updateGuidePackage').replace('{cmd}', PLUGIN_ADD_CMD + profileSuffix)}</p>
+                      {!profileSuffix && <p className="dshBrowserCtlAboutUpdateGuide">{t('updateGuideProfileHint')}</p>}
+                    </>
                   )}
                   {notes.length > 0 && (
                     <>
@@ -148,29 +181,6 @@ export function AboutPanel({ t, onClose, initialResult, onDismissUpdate, onCheck
               {err && <p className="dshBrowserCtlAboutUpdateErr">{err}</p>}
             </>
           )}
-        </div>
-        {legalDoc && <LegalDialog t={t} doc={legalDoc} onClose={() => setLegalDoc(null)} />}
-    </BaseModal>
-  )
-}
-/* ---------- 用户协议 / 隐私政策弹窗(「关于」面板内点击展开) ---------- */
-export function LegalDialog({ t, doc, onClose }) {
-  if (!doc) return null
-  return (
-    <BaseModal t={t} title={doc.title} subtitle={t('legalMeta').replace('{d}', LEGAL_EFFECTIVE).replace('{v}', LEGAL_VERSION)} onClose={onClose} className="dshBrowserCtlPanelNested dshBrowserCtlLegalPanel" z={MODAL_Z_NESTED}>
-        <div className="dshBrowserCtlLegalBody">
-          <p className="dshBrowserCtlLegalSubtitle">{doc.subtitle}</p>
-          {doc.sections.map(sec => (
-            <section className="dshBrowserCtlLegalSection" key={sec.title}>
-              <h3>{sec.title}</h3>
-              {sec.paragraphs.map((p, i) => <p key={i}>{p}</p>)}
-            </section>
-          ))}
-        </div>
-        <div className="dshBrowserCtlLegalFooter">
-          <Button variant="secondary" size="sm" className="dshBrowserCtlAboutUpdateBtn" onClick={onClose}>
-            {t('legalAck')}
-          </Button>
         </div>
     </BaseModal>
   )

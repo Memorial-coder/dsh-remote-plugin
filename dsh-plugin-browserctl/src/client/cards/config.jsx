@@ -1,7 +1,7 @@
 // ---------- 「配置」面板:服务器选择(官方 / 自建) ----------
 // 纯搬移自 client.jsx,零逻辑改动。
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { API_P } from '../const.js'
 import { Svg } from '../icons.jsx'
 import { Button, BaseModal } from '../ui.jsx'
@@ -16,6 +16,10 @@ export function ConfigPanel({ t, onClose, onSaved }) {
   const [token, setToken] = useState('')
   const [saving, setSaving] = useState('') // '' | 'loading' | 'done'
   const [err, setErr] = useState('')
+  // 迟到定时器清理(2026-12-04):保存成功后 2.2s 的 saving 复位定时器原先裸跑,
+  // 弹窗中途关掉仍会触发;存 ref 并在卸载时清理,重复保存前先清上一轮防叠加。
+  const saveTimerRef = useRef(null)
+  useEffect(() => () => { if (saveTimerRef.current) clearTimeout(saveTimerRef.current) }, [])
 
   // 打开时读取当前配置(官方模式不返回 host/port/token,仅 selfhost 返回)
   useEffect(() => {
@@ -71,7 +75,9 @@ export function ConfigPanel({ t, onClose, onSaved }) {
       setSaving('done')
       setToken('') // 保存成功后清空 token 输入框,避免下次误提交
       onSaved() // 保存后主动刷新主面板(二维码/面板链接)
-      setTimeout(() => setSaving(''), 2200) // 成功 toast 2.2s 自动消失
+      // 成功 toast 2.2s 自动消失(saving 状态机的一部分;定时器受 ref 管理,见顶部注释)
+      if (saveTimerRef.current) clearTimeout(saveTimerRef.current)
+      saveTimerRef.current = setTimeout(() => setSaving(''), 2200)
     } catch (e) {
       setErr(String((e && e.message) || e))
       setSaving('')

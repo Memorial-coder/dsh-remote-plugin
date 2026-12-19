@@ -46,6 +46,14 @@ export function TotpCard({ t, reloadToken, onRefresh, disabled }) {
         : t('totpOff'))
     : '…'
   const [copiedSecret, setCopiedSecret] = useToast(1600) // B1 useToast
+  // P2(2026-12-10 测试报告):关闭 2FA=撤掉 30 天设备信任防线,两段式 armed 确认
+  // (与设备卡 kickConfirm/SigEnforce 同口径:2.6s 无二次点击自动复位)
+  const [disableConfirm, setDisableConfirm] = useState(false)
+  useEffect(() => {
+    if (!disableConfirm) return
+    const id = setTimeout(() => setDisableConfirm(false), 2600)
+    return () => clearTimeout(id)
+  }, [disableConfirm])
 
   return (
     <div className="dshBrowserCtlCard">
@@ -89,11 +97,24 @@ export function TotpCard({ t, reloadToken, onRefresh, disabled }) {
             }}>{copiedSecret ? t('copied') : t('copySecret')}</Button>
           </div>
         )}
+        {disableConfirm && (
+          <p style={{ margin: 0, fontSize: 12, lineHeight: '17px', color: 'var(--dsw-alias-state-warning-primary,#c78d33)' }}>
+            {t('totpDisableWarn')}
+          </p>
+        )}
         <div className="dshBrowserCtlActions">
           {data?.enabled ? (
             <>
-              <Button variant="secondary" size="sm" disabled={anyBusy} onClick={() => toggle(false)}>{t('totpDisable')}</Button>
-              <Button variant="secondary" size="sm" disabled={anyBusy} onClick={() => toggle(true, true)}>{t('totpReset')}</Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                className="dshBrowserCtlBtnDangerSoft"
+                disabled={anyBusy}
+                onClick={() => { if (!disableConfirm) { setDisableConfirm(true); return } setDisableConfirm(false); toggle(false) }}
+              >
+                {disableConfirm ? t('totpDisableConfirm') : t('totpDisable')}
+              </Button>
+              <Button variant="secondary" size="sm" disabled={anyBusy} onClick={() => { setDisableConfirm(false); toggle(true, true) }}>{t('totpReset')}</Button>
             </>
           ) : (
             <Button variant="primary" size="sm" disabled={anyBusy || !data} onClick={() => toggle(true)}>{t('totpEnable')}</Button>

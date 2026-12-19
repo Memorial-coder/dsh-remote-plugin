@@ -6,7 +6,8 @@
  * 留在路由所在文件(拆分计划§3:单模块内部 let 不跨模块)。
  */
 import { spawn } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, readdirSync, realpathSync, renameSync, rmSync } from 'node:fs'
+import crypto from 'node:crypto'
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import {
   GITHUB_RELEASE_API,
@@ -66,20 +67,85 @@ function splitNotes(text) {
     .slice(0, 20)
 }
 
+/** 更新源摘要归一：接受 64-hex 或 GitHub digest 的 "sha256:<64hex>" 形态。 */
+function normalizeReleaseSha256(value) {
+  const raw = String(value || '').trim().toLowerCase().replace(/^sha256:/, '')
+  return /^[0-9a-f]{64}$/.test(raw) ? raw : ''
+}
+
+/**
+ * R-23：下载物完整性是执行前硬门槛，不是可选的大小对照。
+ * 缺摘要、摘要/大小不符全部拒绝；通过后才允许进入解包与覆盖阶段。
+ */
+function verifyUpdateDownload(buf, release) {
+  const expected = normalizeReleaseSha256(release && release.zipSha256)
+  if (!expected) return { ok: false, error: '更新源未提供 SHA-256 摘要，为避免执行未校验代码已中止' }
+  const actual = crypto.createHash('sha256').update(buf).digest('hex')
+  if (actual !== expected) {
+    return { ok: false, error: '安装包 SHA-256 校验不符，已放弃（期望 ' + expected + '，实得 ' + actual + '）' }
+  }
+  if (release.zipSize && buf.length !== release.zipSize) {
+    return { ok: false, error: '安装包大小校验不符(期望 ' + release.zipSize + ' 字节,实得 ' + buf.length + ' 字节),已放弃' }
+  }
+  return { ok: true, sha256: actual }
+}
+
+// zip 魔数快检(2026-12-19 导入更新用):合法 zip 头 4 字节是 'PK\x03\x04'(标准包)或
+// 'PK\x05\x06'(空包)。导入场景用户可能选错文件(.crdownload 半截下载/聊天工具传的
+// 改名 exe),先在这里挡掉,不必等 Python 解包报一屏 traceback。
+function looksLikeZip(buf) {
+  if (!buf || buf.length < 4) return false
+  const sig = buf.subarray(0, 4).toString('latin1')
+  return sig === 'PK\x03\x04' || sig === 'PK\x05\x06'
+}
+
+// 导入包校验(与 update-apply 第④步同口径,抽成纯函数便于离线测试):
+// 找包根 → package.json 版本可解析 → 版本不得比当前旧(回退请走卸载重装) → 关键文件齐。
+// currentVersion 传 'dev'(未构建源码)时按 0.0.0 处理,任何正式版本都放行。
+// 返回 {ok:true, pkgRoot, pkgVer, sameVersion} 或 {ok:false, error}。
+function validatePackageRoot(extDir, currentVersion) {
+  const pkgRoot = findPackageRoot(extDir, 0)
+  if (!pkgRoot) {
+    return { ok: false, error: '安装包里找不到插件包根(package.json + browserctl.py),已中止' }
+  }
+  let pkgVer = ''
+  try {
+    pkgVer = String(JSON.parse(readFileSync(path.join(pkgRoot, 'package.json'), 'utf8')).version || '')
+  } catch {}
+  if (!pkgVer) {
+    return { ok: false, error: '安装包 package.json 缺 version 字段或无法解析,已中止' }
+  }
+  if (cmpVersion(pkgVer, String(currentVersion || '')) < 0) {
+    return { ok: false, error: '导入的包版本(v' + pkgVer + ')比当前版本(v' + String(currentVersion || '?') + ')旧,已中止;如需回退请先卸载再手动安装旧版' }
+  }
+  for (const f of ['lib/index.js', 'lib/client.js', 'browserctl.py', 'cordis.patch.yml']) {
+    if (!existsSync(path.join(pkgRoot, f))) {
+      return { ok: false, error: '安装包缺关键文件 ' + f + ',已中止' }
+    }
+  }
+  return { ok: true, pkgRoot, pkgVer, sameVersion: cmpVersion(pkgVer, String(currentVersion || '')) === 0 }
+}
+
 // 拉最新插件版本:① 官网自动同步接口 → ② GitHub API。成功返回
 // { latest, downloadUrl, notes, source },两条源都失败返回 null(调用方回 ok:false)。
 async function fetchLatestRelease() {
   const siteOrigin = new URL(OFFICIAL_API_BASE).origin
+  let officialWithoutSha = null
   // ① 官网自动同步接口:{version, download_url(相对), website_download_url, release_notes, zips[]}
   try {
     const j = await fetchJson(PLUGIN_VERSION_API, 5000)
     const latest = String((j && j.version) || '').trim()
     if (latest) {
       let du = String((j && (j.website_download_url || j.download_url)) || '')
-      const zipSize = Array.isArray(j && j.zips) && j.zips[0] ? Number(j.zips[0].size) || 0 : 0
+      const zip = Array.isArray(j && j.zips) && j.zips[0] ? j.zips[0] : null
+      const zipSize = zip ? Number(zip.size) || 0 : 0
+      const zipSha256 = normalizeReleaseSha256(zip && (zip.sha256 || zip.digest))
       if (!du && zipSize) du = String(j.zips[0].url || '')
       if (du && du.startsWith('/')) du = siteOrigin + du
-      return { latest, downloadUrl: du, notes: splitNotes(j && j.release_notes), source: 'official-api', zipSize }
+      const rel = { latest, downloadUrl: du, notes: splitNotes(j && j.release_notes), source: 'official-api', zipSize, zipSha256 }
+      // 官网旧元数据只有大小、没有摘要时，继续读取带 digest 的 GitHub 资产。
+      if (zipSha256) return rel
+      officialWithoutSha = rel
     }
   } catch {}
   // ② GitHub API:{tag_name, html_url, body, assets[]};优先取 zip 资产直链,退回 releases 页
@@ -95,10 +161,15 @@ async function fetchLatestRelease() {
       const zip = assets.find((a) => PLUGIN_ZIP_RE.test(String((a && a.name) || '')))
       if (zip) du = String(zip.browser_download_url || '')
       if (!du) du = GITHUB_RELEASES_PAGE
-      return { latest, downloadUrl: du, notes: splitNotes(j && j.body), source: 'github', zipSize: zip ? Number(zip.size) || 0 : 0 }
+      const rel = { latest, downloadUrl: du, notes: splitNotes(j && j.body), source: 'github',
+                    zipSize: zip ? Number(zip.size) || 0 : 0,
+                    zipSha256: normalizeReleaseSha256(zip && zip.digest) }
+      // 官网版本更高时不能用较旧 GitHub Release 顶替，保留官网并 fail-closed。
+      if (officialWithoutSha && cmpVersion(officialWithoutSha.latest, latest) > 0) return officialWithoutSha
+      return rel
     }
   } catch {}
-  return null
+  return officialWithoutSha
 }
 
 // ---- 一键自更新(2026-11-23):仅限「本地目录」(解压/link)安装形态 --------------------
@@ -204,4 +275,4 @@ async function copyTreeInto(srcDir, dstDir, result) {
   }
 }
 
-export { cmpVersion, detectInstallForm, fetchJson, splitNotes, fetchLatestRelease, isRuntimeArtifact, findPackageRoot, runProcessAsync, copyTreeInto }
+export { cmpVersion, detectInstallForm, fetchJson, splitNotes, fetchLatestRelease, isRuntimeArtifact, findPackageRoot, runProcessAsync, copyTreeInto, normalizeReleaseSha256, verifyUpdateDownload, looksLikeZip, validatePackageRoot }

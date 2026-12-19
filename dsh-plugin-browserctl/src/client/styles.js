@@ -333,6 +333,13 @@ export const css = `
   color: var(--dsw-alias-label-tertiary, var(--dshb-faint));
   cursor: pointer;
 }
+/* 触控热区扩热(2026-12-04):视觉 24×24 不变,透明伪元素把命中区扩到 40×40;
+   悬停高亮仍只画在本体 24px 上。 */
+.dshBrowserCtlStarAskClose::after {
+  content: '';
+  position: absolute;
+  inset: -8px;
+}
 .dshBrowserCtlStarAskClose:hover {
   background: var(--dshb-soft);
   color: var(--dsw-alias-label-primary, inherit);
@@ -376,7 +383,9 @@ export const css = `
   background: var(--dsw-alias-state-error-primary, var(--dshb-danger)) !important;
   filter: brightness(0.93);
 }
-/* 卡片内小文字按钮(签名健康行的「刷新/重启闸机」等):同样给底,别混进正文 */
+/* 卡片内小文字按钮(签名健康行的「刷新/重启闸机」等):同样给底,别混进正文。
+   触控热区扩热(2026-12-04):min-height 28 + 垂直 margin 4(=36px 命中带),border-box
+   锁总高,原生 button 对超高中垂直居中,视觉只增高不偏移。 */
 .dshBrowserCtlMiniBtn {
   appearance: none;
   border: none;
@@ -389,6 +398,9 @@ export const css = `
   border-radius: 7px;
   cursor: pointer;
   flex: 0 0 auto;
+  box-sizing: border-box;
+  min-height: 28px;
+  margin: 4px 0;
 }
 .dshBrowserCtlMiniBtn:hover:not(:disabled) {
   color: var(--dsw-alias-label-primary, inherit);
@@ -774,6 +786,11 @@ export const css = `
   padding: 5px 9px;
   cursor: pointer;
   flex: 0 0 auto;
+  /* 触控热区扩热(2026-12-04):min-height 28 + 垂直 margin 4(=36px 命中带),
+     border-box 锁总高,只增高不偏移;水平 padding 9px 保持 chip 观感 */
+  box-sizing: border-box;
+  min-height: 28px;
+  margin: 4px 0;
 }
 .dshBrowserCtlLogTab:hover { color: var(--dsw-alias-label-primary, var(--dshb-text)); }
 .dshBrowserCtlLogTab[data-on='true'] {
@@ -846,6 +863,27 @@ div[data-slot='sidebar.footer.action'] [data-slot-item] > * {
   margin: 2px -2px !important;
   width: calc(100% + 4px);
   align-self: stretch;
+}
+/* DSH 0.3 的外层 scrollport + 内层会话列表在矮屏会把列表挤到 0px，
+   触屏也没有 wheel 那样的双层滚动接续。手机改为外层单层滚动：
+   工作区按内容展开，底部固定区不再决定列表能否触摸和滚到底。 */
+@media (pointer: coarse), (hover: none) {
+  [data-sidebar-scrollport] {
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-y: contain;
+  }
+  [data-sidebar-scrollport] :has(> [data-sidebar-list-area]) {
+    height: auto !important;
+    max-height: none !important;
+  }
+  /* 搜索展开仍至少占一个外层视口：零结果时不缩短工作区、不让导航跳动；
+     多结果由 height:auto 继续撑开，统一走外层滚动。 */
+  [data-sidebar-scrollport] :has(> [data-sidebar-list-area]):has([data-sidebar-workspace-header] input[tabindex='0']) {
+    min-height: 100cqh;
+  }
+  [data-sidebar-scrollport] [data-sidebar-list-area] {
+    overflow: visible !important;
+  }
 }
 /* 内容左对齐:原语 Button(mXdinW_md)与单类选择器同优先级且注入更晚,
    会把 justify-content/padding 盖成 center/0 14px。提升到 元素+类
@@ -1517,6 +1555,15 @@ button.dshBrowserCtlLauncher {
   justify-content: center;
   cursor: pointer;
   flex: 0 0 auto;
+  /* 伪元素定位锚(热区扩热用,2026-12-04) */
+  position: relative;
+}
+/* 触控热区扩热(2026-12-04):视觉 22×22 不变,透明伪元素把命中区扩到 38×38;
+   左缘超界部分被弹窗 overflow:hidden 裁掉,无碍。 */
+.dshBrowserCtlMsgBack::after {
+  content: '';
+  position: absolute;
+  inset: -8px;
 }
 .dshBrowserCtlMsgBack:hover {
   color: var(--dsw-alias-label-primary, inherit);

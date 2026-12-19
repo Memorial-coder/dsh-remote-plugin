@@ -164,6 +164,8 @@ const CSRF_PROTECTED = new Set([
   '/browserctl/api/ensure',
   '/browserctl/api/stop',
   '/browserctl/api/update-apply',
+  // 2026-12-19:导入插件包更新(POST 文件体,覆盖安装)——同 update-apply 口径纳入防护
+  '/browserctl/api/update-import',
   '/browserctl/api/elevate',
   '/browserctl/api/link',
   '/browserctl/api/pair',
@@ -192,6 +194,7 @@ const CSRF_PROTECTED = new Set([
   '/browserctl/api/fix-av',
   '/browserctl/api/repair-tunnel',
   '/browserctl/api/session-days',
+  '/browserctl/api/computer-name',
   // 2026-12-11(M2/P1,测试报告):带副作用的 GET 不算只读——export-diag 可把诊断 txt
   // 写进 ?dir= 指定的任意已存在目录,qr 会铸造 24h 引导 token;此前登记在只读白名单,
   // 本机恶意网页的跨站 GET(no-cors)可无 CSRF 触发。与 ticket/reveal 同口径纳入防护:

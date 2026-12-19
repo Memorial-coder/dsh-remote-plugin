@@ -9,9 +9,10 @@ import { API_P } from './const.js'
    - 本地面板 DSH 排空请求体 + 无 bc-gate cookie:闸机端点失败回退插件本地端点(查询串参数);
    - 8s 超时防挂起(闸机偶尔持锁做 SSH 清理,第一个 fetch 长时间不回,App 配对卡实测踩过);
    - 成功后按 1.2s/2.5s 节奏补拉 onKicked(闸机直调返回时已落盘,1.2s 重拉确认;走 state
-     队列兜底时巡检 ≤2s 才消费,2.5s 再确认一次)。
+     队列兜底时巡检 ≤2s 才消费,2.5s 再确认一次)。调用方可传 alive() 判组件存活
+     (2026-12-04 迟到定时器清理):定时器无法随组件卸载取消,卸载后由判据拦下,不再空发 onKicked。
    黑名单「闸机优先 + host 兜底」同理抽成 banViaGate,成对保留。 */
-export async function kickViaGate({ dev, purge, onKicked, timeoutMs = 8000 }) {
+export async function kickViaGate({ dev, purge, onKicked, alive, timeoutMs = 8000 }) {
   const payload = {}
   if (dev) payload.dev = dev
   if (purge) payload.purge = 1
@@ -31,17 +32,22 @@ export async function kickViaGate({ dev, purge, onKicked, timeoutMs = 8000 }) {
     const q = dev ? '?dev=' + encodeURIComponent(dev) : ''
     r = await fetch(API_P + '/browserctl/api/totp-kick' + q, { cache: 'no-store' }).catch(() => null)
   }
-  if (r && r.ok && onKicked) { setTimeout(onKicked, 1200); setTimeout(onKicked, 2500) }
+  if (r && r.ok && onKicked) {
+    setTimeout(() => { if (!alive || alive()) onKicked() }, 1200)
+    setTimeout(() => { if (!alive || alive()) onKicked() }, 2500)
+  }
   return r
 }
 
 export async function banViaGate({ dev, ip, name, reason }) {
+  // 兜底不再写死中文(2026-12-04 en 漏翻收口):name/reason 由调用方本地化后传入,
+  // 这里只对「调用方没传」做协议层兜底 'unknown'(与设备行展示的 r.name || 'unknown' 同口径)。
   let r = await fetch(API_P + '/browserctl-gate/blacklist', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ dev, ip, name: name || '未知', reason: reason || '管理员封禁' }),
+    body: JSON.stringify({ dev, ip, name: name || 'unknown', reason: reason || 'unknown' }),
   }).catch(() => null)
   if (r && r.ok) return r
-  const q = new URLSearchParams({ dev: dev || '', ip: ip || '', name: name || '未知', reason: reason || '管理员封禁' }).toString()
+  const q = new URLSearchParams({ dev: dev || '', ip: ip || '', name: name || 'unknown', reason: reason || 'unknown' }).toString()
   return await fetch(API_P + '/browserctl/api/blacklist-add?' + q, { cache: 'no-store' }).catch(() => null)
 }

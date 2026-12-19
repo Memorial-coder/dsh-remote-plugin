@@ -9,16 +9,18 @@ import { msgIsSeen } from './const.js'
 // 输出保持各处现状观感;相对时间统一「N 分钟前」口径(fmtAgoLong 的「2 小时 5 分钟前」
 // 精确到分钟的形态一并归一,见面板重构计划 B1 批次表)。
 // 入参秒/毫秒自动判别(<1e12 视为秒):原 7 套里闸机时间戳是秒、消息 createdAt 是毫秒。
-export function fmtRelative(ts) {
-  const t = Number(ts) || 0
-  if (!t) return ''
-  const ms = t < 1e12 ? t * 1000 : t
+// i18n(2026-12-04):本层 import 不到 t,跟随 pushKindLabel 的既有模式由调用方传入;
+// 文案走 locale 键 relNow/relMin/relHour/relDay,替换此前写死的中文。
+export function fmtRelative(ts, t) {
+  const num = Number(ts) || 0
+  if (!num) return ''
+  const ms = num < 1e12 ? num * 1000 : num
   const mins = Math.max(0, Math.round((Date.now() - ms) / 60000))
-  if (mins < 1) return '刚刚'
-  if (mins < 60) return mins + ' 分钟前'
+  if (mins < 1) return t('relNow')
+  if (mins < 60) return t('relMin').replace('{n}', mins)
   const hrs = Math.round(mins / 60)
-  if (hrs < 24) return hrs + ' 小时前'
-  return Math.round(hrs / 24) + ' 天前'
+  if (hrs < 24) return t('relHour').replace('{n}', hrs)
+  return t('relDay').replace('{n}', Math.round(hrs / 24))
 }
 // style: 'clock'=MM-DD HH:MM:SS(日志行) / 'date'=MM-DD HH:MM(推送行) /
 //        'short'=今天 HH:MM,今年 MM-DD,更早 YYYY-MM-DD(通知中心行) / 默认=YYYY-MM-DD HH:MM(详情)

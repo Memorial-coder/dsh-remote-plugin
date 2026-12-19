@@ -40,20 +40,28 @@ const webpairGet = async (req, res) => {
   }
 }
 
-const webpairPost = async (req, res) => {
+const webpairPost = async (req, res, url) => {
   if (!isLocalCall(req)) { sendJson(res, 403, DENY_REMOTE); return }
-  let raw = ''
-  try { raw = (await readRawBody(req)).toString('utf8') } catch { raw = '' }
   let body = {}
-  try { body = raw ? JSON.parse(raw) : {} } catch {
-    sendJson(res, 400, { ok: false, error: '请求格式错误' }); return
-  }
-  if (!body || typeof body !== 'object') {
-    sendJson(res, 400, { ok: false, error: '请求格式错误' }); return
-  }
-  const action = String(body.action || '')
+  try {
+    const raw = (await readRawBody(req)).toString('utf8')
+    if (raw) body = JSON.parse(raw)
+  } catch { body = {} }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) body = {}
+  // M3(2026-12-10 测试报告):query 兜底。DSH webServer 历史上会抽干请求体(kb/05 #4,
+  // 曾致「缺少 ip 参数」400);当前宿主 body 可达,但老宿主/异常路径下 body 缺失会让
+  // webpair 动作静默失效。参数不含凭据(action/uid/enabled),query 兜底安全;body 优先。
+  const q = (url && url.searchParams) || null
+  const action = String(body.action || (q && q.get('action')) || '')
   if (!['toggle', 'approve', 'deny', 'revoke'].includes(action)) {
     sendJson(res, 400, { ok: false, error: '未知操作' }); return
+  }
+  if (action === 'toggle') {
+    if (body.enabled === undefined && q && q.get('enabled') !== null) {
+      body.enabled = q.get('enabled') === '1'
+    }
+  } else if (!body.uid && q && q.get('uid')) {
+    body.uid = String(q.get('uid'))
   }
   try {
     const r = await fetch(adminUrl(), {
@@ -70,6 +78,6 @@ const webpairPost = async (req, res) => {
 }
 
 export const ROUTES = {
-  '/browserctl/api/webpair': (req, res) =>
-    (req.method === 'POST' ? webpairPost(req, res) : webpairGet(req, res)),
+  '/browserctl/api/webpair': (req, res, url) =>
+    (req.method === 'POST' ? webpairPost(req, res, url) : webpairGet(req, res)),
 }

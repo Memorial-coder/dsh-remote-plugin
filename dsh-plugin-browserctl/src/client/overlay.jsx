@@ -3,7 +3,7 @@
 // HOOK_OVERRIDE={3:tabId} 逐页签渲染,顺序即契约,绝不可重排)。
 
 import { useState, useEffect, useRef } from 'react'
-import { IS_TEST, lsGet, lsSet, msgIsSeen, API_P, VERSION, ABOUT_LINKS, STAR_ASK_KEY } from './const.js'
+import { IS_TEST, lsGet, lsSet, msgIsSeen, API_P, VERSION, ABOUT_LINKS, LEGAL_LINKS, STAR_ASK_KEY, PANEL_EVT } from './const.js'
 import { useQr, useCountdown, useCtlStatus } from './hooks.js'
 import { Svg } from './icons.jsx'
 import { Button, BaseModal, MODAL_Z_PROMPT, MODAL_STACK } from './ui.jsx'
@@ -15,17 +15,19 @@ import { PairLongSegment } from './cards/app-pair.jsx'
 import { IosGuideCard } from './cards/ios-guide.jsx'
 import { TotpCard } from './cards/totp.jsx'
 import { SessionDaysCard } from './cards/session.jsx'
+import { ComputerNameCard } from './cards/computer-name.jsx'
 import { SigEnforceCard } from './cards/sig-enforce.jsx'
 import { WebpairBody } from './cards/webpair.jsx'
 import { SysinfoCard } from './cards/sysinfo.jsx'
 import { PushCard } from './cards/push.jsx'
 import { UpdateApplyButton } from './cards/update.jsx'
-import { AboutPanel, LegalDialog } from './cards/about.jsx'
+import { AboutPanel } from './cards/about.jsx'
 import { ConfigPanel } from './cards/config.jsx'
-import { LEGAL_TERMS, LEGAL_PRIVACY } from './legal.js'
 import { AccountLoginModal } from './cards/account.jsx'
 import { MsgCenter } from './cards/msg.jsx'
 import { TicketModal } from './cards/ticket.jsx'
+import { FirstRunGuide } from './cards/first-run-guide.jsx'
+import { kindOf } from './fmt.js'
 
 export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   const open = useStore(state => state.open)
@@ -76,12 +78,20 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   const [pairSeg, setPairSeg] = useState('temp')
   // 停止控制两段式 armed 确认(B2 破坏性动作确认补齐):false → 点一次进确认态 → 再点执行
   const [stopConfirm, setStopConfirm] = useState(false)
-  // B2 头部收敛:「设置」弹层三分区(通用配置/关于与更新/协议与隐私)的开关 + 协议文档态
+  // B2 头部收敛:「设置」弹层三分区(通用配置/关于与更新/协议与隐私)的开关
   const [settingsOpen, setSettingsOpen] = useState(false)
-  const [legalDoc, setLegalDoc] = useState(null)
   // 底部「求 star」条是否已关掉(2026-11-29 用户要求):初始态读 localStorage,
   // 关掉即永久隐藏;想让它回来清掉 STAR_ASK_KEY 即可。追加在 hook 链尾,不动 hook#3=tab。
   const [starAskClosed, setStarAskClosed] = useState(() => lsGet(STAR_ASK_KEY) === '1')
+  // A2 首用引导(2026-12-10,防同名仿冒):零配对设备时,扫码卡先给三步引导
+  // (含官方下载码)而不是直接出码;配对成功或点「直接出码」后不再出现。
+  // guideHidden 仅本次会话内生效(不落盘);hasPaired 默认 true=不显示引导,
+  // 数据回来才定;取数失败视为「未知」也不显示——引导是增强,绝不能拦住正常出码。
+  const [guideHidden, setGuideHidden] = useState(false)
+  const [hasPaired, setHasPaired] = useState(true)
+  const [pairedKnown, setPairedKnown] = useState(false)
+  const guideVisible = !guideHidden && pairedKnown && !hasPaired
+    && !(cfgMode === 'official' && !acctMe)
   // 插件有新版本 → 弹提示弹窗(与「未登录提示」同款居中面板,不是横幅)
   // 测试副本不弹:清单版本永远 ≥ 正式版,对测试版弹「更新到正式版」是误导
   const pluginUpdPrompt = !!(pluginUpdatePending && open && !IS_TEST
@@ -98,7 +108,7 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   const bellRef = useRef(null) // 通知中心铃铛锚点:下拉弹层按它实测坐标做 fixed 定位
   // 本次打开面板已自动「重建隧道」次数(防风暴:最多自动一次,其余靠手动按钮)
   const healTriedRef = useRef(0)
-  const { data, error, expiresAt, status, retrying } = useQr(open, reloadToken, uses)
+  const { data, error, expiresAt, status, retrying } = useQr(open, reloadToken, uses, t)
   const left = useCountdown(expiresAt)
   const run = async (label, fn) => {
     if (busy) return
@@ -117,6 +127,21 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
     } catch { setAcctMe(null) }
   }
   useEffect(() => { if (open) loadAcctMe() }, [open, reloadToken])
+  // A2 引导判定数据:/api/totp 的 sessions 里 kind=app 的即已配对手机
+  // (与设备页「已配对的手机」同口径)。挂 reloadToken:刷新/重建隧道后重查。
+  useEffect(() => {
+    let alive = true
+    fetch(API_P + '/browserctl/api/totp', { cache: 'no-store' })
+      .then(r => r.text().then(tx => { try { return JSON.parse(tx) } catch { return null } }))
+      .then(j => {
+        if (!alive) return
+        const sessions = j && Array.isArray(j.sessions) ? j.sessions : []
+        setHasPaired(sessions.filter(s => kindOf(s) === 'app').length > 0)
+        setPairedKnown(true)
+      })
+      .catch(() => { if (alive) setPairedKnown(false) })
+    return () => { alive = false }
+  }, [reloadToken])
   // 通知中心:面板打开即拉一次,之后每 60s 轮询红点(与闸机 2 分钟心跳错开也够用);
   // 关闭下拉时再拉一次——刚在列表里标了已读,徽标要立即归零,不等下一轮询。
   const loadMsgs = async () => {
@@ -302,6 +327,9 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
         await new Promise(r => setTimeout(r, 400))
       }
       if (ready) lastErr = ''
+      // 口径(2026-12-04):本窗口 100s,locale startTimeout/startTimeoutShort 文案里的
+      // 秒数必须与这里一致(曾写「30 秒」与实现脱节,用户照文案等待被误导);45s 的
+      // elevateStartTimeout 是另一条链路(elevateChain),别混改。
       else if (!lastErr) lastErr = t('startTimeout')
     }
     return lastErr
@@ -441,7 +469,7 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [actions, open, aboutOpen, configOpen, accountOpen, loginPrompt, ticketOpen, msgPopOpen, settingsOpen, legalDoc])
+  }, [actions, open, aboutOpen, configOpen, accountOpen, loginPrompt, ticketOpen, msgPopOpen, settingsOpen])
 
   // 心跳保活:面板一打开(任意页签)就每 2 分钟向闸机报一次活动,
   // "在线设备"卡片据此判断谁还在线;关闭面板即停止上报,10 分钟后自动转为历史设备。
@@ -544,6 +572,23 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
     tick()
     return () => { alive = false; stop() }
   }, [open, reloadToken])
+  // 「one handle, one scope」配套:面板 store 属 session scope、按钮 store 属 root scope。
+  // 按钮发出的打开事件必须在这里落到面板自己的 store;只改按钮 store 会让点击看似无效。
+  // 两个 effect 都追加在 hook 链尾,不动 hook#3=tab 契约;监听方只应用不转发,无回环。
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const onPanel = (e) => {
+      if (e && e.detail && e.detail.open === true) actions.open()
+    }
+    window.addEventListener(PANEL_EVT, onPanel)
+    return () => window.removeEventListener(PANEL_EVT, onPanel)
+  }, [actions])
+  // 面板关闭后回播给按钮,同步收起按钮高亮。
+  useEffect(() => {
+    if (open) return
+    if (typeof window === 'undefined') return
+    try { window.dispatchEvent(new CustomEvent(PANEL_EVT, { detail: { open: false } })) } catch (_) {}
+  }, [open])
 
   const gating = !!busy
   // webpair 待同意申请数（分段角标 + 顶部页签计数共用）
@@ -598,7 +643,15 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
           {busy && (
             <span style={{ fontSize: 11.5, color: 'var(--dsw-alias-label-tertiary,#8b8f98)', whiteSpace: 'nowrap', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
               <span className="dshBrowserCtlSpinner" aria-hidden="true" />
-              {busy === 'start' ? t('starting') : busy === 'rebuild' ? t('tunnelRebuilding') : busy === 'stop' ? t('stopping') : t('refresh') + '…'}
+              {/* 忙碌指示映射(2026-12-04 补全):此前只认 start/rebuild/stop,
+                  avfix/elevate/open 都落进「刷新二维码…」的兜底,文案与实际动作对不上 */}
+              {busy === 'start' ? t('starting')
+                : busy === 'rebuild' ? t('tunnelRebuilding')
+                : busy === 'stop' ? t('stopping')
+                : busy === 'avfix' ? t('avFixing')
+                : busy === 'elevate' ? t('elevating')
+                : busy === 'open' ? t('opening')
+                : t('refresh') + '…'}
             </span>
           )}
           <Tooltip label={acctMe ? (acctMe.email || t('configAcctTitle')) : t('aboutAccount')}>
@@ -770,7 +823,26 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
                       </button>
                     ))}
                   </div>
-                  {pairSeg === 'temp' ? (
+                  {/* A1 官方渠道提示(2026-12-10,防同名仿冒):三个分段共用一行,
+                      指向官网下载页;纯 client 半,改完 node build.mjs 后刷新生效 */}
+                  <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'center', gap: 4, flexWrap: 'wrap', margin: '8px 0 0', fontSize: 11, lineHeight: '16px', color: 'var(--dsw-alias-label-tertiary,#8b8f98)' }}>
+                    <span style={{ textAlign: 'center' }}>{t('officialAppNotice')}</span>
+                    <button
+                      type="button"
+                      onClick={() => window.open(ABOUT_LINKS.website + '#download', '_blank', 'noopener')}
+                      style={{
+                        border: 'none', background: 'transparent', padding: 0, cursor: 'pointer',
+                        fontSize: 11, lineHeight: '16px', whiteSpace: 'nowrap', flex: 'none',
+                        color: 'var(--dsw-alias-accent-primary,var(--dshb-accent))', textDecoration: 'underline',
+                      }}
+                    >{t('officialAppDownload')}</button>
+                  </div>
+                  {pairSeg !== 'web' && guideVisible ? (
+                    /* A2:零配对设备先给三步引导(含官方下载码),点按钮或配对成功后出码 */
+                    <div style={{ paddingTop: 12 }}>
+                      <FirstRunGuide t={t} onSkip={() => setGuideHidden(true)} />
+                    </div>
+                  ) : pairSeg === 'temp' ? (
                     data && data.svg && qrLive ? (
                       cfgMode === 'official' && !acctMe ? (
                         <div className="dshBrowserCtlQrBox" style={{ height: 128, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', gap: 10 }}>
@@ -877,7 +949,7 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
                       />
                     </div>
                   )}
-                  {pairSeg === 'temp' && data && qrLive && !(cfgMode === 'official' && !acctMe) && (
+                  {pairSeg === 'temp' && data && qrLive && !guideVisible && !(cfgMode === 'official' && !acctMe) && (
                     <div className="dshBrowserCtlUrlRow">
                       <div className="dshBrowserCtlUrl" title={data.url}>{data.url}</div>
                       <Button variant="ghost" size="sm" onClick={() => {
@@ -1030,6 +1102,7 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
             <>
               <TotpCard t={t} reloadToken={reloadToken} onRefresh={() => setReloadToken(x => x + 1)} disabled={gating} />
               <SessionDaysCard t={t} disabled={gating} />
+              <ComputerNameCard t={t} disabled={gating} />
               <SigEnforceCard t={t} reloadToken={reloadToken} />
               {/* 网页一键配对已整体迁到连接页第三分段（2026-12-03 用户反馈：审批是
                   连接动作，不该藏在安全页）——申请卡随「连接 → 网页配对」走 */}
@@ -1072,9 +1145,9 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
         )}
       </section>
       {/* ---- B2 头部收敛:「设置」三分区(P6)----
-          通用配置=ConfigPanel / 关于与更新=AboutPanel+UpdateApplyButton / 协议与隐私=LegalDialog。
-          ConfigPanel/AboutPanel 属 B3 写域,本批次不内联其内容,先以分区行入口打开既有弹层
-          (嵌套 BaseModal 自动入 MODAL_STACK,Esc 关最上层);协议与隐私行直接接 LegalDialog。 */}
+          通用配置=ConfigPanel / 关于与更新=AboutPanel+UpdateApplyButton / 协议与隐私=外链官网文档页
+          (LEGAL_LINKS,2026-12-16 三端统一,不再内嵌全文)。ConfigPanel/AboutPanel 属 B3 写域,
+          本批次不内联其内容,先以分区行入口打开既有弹层(嵌套 BaseModal 自动入 MODAL_STACK,Esc 关最上层)。 */}
       {settingsOpen && (
         <BaseModal t={t} title={t('settingsTitle')} onClose={() => setSettingsOpen(false)} className="dshBrowserCtlPanelNested">
           <div style={{ display: 'flex', flexDirection: 'column' }}>
@@ -1100,12 +1173,16 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
               </span>
             </div>
             <div style={{ padding: '8px 0 2px', fontSize: 12, fontWeight: 600, color: 'var(--dsw-alias-label-tertiary,#8b8f98)' }}>{t('settingsLegalSec')}</div>
-            {[LEGAL_TERMS, LEGAL_PRIVACY].map(doc => (
-              <button
-                key={doc.title}
-                type="button"
-                onClick={() => setLegalDoc(doc)}
-                style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', boxSizing: 'border-box', padding: '10px 0', border: 'none', borderTop: '1px solid var(--dsw-alias-border-l1,rgba(255,255,255,0.05))', background: 'transparent', color: 'inherit', fontSize: 13, fontWeight: 500, cursor: 'pointer', textAlign: 'left' }}
+            {[
+              { key: 'terms', title: t('legalTerms'), href: LEGAL_LINKS.terms },
+              { key: 'privacy', title: t('legalPrivacy'), href: LEGAL_LINKS.privacy },
+            ].map(doc => (
+              <a
+                key={doc.key}
+                href={doc.href}
+                target="_blank"
+                rel="noopener noreferrer"
+                style={{ display: 'flex', alignItems: 'center', gap: 8, width: '100%', boxSizing: 'border-box', padding: '10px 0', borderTop: '1px solid var(--dsw-alias-border-l1,rgba(255,255,255,0.05))', color: 'inherit', textDecoration: 'none', fontSize: 13, fontWeight: 500, textAlign: 'left' }}
               >
                 <span style={{ flex: 1 }}>{doc.title}</span>
                 <span aria-hidden="true" style={{ color: 'var(--dsw-alias-label-tertiary,#8b8f98)', display: 'inline-flex' }}>
@@ -1113,10 +1190,9 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
                     <path d="M4.5 2.5 8 6l-3.5 3.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
                   </svg>
                 </span>
-              </button>
+              </a>
             ))}
           </div>
-          {legalDoc && <LegalDialog t={t} doc={legalDoc} onClose={() => setLegalDoc(null)} />}
         </BaseModal>
       )}
       {aboutOpen && <AboutPanel t={t} onClose={() => setAboutOpen(false)} initialResult={updateInfo} onDismissUpdate={dismissPluginUpdate} onCheckResult={setUpdateInfo} />}

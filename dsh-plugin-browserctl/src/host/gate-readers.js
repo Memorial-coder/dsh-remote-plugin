@@ -152,11 +152,16 @@ function diagRedact(input) {
   // Bearer xxx(必须早于通用 KV,否则会把整行吞掉)
   s = s.replace(/(Bearer\s+)[A-Za-z0-9._~+/=-]{8,}/gi, '$1***')
   // 敏感键值:token=xxx / password: xxx / sig=xxx ...
-  s = s.replace(/\b(token|secret|password|passwd|pwd|sig|signature|apikey|api_key|access_key|auth_key|privkey)\s*([=:])\s*("[^"]*"|'[^']*'|[^\s,;&"'}]+)/gi, '$1$2***')
-  // 引导/管理令牌查询参数:?k=... / ?at=...（browserctl_start.log 里的 dsh-auth 引导链接）
-  s = s.replace(/([?&])(k|at)=[^&\s"'<>]+/gi, '$1$2=***')
+  // R-4：复合键 + JSON 引号键（"access_token":"v"）同口径。
+  s = s.replace(/\b(token|access_token|refresh_token|secret|password|passwd|pwd|sig|signature|apikey|api_key|key|code|session|frp_token|server_token|access_key|auth_key|privkey)\b("?|'?)\s*([=:])\s*("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'|[^\s&,;"'}]{3,})/gi, '$1$2$3"***"')
+  // 引导/管理令牌、长期配对 grant、WS 短票、Cookie 会话键。
+  s = s.replace(/(?:^|[?&;])(k|at|g|ticket|cookie|sessid)=[^&\s;"'<>]+/gim, '$1$2=***')
   // Cookie / Authorization 头(日志行常带时间戳/模块前缀,所以不能按行首锚定)
-  s = s.replace(/(^|[\s\[])(cookie|set-cookie|authorization)[ \t]*:[ \t]*[^\r\n]+/gim, '$1$2: ***')
+  s = s.replace(/(^|[\s\[])(cookie|set-cookie|authorization|x-bc-admin|x-api-key)[ \t]*:[ \t]*[^\r\n]+/gim, '$1$2: ***')
+  // sshpass 命令行密码（不能被后面的第二词掩盖）
+  s = s.replace(/\b(sshpass\s+-p\s+)(\S+)/gi, '$1***')
+  // 裸 base32 TOTP seed（不依赖 key= 前缀）
+  s = s.replace(/\b[A-Z2-7]{32}={0,6}\b/g, '***')
   // 长十六进制串 / 长 base64url 串(会话令牌、签名片段)
   s = s.replace(/\b[0-9a-f]{32,}\b/gi, '***')
   s = s.replace(/\b[A-Za-z0-9_-]{40,}\b/g, '***')
@@ -166,12 +171,15 @@ function diagRedact(input) {
   // 邮箱:保留域名,本地部分打码
   s = s.replace(/\b[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})\b/g, '***@$1')
   // IPv4:保留前两段(回环/未指定不做处理);前后向断言避免把版本号当 IP
-  s = s.replace(/(?<![\w./-])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\w.])/g, (m, a, b, c, d) => {
+  s = s.replace(/(?<![\w./-])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?![\w/-])/g, (m, a, b, c, d) => {
     const n = [a, b, c, d].map(Number)
     if (n.some(x => x > 255)) return m
     if (m === '127.0.0.1' || m === '0.0.0.0' || m === '255.255.255.255') return m
     return a + '.' + b + '.x.x'
   })
+  // 文件名里的 IPv4（dump-203.0.113.5.txt）：允许 '-' 前缀，但要求后面是扩展名，
+  // 避免把 UA 的 Chrome/157.0.0.0 误当隐私地址打码。
+  s = s.replace(/(?<![\w/])(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?=\.[A-Za-z0-9]{1,8}\b)/g, (m, a, b) => a + '.' + b + '.x.x')
   return s
 }
 

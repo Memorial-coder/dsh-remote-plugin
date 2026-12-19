@@ -1,6 +1,8 @@
 // ---------- 共享 hooks + 平台名格式化 ----------
 // useToast(2.2s 行内反馈)/useQr(配对码+隧道自愈轮询)/useCountdown(秒倒数),
 // fmtPlatform(UA→平台名,纯函数)。分层:const → hooks(只向下引用)。
+// i18n(2026-12-04):useQr 的错误串、fmtPlatform 的兜底名需要 t(),由调用方传参
+// (fmt.js pushKindLabel 同款模式,hooks 层不 import locale)。
 import { useState, useEffect, useRef } from 'react'
 import { API_P } from './const.js'
 
@@ -20,7 +22,7 @@ export function useToast(ms) {
   return [toast, setToast]
 }
 
-export function useQr(open, reloadToken, uses) {
+export function useQr(open, reloadToken, uses, t) {
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
   const [expiresAt, setExpiresAt] = useState(0) // >0 表示一次性配对,按秒倒数
@@ -49,7 +51,7 @@ export function useQr(open, reloadToken, uses) {
         const r = await fetch(API_P + '/browserctl/api/pair?uses=' + usesRef.current, { method: 'POST', cache: 'no-store' })
         const tx = await r.text()
         let j
-        try { j = JSON.parse(tx) } catch { return { ok: false, retryable: false, error: '路由未加载(HTTP ' + r.status + ');请重启 DSH 后重试' } }
+        try { j = JSON.parse(tx) } catch { return { ok: false, retryable: false, error: t('pairRouteGone').replace('{code}', r.status) } }
         if (!alive) return { ok: false, retryable: false }
         if (j.error) {
           // 带 tunnel 字段 = 被隧道门禁拦下:只有 pending(闸机正在自愈/启动中)才值得
@@ -68,7 +70,7 @@ export function useQr(open, reloadToken, uses) {
           const r2 = await fetch(API_P + '/browserctl/api/qr', { cache: 'no-store' })
           const tx2 = await r2.text()
           let j2
-          try { j2 = JSON.parse(tx2) } catch { return { ok: false, retryable: false, error: '路由未加载(HTTP ' + r2.status + ');请重启 DSH 后重试' } }
+          try { j2 = JSON.parse(tx2) } catch { return { ok: false, retryable: false, error: t('pairRouteGone').replace('{code}', r2.status) } }
           if (!alive) return { ok: false, retryable: false }
           if (j2.error) {
             return { ok: false, retryable: !!(j2.tunnel && j2.tunnel.ok === false && j2.tunnel.pending !== false), error: j2.error }
@@ -90,9 +92,14 @@ export function useQr(open, reloadToken, uses) {
       // 清掉旧二维码,让"开始控制"按钮出现,避免停止后只剩"停止控制"卡死
       setData(null)
       setError(res.error || null)
-      if (!res.retryable || tries >= MAX_TRIES) {
+      // lease_lost 重建(stop→claim 新端口→start)最长约 2 分钟,普通瞬时自愈 45s 够;
+      // 错误文案命中「服务端已回收/密钥失效」时放宽到 150s,避免重建还在跑就把
+      // 「开始控制」按钮甩给用户(2026-12-19)。
+      const longHeal = !!(res.error && /服务端已回收|密钥失效/.test(res.error))
+      if (!res.retryable || tries >= (longHeal ? 100 : MAX_TRIES)) {
         if (res.retryable) {
-          setError((res.error || '') + '\n隧道仍在自愈中,等待超时;可再点一次「开始控制」重试。')
+          // 自愈超时文案走 locale 键(2026-12-04 en 漏翻收口;原为写死中文)
+          setError((res.error || '') + '\n' + t('pairHealTimeout'))
         }
         setRetrying(false)
         return
@@ -176,7 +183,7 @@ export function useCtlStatus(open, reloadToken) {
   return ctl
 }
 
-export function fmtPlatform(ua) {
+export function fmtPlatform(ua, t) {
   const u = (ua || '').toLowerCase()
   if (!u) return 'unknown'
   if (/iphone|ipad|ios/.test(u)) return 'iOS'
@@ -184,6 +191,7 @@ export function fmtPlatform(ua) {
   if (/windows|win64|win32/.test(u)) return 'Windows'
   if (/macintosh|mac os/.test(u)) return 'macOS'
   if (/linux/.test(u)) return 'Linux'
-  if (/curl|wget|python|httpclient|okhttp/.test(u)) return '脚本/API'
-  return '浏览器'
+  // 兜底两档是展示文案(en 漏翻收口,2026-12-04):跟随 pushKindLabel(t, kind) 模式由调用方传 t
+  if (/curl|wget|python|httpclient|okhttp/.test(u)) return t('platScript')
+  return t('platBrowser')
 }

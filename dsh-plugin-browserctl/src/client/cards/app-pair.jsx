@@ -6,7 +6,7 @@
 // 只轮询当前激活段;临时码段由 useQr 自己的 1.5s 轮询负责(跨 tab 常跑红线)。
 // 两个 grant 的轮询保持各自独立请求——host 无聚合端点,不许合并成一次。
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { API_P } from '../const.js'
 import { useToast } from '../hooks.js'
 import { Button } from '../ui.jsx'
@@ -15,8 +15,14 @@ export function PairLongSegment({ t, reloadToken }) {
   const [data, setData] = useState(null)
   const [loading, setLoading] = useState(false)
   const [copied, setCopied] = useToast(1600)   // B1 useToast
+  // M5(2026-12-10 测试报告):防重入。慢网下轮询周期(1.5s)短于响应耗时,旧实现
+  // 同一秒可连发多个 /api/pair-long,铸造多个 7 天 grant(孤儿 grant 堆积)。
+  // state 跨 render 会读到闭包旧值,防重入判据必须放 ref。
+  const loadingRef = useRef(false)
 
   async function load() {
+    if (loadingRef.current) return
+    loadingRef.current = true
     setLoading(true)
     try {
       const r = await fetch(API_P + '/browserctl/api/pair-long', { cache: 'no-store' })
@@ -33,6 +39,7 @@ export function PairLongSegment({ t, reloadToken }) {
     } catch (e) {
       setData({ error: String((e && e.message) || e) })
     } finally {
+      loadingRef.current = false
       setLoading(false)
     }
   }
@@ -47,7 +54,7 @@ export function PairLongSegment({ t, reloadToken }) {
         const j = await r.json()
         if (!alive || !j || !j.ok) return
         const remaining = j.exists ? (j.remaining | 0) : 0
-        if (remaining <= 0) load()
+        if (remaining <= 0 && !loadingRef.current) load()
       } catch {}
     }
     tick()
