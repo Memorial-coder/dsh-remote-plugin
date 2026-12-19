@@ -3,7 +3,7 @@
  * 逐字节纯搬运):ensure / status / stop / elevate / qr / link。
  * handler 签名 (req, res, url):url 由主 handler 解析后传入(原 if 链共享同一 url)。
  */
-import { OFFICIAL_API_BASE, adminHeaders, LOCAL_ONLY_DENY } from '../const.js'
+import { OFFICIAL_API_BASE, adminHeaders, LOCAL_ONLY_DENY, VERSION } from '../const.js'
 import { tunnelState } from '../tunnel-state.js'
 import { readSecrets, readState } from '../state-io.js'
 import { buildTunnel, gatePort, portOpen, runBrowserctl, tunnelGuard, tunnelReady } from '../tunnel.js'
@@ -51,6 +51,8 @@ const status = async (req, res, url) => {
           sendJson(res, 200, { forwarder: fwd, link: secretLink(),
                                startError: fwd ? '' : tunnelState.lastEnsureError,
                                dsh: { pinned: !!dsh.pinned, port: dsh.port, origin: dsh.origin },
+                               // 重启门(kb/34.7):host 半自报内存版本,client 侧比对判错配
+                               host: { version: VERSION },
                                tunnel: {
                                  ok: ready.ok,
                                  error: ready.ok ? '' : String(ready.error || ''),

@@ -167,10 +167,13 @@ export function useCtlStatus(open, reloadToken) {
             tunnelOk: !(j.tunnel && j.tunnel.ok === false),
             tunnelPending: !!(j.tunnel && j.tunnel.pending),
             tunnelError: (j.tunnel && j.tunnel.error) || '',
+            // 重启门(kb/34.7):host 半自 1.1.21 起上报自己的内存版本
+            hostVersion: String((j.host && j.host.version) || ''),
           }
           // 值没变就不换引用,避免每 5s 一次无意义重渲染
           setCtl(prev => (prev && prev.forwarder === next.forwarder && prev.tunnelOk === next.tunnelOk
-            && prev.tunnelPending === next.tunnelPending && prev.tunnelError === next.tunnelError) ? prev : next)
+            && prev.tunnelPending === next.tunnelPending && prev.tunnelError === next.tunnelError
+            && prev.hostVersion === next.hostVersion) ? prev : next)
         }
       } catch {
         // /api/status 本身不可达 = DSH 宿主接口忙/重启中:保留上一拍,下一轮再纠正

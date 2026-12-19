@@ -4624,7 +4624,7 @@ function adminHeaders() {
   }
   return {};
 }
-var VERSION = true ? "1.1.21" : "dev";
+var VERSION = true ? "1.1.22" : "dev";
 var OFFICIAL_API_BASE = "https://remote.ymzcc.com/dsh-remote";
 var OAUTH_CLIENT_ID = "dsh-plugin-desktop";
 var PLUGIN_VERSION_API = OFFICIAL_API_BASE + "/api/plugin/version";
@@ -6057,6 +6057,8 @@ var status = async (req, res, url) => {
     link: secretLink(),
     startError: fwd ? "" : tunnelState.lastEnsureError,
     dsh: { pinned: !!dsh.pinned, port: dsh.port, origin: dsh.origin },
+    // 重启门(kb/34.7):host 半自报内存版本,client 侧比对判错配
+    host: { version: VERSION },
     tunnel: {
       ok: ready.ok,
       error: ready.ok ? "" : String(ready.error || ""),

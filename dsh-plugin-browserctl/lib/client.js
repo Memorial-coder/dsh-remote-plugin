@@ -2126,7 +2126,7 @@ var NS = "browserctl";
 var IS_TEST = /-test$/.test(NS);
 var PANEL_EVT = "bc:panel:" + NS;
 var STYLE_ID = NS + "/styles";
-var VERSION = true ? "1.1.21" : "dev";
+var VERSION = true ? "1.1.22" : "dev";
 var ABOUT_LINKS = {
   website: "https://remote.ymzcc.com/dsh-remote/",
   github: "https://github.com/Memorial-coder/dsh-remote-plugin",
@@ -2199,6 +2199,24 @@ function apiPrefix() {
   return "";
 }
 var API_P = apiPrefix();
+function cmpVer3(a, b) {
+  const pa = String(a).split(".");
+  const pb = String(b).split(".");
+  for (let i = 0; i < 3; i++) {
+    const x = parseInt(pa[i], 10) || 0;
+    const y = parseInt(pb[i], 10) || 0;
+    if (x !== y) return x < y ? -1 : 1;
+  }
+  return 0;
+}
+var HOST_VERSION_FIELD_SINCE = "1.1.22";
+function hostVersionMismatch(clientVersion, hostVersion) {
+  const c = String(clientVersion || "");
+  if (!c || c === "dev") return false;
+  const h = String(hostVersion || "");
+  if (!h) return cmpVer3(c, HOST_VERSION_FIELD_SINCE) >= 0;
+  return c !== h;
+}
 
 // src/client/styles.js
 var css = `
@@ -4659,9 +4677,11 @@ function useCtlStatus(open, reloadToken) {
             forwarder: !!j.forwarder,
             tunnelOk: !(j.tunnel && j.tunnel.ok === false),
             tunnelPending: !!(j.tunnel && j.tunnel.pending),
-            tunnelError: j.tunnel && j.tunnel.error || ""
+            tunnelError: j.tunnel && j.tunnel.error || "",
+            // 重启门(kb/34.7):host 半自 1.1.21 起上报自己的内存版本
+            hostVersion: String(j.host && j.host.version || "")
           };
-          setCtl((prev) => prev && prev.forwarder === next.forwarder && prev.tunnelOk === next.tunnelOk && prev.tunnelPending === next.tunnelPending && prev.tunnelError === next.tunnelError ? prev : next);
+          setCtl((prev) => prev && prev.forwarder === next.forwarder && prev.tunnelOk === next.tunnelOk && prev.tunnelPending === next.tunnelPending && prev.tunnelError === next.tunnelError && prev.hostVersion === next.hostVersion ? prev : next);
         }
       } catch {
       }
@@ -8390,6 +8410,18 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
     { id: "log", icon: "clip", label: t("tabLog") }
   ];
   if (!open) return null;
+  if (ctl && hostVersionMismatch(VERSION, ctl.hostVersion)) {
+    const hv = ctl.hostVersion ? "v" + ctl.hostVersion : t("restartGateHostOld");
+    return /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "dshBrowserCtlOverlay", role: "dialog", "aria-modal": "true", "aria-label": t("tab"), children: [
+      /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("button", { className: "dshBrowserCtlOverlayMask", type: "button", "aria-label": t("close"), onClick: () => actions.close() }),
+      /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("section", { className: "dshBrowserCtlPanel", style: { maxWidth: 430 }, children: /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { style: { padding: "22px 18px 20px", textAlign: "center" }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { style: { margin: "0 0 8px", fontSize: 15, fontWeight: 600 }, children: t("restartGateTitle") }),
+        /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { style: { margin: "0 0 6px", fontSize: 12.5, lineHeight: "19px", color: "var(--dsw-alias-label-secondary,#a0a4ad)" }, children: t("restartGateBody").replace("{cv}", VERSION).replace("{hv}", hv) }),
+        /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { style: { margin: "0 0 16px", fontSize: 11, color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("restartGateHint") }),
+        /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "primary", size: "sm", onClick: () => setReloadToken((x) => x + 1), children: t("restartGateRecheck") })
+      ] }) })
+    ] });
+  }
   return /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "dshBrowserCtlOverlay", role: "dialog", "aria-modal": "true", "aria-label": t("tab"), children: [
     /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("button", { className: "dshBrowserCtlOverlayMask", type: "button", "aria-label": t("close"), onClick: () => actions.close() }),
     /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("section", { ref: panel, className: "dshBrowserCtlPanel", children: [
@@ -9563,6 +9595,11 @@ var zh_default = {
     updateImportBtn: "\u5BFC\u5165\u66F4\u65B0\u5305",
     updateImportDone: "\u5DF2\u5BFC\u5165 v{v}\uFF0C\u91CD\u542F DSH \u540E\u751F\u6548",
     updateImportLabel: "\u65E0\u6CD5\u5728\u7EBF\u66F4\u65B0\uFF1F\u53EF\u5BFC\u5165\u5DF2\u4E0B\u8F7D\u7684\u63D2\u4EF6\u5305",
+    restartGateTitle: "\u66F4\u65B0\u5DF2\u5199\u5165\uFF0C\u91CD\u542F\u751F\u6548",
+    restartGateBody: "\u63D2\u4EF6\u6587\u4EF6\u5DF2\u66F4\u65B0\u5230 v{cv}\uFF0C\u4F46\u6B63\u5728\u8FD0\u884C\u7684\u540E\u53F0\u8FD8\u662F {hv}\u3002\u91CD\u542F DeepSeek \u540E\u81EA\u52A8\u751F\u6548\uFF0C\u65E0\u9700\u91CD\u65B0\u5B89\u88C5\u3002",
+    restartGateHostOld: "\u8F83\u65E9\u7248\u672C\uFF08\u672A\u4E0A\u62A5\u7248\u672C\u53F7\uFF09",
+    restartGateHint: "\u66F4\u65B0\u671F\u95F4\u96A7\u9053\u5DF2\u6309\u8BBE\u8BA1\u6682\u505C\uFF0C\u91CD\u542F\u540E\u81EA\u52A8\u91CD\u5EFA\uFF0C\u65E0\u9700\u624B\u52A8\u64CD\u4F5C\u3002",
+    restartGateRecheck: "\u6211\u5DF2\u91CD\u542F\uFF0C\u91CD\u65B0\u68C0\u67E5",
     updateImportNotZip: "\u6240\u9009\u6587\u4EF6\u4E0D\u662F .zip \u5B89\u88C5\u5305",
     updateImportTip: "\u9009\u62E9\u4ECE\u5B98\u7F51\u6216 GitHub \u4E0B\u8F7D\u7684 dsh-remote-plugin-x.y.z.zip\uFF0C\u81EA\u52A8\u6821\u9A8C\u7248\u672C\u4E0E\u5173\u952E\u6587\u4EF6\u540E\u8986\u76D6\u5B89\u88C5\uFF08\u4F1A\u5148\u505C\u96A7\u9053\uFF09\uFF0C\u91CD\u542F DSH \u751F\u6548\uFF1B\u89E3\u538B\u76EE\u5F55\u4E0E npm/GitHub \u5B89\u88C5\u90FD\u53EF\u7528",
     updateImportTooBig: "\u6587\u4EF6\u8D85\u8FC7 64MB\uFF0C\u4E0D\u662F\u6709\u6548\u7684\u63D2\u4EF6\u5305",
@@ -10042,6 +10079,11 @@ var en_default = {
     updateImportBtn: "Import package",
     updateImportDone: "Imported v{v}; restart DSH to apply",
     updateImportLabel: "Can't update online? Import a downloaded plugin package",
+    restartGateTitle: "Update written \u2014 restart to apply",
+    restartGateBody: "Plugin files were updated to v{cv}, but the running host half is still {hv}. Restart DeepSeek to apply \u2014 no reinstall needed.",
+    restartGateHostOld: "an older version (version not reported)",
+    restartGateHint: "The tunnel is paused by design during updates and rebuilds automatically after restart.",
+    restartGateRecheck: "I restarted \u2014 re-check",
     updateImportNotZip: "The selected file is not a .zip package",
     updateImportTip: "Pick the dsh-remote-plugin-x.y.z.zip downloaded from the website or GitHub; it is verified (version and key files) and installed automatically (the tunnel stops first), then restart DSH. Works for both extracted-folder and npm/GitHub installs",
     updateImportTooBig: "File exceeds 64MB; not a valid plugin package",

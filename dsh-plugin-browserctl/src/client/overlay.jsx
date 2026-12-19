@@ -3,7 +3,7 @@
 // HOOK_OVERRIDE={3:tabId} 逐页签渲染,顺序即契约,绝不可重排)。
 
 import { useState, useEffect, useRef } from 'react'
-import { IS_TEST, lsGet, lsSet, msgIsSeen, API_P, VERSION, ABOUT_LINKS, LEGAL_LINKS, STAR_ASK_KEY, PANEL_EVT } from './const.js'
+import { IS_TEST, lsGet, lsSet, msgIsSeen, API_P, VERSION, ABOUT_LINKS, LEGAL_LINKS, STAR_ASK_KEY, PANEL_EVT, hostVersionMismatch } from './const.js'
 import { useQr, useCountdown, useCtlStatus } from './hooks.js'
 import { Svg } from './icons.jsx'
 import { Button, BaseModal, MODAL_Z_PROMPT, MODAL_STACK } from './ui.jsx'
@@ -631,6 +631,32 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
     { id: 'log', icon: 'clip', label: t('tabLog') },
   ]
   if (!open) return null
+  // 重启门(kb/34.7):status 已返回且 host 半内存版本与 client bundle 不一致才拦。
+  // ctl=null(status 未返回/不可达)绝不判门,防止正常开面板闪一下;重启后版本追平,
+  // 门自动消失。整面板降级、不挂任何业务卡——错配期新 client 调旧 host 的新路由
+  // 全是 404 unknown route,卡片数据形状对不上会直接崩(1.1.20 发版日实测)。
+  if (ctl && hostVersionMismatch(VERSION, ctl.hostVersion)) {
+    const hv = ctl.hostVersion ? ('v' + ctl.hostVersion) : t('restartGateHostOld')
+    return (
+      <div className="dshBrowserCtlOverlay" role="dialog" aria-modal="true" aria-label={t('tab')}>
+        <button className="dshBrowserCtlOverlayMask" type="button" aria-label={t('close')} onClick={() => actions.close()} />
+        <section className="dshBrowserCtlPanel" style={{ maxWidth: 430 }}>
+          <div style={{ padding: '22px 18px 20px', textAlign: 'center' }}>
+            <p style={{ margin: '0 0 8px', fontSize: 15, fontWeight: 600 }}>{t('restartGateTitle')}</p>
+            <p style={{ margin: '0 0 6px', fontSize: 12.5, lineHeight: '19px', color: 'var(--dsw-alias-label-secondary,#a0a4ad)' }}>
+              {t('restartGateBody').replace('{cv}', VERSION).replace('{hv}', hv)}
+            </p>
+            <p style={{ margin: '0 0 16px', fontSize: 11, color: 'var(--dsw-alias-label-tertiary,#8b8f98)' }}>
+              {t('restartGateHint')}
+            </p>
+            <Button variant="primary" size="sm" onClick={() => setReloadToken(x => x + 1)}>
+              {t('restartGateRecheck')}
+            </Button>
+          </div>
+        </section>
+      </div>
+    )
+  }
   return (
     <div className="dshBrowserCtlOverlay" role="dialog" aria-modal="true" aria-label={t('tab')}>
       <button className="dshBrowserCtlOverlayMask" type="button" aria-label={t('close')} onClick={() => actions.close()} />
