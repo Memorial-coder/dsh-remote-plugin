@@ -908,7 +908,15 @@ def load_secret():
             "未找到 DSH 凭据文件: %s\n"
             "(插件宿主注入的 BC_DSH_CRED 指向了不存在的文件;多 DSH 机器请确认"
             "本 app 数据目录里的 .credentials.yaml 存在)" % CRED)
-    m = re.search(r"client-connection/browser-session:\s*\n\s*kind: grant[\s\S]*?secret:\s*(\S+)", text)
+    # 2026-12-19:DSH 0.3(独立版实测 0.3.0-rc.4)把凭据条目改成了 flow 风格——
+    # browser-session: 后跟 `{`、kind/payload 各占一行缩进加深,旧正则要求
+    # "换行后紧跟 kind: grant"从此永不命中,闸机一重新铸 cookie 就 SystemExit
+    # 「未找到 browser-session 密钥」(GUI 重启轮换签名密钥后,状态里的代持
+    # cookie 全灭,面板恒 401 登录页,自愈链又被这里卡死,双雷)。改双正则:
+    # 旧布局优先(老 DSH 逐字节兼容),失配再用宽松窗(新布局,窗口内第一个
+    # secret 即 payload 内层密钥,长度校验兜底防误吞)。
+    m = (re.search(r"client-connection/browser-session:\s*\n\s*kind: grant[\s\S]*?secret:\s*(\S+)", text)
+         or re.search(r"client-connection/browser-session:[\s\S]{0,400}?secret:\s*(\S+)", text))
     if not m:
         raise SystemExit("未在 %s 找到 browser-session 密钥" % CRED)
     key = b64url_decode(m.group(1))
@@ -1187,11 +1195,18 @@ PWA_MANIFEST = """{
   ]
 }"""
 
-# ---- 移动端工具条：注入面板根 HTML 的悬浮条(返回 / 全屏 / 视口宽度) ----
+# ---- 移动端工具条：注入面板根 HTML 的悬浮条(返回 / 全屏 / 视口宽度 / 清缓存刷新 / 工单) ----
 # 背景：手机浏览器(尤其"添加到主屏幕"的 standalone 模式)里打开面板后,
 # ①没有浏览器后退键可用(无法返回官网/上一页) ②没有全屏入口 ③没有 App 那样的
-# 视口宽度调节。电脑版有浏览器工具栏,三个问题都不存在,所以本工具条只在触屏
-# 设备(any-pointer: coarse)显示,桌面版零改动。
+# 视口宽度调节 ④页面显示异常时没有"清缓存重来"的入口(standalone 连刷新按钮都
+# 没有) ⑤出问题时没有顺手的上传工单入口。电脑版有浏览器工具栏,这些都不是
+# 问题,所以本工具条只在触屏设备(any-pointer: coarse)显示,桌面版零改动。
+# 「清除缓存并刷新」语义对齐 App 的「清缓存并重连」(2026-11-09):清 Cache
+# Storage + 主文档绕 HTTP 缓存重取一遍后整页 reload;**绝不动** Cookie(bc-gate
+# 登录)、localStorage(视口设置等)、IndexedDB(SW 设备签名密钥)和 Service Worker
+# 本身——PWA SW 是设备签名代理,注销它反而会把好好的登录搞成 401 重装死循环。
+# 「上传工单」= 新开官网个人中心工单页(app.html#tickets),与桌面插件「工单反馈」
+# 同一去向;未登录由官网登录页接住(?next=),登录后直达工单页。
 # 视口宽度用「− / 数值 / +」加减步进器在 400–3200px 间调节(每按一次 ±20px,
 # App 同款交互;点中间数字可直接手输任意值,长按数值恢复自适应——不放"自适应"
 # 按钮,那个位置挨着加减号,最容易误触)。
@@ -1757,6 +1772,8 @@ var I_BACK='<svg viewBox="0 0 24 24"><path d="M19 12H5"/><path d="M11 6l-6 6 6 6
 var I_FS='<svg viewBox="0 0 24 24"><path d="M4 9V5h4"/><path d="M15 4h5v5"/><path d="M20 15v5h-5"/><path d="M9 20H4v-5"/></svg>';
 var I_VP='<svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="12" rx="2"/><path d="M9 21h6"/></svg>';
 var I_ROT='<svg viewBox="0 0 24 24"><path d="M20.5 12a8.5 8.5 0 1 1-2.6-6.1"/><path d="M20.5 3.5v4.5H16"/></svg>';
+var I_CACHE='<svg viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M9 6V4a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v2"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>';
+var I_TICKET='<svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/></svg>';
 
 var root=document.createElement('div'); root.id='dsh-mb-bar';
 var card=document.createElement('div'); card.className='card';
@@ -1808,6 +1825,32 @@ function syncFs(){
 }
 document.addEventListener('fullscreenchange',syncFs);
 document.addEventListener('webkitfullscreenchange',syncFs);
+
+// 「清除缓存并刷新」:对齐 App 端同款操作——只清缓存,不动登录/设置/设备密钥。
+// Cache Storage 平时是空的(SW 纯透传不写缓存),清它只为兜底第三方代码的写入;
+// fetch(cache:'reload') 让浏览器把主文档的 HTTP 缓存条目换成网络新鲜版,再 reload。
+var cacheRow=row(I_CACHE,'清除缓存并刷新',function(){
+  toast('正在清除缓存并刷新…');
+  var done=false;
+  function go(){ if (done) return; done=true; try{ location.reload() }catch(e){} }
+  try{
+    if (window.caches && caches.keys){
+      caches.keys().then(function(ks){
+        return Promise.all(ks.map(function(k){ return caches.delete(k) }));
+      }).catch(function(){}).then(go);
+    }
+  }catch(e){}
+  try{ fetch(location.href,{cache:'reload'}).catch(function(){}).then(go) }catch(e){}
+  setTimeout(go,1200);
+});
+// 「上传工单」:新开官网个人中心工单页(与桌面插件「工单反馈」同一去向)。
+// window.open 被拦截时退化为本页跳转;未登录由官网登录页接住(?next=)。
+var TICKET_URL='https://remote.ymzcc.com/dsh-remote/app.html#tickets';
+var tkRow=row(I_TICKET,'上传工单',function(){
+  var w=null;
+  try{ w=window.open(TICKET_URL,'_blank','noopener') }catch(e){}
+  if (!w){ try{ location.href=TICKET_URL }catch(e2){} }
+});
 
 var vpWrap=document.createElement('div'); vpWrap.className='vp';
 var lbl=document.createElement('div'); lbl.className='lbl'; lbl.textContent='视口宽度（模拟屏幕宽度）';
@@ -1920,6 +1963,8 @@ card.appendChild(row(I_BACK,'返回',goBack));
 card.appendChild(fsRow);
 card.appendChild(row(I_VP,'视口大小',function(){ vpWrap.classList.toggle('open') }));
 card.appendChild(vpWrap);
+card.appendChild(cacheRow);
+card.appendChild(tkRow);
 root.appendChild(card); root.appendChild(fab); root.appendChild(toastEl);
 
 fab.addEventListener('click',function(ev){ ev.stopPropagation(); root.classList.toggle('open') });
@@ -1946,7 +1991,6 @@ new MutationObserver(function(){
 }catch(e){}
 })();"""
 _MOBILE_TOOLBAR_TAG = b'<script>' + _MOBILE_TOOLBAR_JS.encode('utf-8') + b'</script>'
-
 # ---- 主机状态面板(2026-11-16):只注入进 App 远控页(UA 含 DshRemote/) ----
 # 用户要求:远控页原生顶栏的「切换」改成「状态」,点开就是当前电脑的状态面板。
 # 面板代码由闸机下发(以后调面板不用重发 App);数据走页面同源相对路径
