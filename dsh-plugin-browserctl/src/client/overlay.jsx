@@ -649,9 +649,16 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
             <p style={{ margin: '0 0 16px', fontSize: 11, color: 'var(--dsw-alias-label-tertiary,#8b8f98)' }}>
               {t('restartGateHint')}
             </p>
-            <Button variant="primary" size="sm" onClick={() => setReloadToken(x => x + 1)}>
-              {t('restartGateRecheck')}
-            </Button>
+            {/* 稍后再说=关整个面板(下次打开门仍在);不放行错配期面板——
+                新 client 调旧 host 全 404(kb/34.7 安全门),只给一条明示退路(2026-12-19) */}
+            <div style={{ display: 'flex', gap: 8, justifyContent: 'center', alignItems: 'center' }}>
+              <Button variant="ghost" size="sm" onClick={() => actions.close()}>
+                {t('restartGateLater')}
+              </Button>
+              <Button variant="primary" size="sm" onClick={() => setReloadToken(x => x + 1)}>
+                {t('restartGateRecheck')}
+              </Button>
+            </div>
           </div>
         </section>
       </div>

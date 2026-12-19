@@ -441,6 +441,7 @@
     "restartGateBody": "Plugin files were updated to v{cv}, but the running host half is still {hv}. Restart DeepSeek to apply — no reinstall needed.",
     "restartGateHostOld": "an older version (version not reported)",
     "restartGateHint": "The tunnel is paused by design during updates and rebuilds automatically after restart.",
+    "restartGateLater": "Later",
     "restartGateRecheck": "I restarted — re-check",
     "updateImportNotZip": "The selected file is not a .zip package",
     "updateImportTip": "Pick the dsh-remote-plugin-x.y.z.zip downloaded from the website or GitHub; it is verified (version and key files) and installed automatically (the tunnel stops first), then restart DSH. Works for both extracted-folder and npm/GitHub installs",

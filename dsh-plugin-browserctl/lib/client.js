@@ -8418,7 +8418,10 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
         /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { style: { margin: "0 0 8px", fontSize: 15, fontWeight: 600 }, children: t("restartGateTitle") }),
         /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { style: { margin: "0 0 6px", fontSize: 12.5, lineHeight: "19px", color: "var(--dsw-alias-label-secondary,#a0a4ad)" }, children: t("restartGateBody").replace("{cv}", VERSION).replace("{hv}", hv) }),
         /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { style: { margin: "0 0 16px", fontSize: 11, color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("restartGateHint") }),
-        /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "primary", size: "sm", onClick: () => setReloadToken((x) => x + 1), children: t("restartGateRecheck") })
+        /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { style: { display: "flex", gap: 8, justifyContent: "center", alignItems: "center" }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "ghost", size: "sm", onClick: () => actions.close(), children: t("restartGateLater") }),
+          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "primary", size: "sm", onClick: () => setReloadToken((x) => x + 1), children: t("restartGateRecheck") })
+        ] })
       ] }) })
     ] });
   }
@@ -9599,6 +9602,7 @@ var zh_default = {
     restartGateBody: "\u63D2\u4EF6\u6587\u4EF6\u5DF2\u66F4\u65B0\u5230 v{cv}\uFF0C\u4F46\u6B63\u5728\u8FD0\u884C\u7684\u540E\u53F0\u8FD8\u662F {hv}\u3002\u91CD\u542F DeepSeek \u540E\u81EA\u52A8\u751F\u6548\uFF0C\u65E0\u9700\u91CD\u65B0\u5B89\u88C5\u3002",
     restartGateHostOld: "\u8F83\u65E9\u7248\u672C\uFF08\u672A\u4E0A\u62A5\u7248\u672C\u53F7\uFF09",
     restartGateHint: "\u66F4\u65B0\u671F\u95F4\u96A7\u9053\u5DF2\u6309\u8BBE\u8BA1\u6682\u505C\uFF0C\u91CD\u542F\u540E\u81EA\u52A8\u91CD\u5EFA\uFF0C\u65E0\u9700\u624B\u52A8\u64CD\u4F5C\u3002",
+    restartGateLater: "\u7A0D\u540E\u518D\u8BF4",
     restartGateRecheck: "\u6211\u5DF2\u91CD\u542F\uFF0C\u91CD\u65B0\u68C0\u67E5",
     updateImportNotZip: "\u6240\u9009\u6587\u4EF6\u4E0D\u662F .zip \u5B89\u88C5\u5305",
     updateImportTip: "\u9009\u62E9\u4ECE\u5B98\u7F51\u6216 GitHub \u4E0B\u8F7D\u7684 dsh-remote-plugin-x.y.z.zip\uFF0C\u81EA\u52A8\u6821\u9A8C\u7248\u672C\u4E0E\u5173\u952E\u6587\u4EF6\u540E\u8986\u76D6\u5B89\u88C5\uFF08\u4F1A\u5148\u505C\u96A7\u9053\uFF09\uFF0C\u91CD\u542F DSH \u751F\u6548\uFF1B\u89E3\u538B\u76EE\u5F55\u4E0E npm/GitHub \u5B89\u88C5\u90FD\u53EF\u7528",
@@ -10083,6 +10087,7 @@ var en_default = {
     restartGateBody: "Plugin files were updated to v{cv}, but the running host half is still {hv}. Restart DeepSeek to apply \u2014 no reinstall needed.",
     restartGateHostOld: "an older version (version not reported)",
     restartGateHint: "The tunnel is paused by design during updates and rebuilds automatically after restart.",
+    restartGateLater: "Later",
     restartGateRecheck: "I restarted \u2014 re-check",
     updateImportNotZip: "The selected file is not a .zip package",
     updateImportTip: "Pick the dsh-remote-plugin-x.y.z.zip downloaded from the website or GitHub; it is verified (version and key files) and installed automatically (the tunnel stops first), then restart DSH. Works for both extracted-folder and npm/GitHub installs",
