@@ -18,11 +18,41 @@ import {
   START_LOG_MAX,
   coreNotFoundError,
 } from './const.js'
-import { pidAlive, readSecrets, readState, writeSecrets, writeStateFields } from './state-io.js'
+import { pidAlive, readSecrets, readSecretsForWrite, readState, writeSecrets, writeStateFields } from './state-io.js'
 import { PY_NOT_FOUND, resolvePython } from './elevate.js'
 import { sendJson } from './auth.js'
 import { tunnelState } from './tunnel-state.js'
 import { ensureDshIdentityEnv } from './dsh-identity.js'
+
+// ---- 生命周期超时(2026-12-20 审计 P1-3/P1-4) ------------------------------
+// stop 要等 cmd_stop 完整走完(taskkill 每个进程 15s 上限 + PowerShell CIM 30s 上限 +
+// _ctl_lock 最长 30s),旧代码 8s 就往下走,把「还在清杀」当成「已经停完」。
+// 现在超时即失败(不再写新端口/不 start),同时给足正常清理窗口。
+const DEFAULT_STOP_TIMEOUT_MS = 60 * 1000
+
+/** stop 子进程的等待上限;测试用 BC_STOP_TIMEOUT_MS 缩短(生产不设置)。 */
+function stopTimeoutMs() {
+  const n = Number(process.env.BC_STOP_TIMEOUT_MS)
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : DEFAULT_STOP_TIMEOUT_MS
+}
+
+// ---- 测试注入点 ------------------------------------------------------------
+// 生命周期回归测试需要 mock spawn(不启动真实 browserctl.py)与 Python 解析
+// (测试机可能没装 Python)。生产路径永远用下面两个真实实现;除测试外没有任何
+// 调用方会碰 runtime。
+const runtime = { spawn, resolvePython }
+
+/** 仅供 test/tunnel-stop-regression.mjs 使用:替换 spawn / resolvePython。 */
+function __setTunnelRuntimeForTest(patch) {
+  if (patch && typeof patch.spawn === 'function') runtime.spawn = patch.spawn
+  if (patch && typeof patch.resolvePython === 'function') runtime.resolvePython = patch.resolvePython
+}
+
+/** 仅供测试使用:恢复真实 spawn / resolvePython。 */
+function __resetTunnelRuntimeForTest() {
+  runtime.spawn = spawn
+  runtime.resolvePython = resolvePython
+}
 
 // ---- 隧道就绪门禁 ----------------------------------------------------------
 // 二维码只有在内网转发 + frp 隧道真正连通后才有意义:否则用户扫到的链接打开就是 502
@@ -284,7 +314,7 @@ function runBrowserctl(args) {
   if (!existsSync(script)) {
     return { started: false, error: ROOT ? ('browserctl.py 不存在: ' + script) : coreNotFoundError() }
   }
-  const py = resolvePython()
+  const py = runtime.resolvePython()
   if (py.missing) return { started: false, error: PY_NOT_FOUND }
   const creationflags = process.platform === 'win32'
     ? (0x00000008 | 0x00000200 | 0x01000000 | 0x08000000) // DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB | CREATE_NO_WINDOW
@@ -293,7 +323,7 @@ function runBrowserctl(args) {
   // 不注入 PYTHONUTF8/PYTHONIOENCODING(2026-11-09 已撤):强制 UTF-8 后,闸机父进程
   // 按 UTF-8 解码 tasklist/netstat 等 GBK 输出,_readerthread 直接 UnicodeDecodeError、
   // 输出整段丢失(自愈路径失灵)。日志乱码由 decodeLogBuffer 按行转码兜底,足够且无副作用。
-  const child = spawn(py.cmd, [...py.pre, script, ...args], {
+  const child = runtime.spawn(py.cmd, [...py.pre, script, ...args], {
     cwd: path.dirname(script),
     // 有 fd 就把子进程输出落盘(失败原因可回读);拿不到 fd 才退回忽略
     stdio: fd === null ? 'ignore' : ['ignore', fd, fd],
@@ -309,47 +339,129 @@ function runBrowserctl(args) {
   return { started: true }
 }
 
+/**
+ * 超时兜底:尽量杀掉整棵子进程树。
+ * Windows: taskkill /PID <pid> /T /F(与闸机 cmd_stop 同口径,能带走 fwd/frpc/watchdog);
+ * Unix: detached spawn 让子进程成为进程组组长,对 -pid 发 SIGKILL 结束整组。
+ * 失败时退回单进程 child.kill(),绝不让超时分支直接吞掉。
+ */
+function killProcessTree(child) {
+  const pid = Number(child && child.pid)
+  if (!(pid > 0)) {
+    try { child.kill() } catch {}
+    return
+  }
+  if (process.platform === 'win32') {
+    try {
+      const killer = runtime.spawn('taskkill', ['/PID', String(pid), '/T', '/F'],
+        { stdio: 'ignore', windowsHide: true })
+      if (killer) {
+        killer.on('error', () => {})
+        if (typeof killer.unref === 'function') killer.unref()
+      }
+      return
+    } catch { /* 回退单进程 kill */ }
+  } else {
+    try { process.kill(-pid, 'SIGKILL'); return } catch { /* 回退单进程 kill */ }
+  }
+  try { child.kill() } catch {}
+}
+
+/** stop 失败原因的统一文案(构建错误返回 / API 返回共用)。 */
+function describeRunFailure(r, action) {
+  const what = action || 'browserctl.py stop'
+  if (!r) return what + ' 失败:未知错误'
+  if (r.timedOut) {
+    return what + ' 超时(' + (Number(r.timeoutMs) || 0) + 'ms),已终止进程树;'
+      + '未继续申请端口或启动,请稍后重试'
+  }
+  if (r.error) return what + ' 失败:' + String(r.error)
+  if (r.exitCode !== undefined && r.exitCode !== null) {
+    return what + ' 失败:退出码 ' + r.exitCode
+  }
+  if (r.started === false) return what + ' 失败:未成功启动'
+  return what + ' 失败'
+}
+
 // 异步版 runBrowserctl:等待子进程退出(或超时),不阻塞事件循环。
-// 用于 ensure 里需要「等 stop 真正结束」的步骤——这样 stop 期间事件循环还能
-// 继续发 claim-port / release-port 的网络请求,三段并行压成一段,启动更快。
+// 审计 P1-4:超时也必须返回**可识别失败**(timedOut + error),由调用方决定不能
+// 继续写新端口/start;旧实现只回 {started:false,timedOut:true},buildTunnel 只看
+// error 字段 → 超时后照常 claim/start,旧 stop 的清杀动作会杀掉刚拉起的新进程。
 function runBrowserctlAsync(args, timeoutMs = 8000) {
   return new Promise((resolve) => {
     const script = SCRIPT_PATH
     if (!existsSync(script)) {
-      resolve({ started: false, error: ROOT ? ('browserctl.py 不存在: ' + script) : coreNotFoundError() })
+      resolve({ started: false, ok: false, error: ROOT ? ('browserctl.py 不存在: ' + script) : coreNotFoundError() })
       return
     }
-    const py = resolvePython()
-    if (py.missing) { resolve({ started: false, error: PY_NOT_FOUND }); return }
+    const py = runtime.resolvePython()
+    if (py.missing) { resolve({ started: false, ok: false, error: PY_NOT_FOUND }); return }
     const creationflags = process.platform === 'win32'
       ? (0x00000008 | 0x00000200 | 0x01000000 | 0x08000000)
       : 0
     let done = false
-    const child = spawn(py.cmd, [...py.pre, script, ...args], {
-      cwd: path.dirname(script),
-      // 同 runBrowserctl:不注入 PYTHONUTF8(见其注释,2026-11-09 已撤);探活窗口同注入。
-      stdio: 'ignore',
-      detached: true,
-      creationflags,
-      env: spawnEnv(),
-    })
-    const timer = setTimeout(() => {
+    let timer = null
+    let stdoutTail = ''
+    let stderrTail = ''
+    const finish = (payload) => {
       if (done) return
       done = true
-      try { child.kill() } catch {}
-      resolve({ started: false, timedOut: true })
+      if (timer) clearTimeout(timer)
+      resolve(payload)
+    }
+    let child
+    try {
+      child = runtime.spawn(py.cmd, [...py.pre, script, ...args], {
+        cwd: path.dirname(script),
+        // 同 runBrowserctl:不注入 PYTHONUTF8(见其注释,2026-11-09 已撤);探活窗口同注入。
+        // 捕获输出:stop 抢 _ctl_lock 超时时 cmd_stop 会打印原因,旧实现
+        // stdio:'ignore' 只能给用户看「退出码 1」,面板无从判断是启动尚未结束。
+        stdio: ['ignore', 'pipe', 'pipe'],
+        detached: true,
+        creationflags,
+        env: spawnEnv(),
+      })
+    } catch (e) {
+      finish({ started: false, ok: false, error: String((e && e.message) || e) })
+      return
+    }
+    const collect = (stream, which) => {
+      if (!stream || typeof stream.on !== 'function') return
+      stream.on('data', (chunk) => {
+        const text = String(chunk)
+        if (which === 'out') stdoutTail = (stdoutTail + text).slice(-2000)
+        else stderrTail = (stderrTail + text).slice(-2000)
+      })
+    }
+    collect(child.stdout, 'out')
+    collect(child.stderr, 'err')
+    timer = setTimeout(() => {
+      if (done) return
+      done = true
+      killProcessTree(child)
+      const detail = String(stderrTail || stdoutTail || '').trim().split(/\r?\n/).slice(-4).join(' | ')
+      resolve({
+        started: false,
+        ok: false,
+        timedOut: true,
+        timeoutMs,
+        error: 'browserctl.py ' + String((args && args[0]) || '') + ' 超时(' + timeoutMs + 'ms),'
+          + '已终止进程树' + (detail ? (' — ' + detail) : ''),
+      })
     }, timeoutMs)
-    child.on('exit', () => {
-      if (done) return
-      done = true
-      clearTimeout(timer)
-      resolve({ started: true })
+    child.on('exit', (code, signal) => {
+      // 只有正常退出码 0 才算成功;被信号杀掉/非零退出都明确失败(不再假成功)。
+      const detail = String(stderrTail || stdoutTail || '').trim().split(/\r?\n/).slice(-6).join(' | ')
+      finish({
+        started: true,
+        ok: code === 0,
+        exitCode: code === undefined ? null : code,
+        signal: signal || null,
+        ...(code === 0 ? {} : { error: '退出码 ' + code + (signal ? (' / 信号 ' + signal) : '') + (detail ? (' — ' + detail) : '') }),
+      })
     })
     child.on('error', (e) => {
-      if (done) return
-      done = true
-      clearTimeout(timer)
-      resolve({ started: false, error: String((e && e.message) || e) })
+      finish({ started: false, ok: false, error: String((e && e.message) || e) })
     })
   })
 }
@@ -427,7 +539,7 @@ async function tryReuseLease() {
   // 此时 start 必然报「尚未分配专属端口」,旧逻辑却会白等 100s 才落到 claim-port,
   // 让用户误以为「第一次申请端口特别慢」。没有旧租约就没有复用对象,立即交给
   // buildTunnel 走首次 claim;有端口的老用户仍走原来的复用+公网探针流程。
-  const sec = readSecrets()
+  const sec = readSecretsForWrite()
   if (!(Number(sec.frp_remote_port) > 0)) return null
   const result = runBrowserctl(['start'])
   if (result.started === false) return null
@@ -451,12 +563,26 @@ async function tryReuseLease() {
 
 // 幂等建隧道(/browserctl/api/ensure 路由与「DSH 启动自动建隧道」共用)。
 // 本会话已建过隧道且闸机在跑(3080 通)→ 直接返回,绝不拆正在运行的隧道、绝不换端口。
-// 否则重建:官方模式**先试原端口复用**(租约还在就不换端口)→ 失败才停旧 → 释放旧端口
-// → claim 全新随机端口 → 持久化 → 启动。claim 失败会 throw,由调用方处理。
-async function buildTunnel() {
+// 否则重建:官方模式**先试原端口复用**(租约还在就不换端口)→ 失败才停旧 → **等 stop
+// 真正结束** → claim 全新随机端口 → 持久化 → 启动。claim 失败会 throw,由调用方处理。
+// options.stopTimeoutMs 仅测试用(缩短 stop 等待,不改变生产默认)。
+async function buildTunnel(options = {}) {
   // 核心目录没找到时立刻给明确原因(发布包漏带 browserctl.py / 从仓库根之外启动),
   // 不要走到后面 spawn 才失败。
   if (!ROOT) return { ok: false, started: false, forwarder: false, error: coreNotFoundError() }
+  // 审计 P1-3:stop 的窗口内绝不启动。路由 ensure 会先等 stopRunning;这里是兜底,
+  // 覆盖 selfheal / DSH 启动自动建隧道等绕过路由互斥的调用方。
+  if (tunnelState.stopRunning) {
+    return { ok: false, started: false, forwarder: false,
+             error: '隧道正在停止(/stop 进行中),已取消本次启动;请稍后重试' }
+  }
+  if (tunnelState.repairRunning) {
+    return { ok: false, started: false, forwarder: false,
+             error: '隧道正在就地修复(repair-tunnel 进行中),已取消本次启动;请稍后重试' }
+  }
+  const stopWaitMs = Number(options && options.stopTimeoutMs) > 0
+    ? Number(options.stopTimeoutMs)
+    : stopTimeoutMs()
   const startedAt = Date.now()
   if (tunnelState.sessionTunnel) {
     const fwd = await portOpen(gatePort())
@@ -586,4 +712,4 @@ async function buildTunnel() {
   return { ok: true, ...result, forwarder: true, tunnel: tunnel.tunnel }
 }
 
-export { decodeLogLine, decodeLogBuffer, tunnelReady, tunnelGuard, startLogFd, startLogTail, gatePort, portOpen, waitTunnelReady, tryReuseLease, buildTunnel, runBrowserctl, runBrowserctlAsync }
+export { decodeLogLine, decodeLogBuffer, tunnelReady, tunnelGuard, startLogFd, startLogTail, gatePort, portOpen, waitTunnelReady, tryReuseLease, buildTunnel, runBrowserctl, runBrowserctlAsync, stopTimeoutMs, describeRunFailure, __setTunnelRuntimeForTest, __resetTunnelRuntimeForTest }

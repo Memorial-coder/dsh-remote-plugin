@@ -49,7 +49,11 @@ export function MsgCenter({ t, loggedInHint, onClose, anchorRef }) {
       let z = 1
       try { z = parseFloat(getComputedStyle(document.documentElement).zoom) || 1 } catch (e) {}
       const w = Math.min(340, vw - 16) / z
-      const right = Math.max(8, vw - r.right) / z
+      // 右对齐按铃铛算,但不能让弹层左缘越出视口(390px 窄屏实测会到 -125px)。
+      // 右偏移上限 = 视口右内边距 - 宽度,下限 8。
+      const desiredRight = Math.max(8, vw - r.right) / z
+      const maxRight = Math.max(8, ((vw - 8) / z) - w)
+      const right = Math.min(desiredRight, maxRight)
       const below = (vh - r.bottom - 12) / z // 锚点下方可用高度(本地 px)
       const above = (r.top - 12) / z
       const up = below < 220 && above > below

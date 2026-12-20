@@ -65,9 +65,11 @@ export const css = `
   display: flex;
   align-items: center;
   gap: 10px;
+  flex-wrap: wrap;
+  row-gap: 6px;
 }
 .dshBrowserCtlHeader > div {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
 }
 .dshBrowserCtlHeader h1 {
@@ -90,11 +92,32 @@ export const css = `
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* 触控热区(2026-12-20 审计 P3-2):页头图标按钮的可见高度此前只有 24-29px,
+   低于移动端常用的 40-44px。视觉字号不变,只用 min-height/min-width 扩命中带。 */
+.dshBrowserCtlHeader button {
+  min-height: 36px;
+}
+.dshBrowserCtlHeader button[aria-label] {
+  min-width: 36px;
+}
 /* 手机窄屏:账号按钮只留人像图标(文案进 tooltip/点击弹窗),给右侧图标行腾位。
-   560px 按「内容宽 490 − 账号 138 − 图标行 5×28+间距 60」估算,再窄才收。 */
+    560px 按「内容宽 490 − 账号 138 − 图标行 5×28+间距 60」估算,再窄才收。 */
 @media (max-width: 560px) {
   .dshBrowserCtlHeaderAcct { max-width: none; }
   .dshBrowserCtlHeaderAcctLabel { display: none; }
+  /* 2026-12-20 审计 P2-7:390px 下六个图标按钮把标题挤到约 26px 宽。
+     窄屏改两行:标题区独占整行(可读),动作按钮换到第二行;不隐藏任何入口,
+     GitHub/工单/通知/设置/关闭/账号仍全部可达。 */
+  .dshBrowserCtlHeader > div {
+    flex: 1 1 100%;
+    min-width: 160px;
+  }
+  .dshBrowserCtlHeader h1,
+  .dshBrowserCtlHeader p {
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+  }
 }
 .dshBrowserCtlStatus {
   display: flex;
@@ -168,6 +191,8 @@ export const css = `
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
+  box-sizing: border-box;
+  min-height: 36px;
   transition: background .15s ease, color .15s ease;
 }
 .dshBrowserCtlTab:hover {
@@ -273,6 +298,23 @@ export const css = `
   line-height: 1.5;
   color: var(--dsw-alias-state-warning-primary, var(--dshb-warn));
 }
+/* 动作条失败原因(2026-12-20 P1-7):启动/重建失败后必须常驻一行可读原因,
+   不再只藏在二维码占位框里。独占整行、可换行、不挤压按钮。 */
+.dshBrowserCtlActionErr {
+  flex: 1 0 100%;
+  box-sizing: border-box;
+  padding: 4px 2px 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--dsw-alias-state-error-primary, var(--dshb-danger));
+}
+/* 触控热区(2026-12-20 P3-2):动作条按钮至少 36px 高;粗指针设备提高到 40px。 */
+.dshBrowserCtlActions button {
+  min-height: 36px;
+}
 /* ---------- 底部「求 star」条(2026-11-29 用户要求) ----------
    面板最下方贴底的一条窄提示:文案居中、整行黄色加粗,点=打开 GitHub 仓库;
    右侧 × 永久关闭。TabBody 本来就是独立滚动区(flex:1 + overflow-y:auto),
@@ -297,6 +339,8 @@ export const css = `
   align-items: center;
   justify-content: center;
   gap: 6px;
+  box-sizing: border-box;
+  min-height: 36px;
   padding: 4px 34px;
   border: none;
   border-radius: 8px;
@@ -868,6 +912,17 @@ div[data-slot='sidebar.footer.action'] [data-slot-item] > * {
    触屏也没有 wheel 那样的双层滚动接续。手机改为外层单层滚动：
    工作区按内容展开，底部固定区不再决定列表能否触摸和滚到底。 */
 @media (pointer: coarse), (hover: none) {
+  /* 触控热区(2026-12-20 P3-2):粗指针设备统一抬到 40px,覆盖页头、页签、
+     动作条与底部求 star 条;仅扩命中带,不放大图标本身。 */
+  .dshBrowserCtlHeader button,
+  .dshBrowserCtlTab,
+  .dshBrowserCtlActions button,
+  .dshBrowserCtlStarAskMain {
+    min-height: 40px;
+  }
+  .dshBrowserCtlHeader button[aria-label] {
+    min-width: 40px;
+  }
   [data-sidebar-scrollport] {
     -webkit-overflow-scrolling: touch;
     overscroll-behavior-y: contain;

@@ -80,12 +80,31 @@ export async function bootEnsureTick() {
 }
 
 let selfHealTimer = null
+let bootTimer = null
 
-/** 插件加载时调用:周期自愈 + 延迟开机恢复。幂等,重复调用只挂一份定时器。 */
+/** 清理自愈定时器(interval + boot timeout);重复调用无害。 */
+export function stopTunnelSelfHeal() {
+  if (selfHealTimer) {
+    clearInterval(selfHealTimer)
+    selfHealTimer = null
+  }
+  if (bootTimer) {
+    clearTimeout(bootTimer)
+    bootTimer = null
+  }
+}
+
+/**
+ * 插件加载时调用:周期自愈 + 延迟开机恢复。幂等,重复调用只挂一份定时器;
+ * 返回 cleanup 供 ctx.effect 在 dispose/热重载时调用——否则旧模块闭包里的
+ * interval 会继续跑,旧实例与新实例的 tunnelState 不共享,可能同时 buildTunnel
+ * (P2-5,2026-12-20 审计)。
+ */
 export function startTunnelSelfHeal() {
-  if (selfHealTimer) return
+  if (selfHealTimer) return stopTunnelSelfHeal
   selfHealTimer = setInterval(() => { selfHealTick().catch(() => {}) }, SELF_HEAL_INTERVAL_MS)
   if (selfHealTimer.unref) selfHealTimer.unref()
-  const boot = setTimeout(() => { bootEnsureTick().catch(() => {}) }, BOOT_ENSURE_DELAY_MS)
-  if (boot.unref) boot.unref()
+  bootTimer = setTimeout(() => { bootEnsureTick().catch(() => {}) }, BOOT_ENSURE_DELAY_MS)
+  if (bootTimer.unref) bootTimer.unref()
+  return stopTunnelSelfHeal
 }

@@ -139,7 +139,17 @@ function apiAuthorized(req) {
     return true
   }
   if (st.cookie_name && Object.prototype.hasOwnProperty.call(cookies, st.cookie_name)) {
-    return true
+    // P2-1(2026-12-20 审计):此前只比对 Cookie 名,不比对值;任意同名 Cookie
+    // 都能穿过远程通道。state 里没有 cookie_value 的旧环境保持兼容(只验证名字),
+    // 有值时做常量时间比较。
+    const got = String(cookies[st.cookie_name] || '')
+    if (!st.cookie_value) return true
+    const want = String(st.cookie_value)
+    try {
+      const a = Buffer.from(got)
+      const b = Buffer.from(want)
+      if (a.length === b.length && crypto.timingSafeEqual(a, b)) return true
+    } catch { /* 比较失败按未授权处理 */ }
   }
   const peer = String((req.socket && req.socket.remoteAddress) || '')
   const loopback = peer === '127.0.0.1' || peer === '::1' || peer === '::ffff:127.0.0.1'

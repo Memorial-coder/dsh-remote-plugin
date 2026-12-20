@@ -6,9 +6,9 @@
 import { spawn } from 'node:child_process'
 import crypto from 'node:crypto'
 import path from 'node:path'
-import { OAUTH_CLIENT_ID, OFFICIAL_API_BASE, SCRIPT_PATH } from '../const.js'
-import { readSecrets, readState, writeSecrets, writeStateFields } from '../state-io.js'
-import { readRawBody, sendJson } from '../auth.js'
+import { LOCAL_ONLY_DENY, OAUTH_CLIENT_ID, OFFICIAL_API_BASE, SCRIPT_PATH } from '../const.js'
+import { readSecrets, readSecretsForWrite, readState, readStateForWrite, writeSecrets, writeStateFields } from '../state-io.js'
+import { isLocalCall, readRawBody, sendJson } from '../auth.js'
 import { applyOfficialSession } from '../gate-readers.js'
 
         // ---- 官方多用户账号(设备授权流:登录/注册走浏览器官网授权页,轮询换 token)----
@@ -16,6 +16,8 @@ import { applyOfficialSession } from '../gate-readers.js'
         // 浏览器授权页 → 用户在网页登录/注册并确认 → client 轮询 /server/oauth/poll
         // 拿 access token → applyOfficialSession 落 per-user 密钥与分配端口。
 const oauthBegin = async (req, res, url) => {
+          // 宿主级写操作(审计 P0-2):登录/绑定的是本机官方账号,远程面板不能代发起。
+          if (!isLocalCall(req)) { sendJson(res, 403, LOCAL_ONLY_DENY); return }
           if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: 'POST only' }); return }
           try {
             const r = await fetch(OFFICIAL_API_BASE + '/api/oauth/device', {
@@ -44,6 +46,8 @@ const oauthBegin = async (req, res, url) => {
 }
 
 const oauthOpen = async (req, res, url) => {
+          // 打开本机默认浏览器 = 桌面操作,远程面板不得代触发(审计 P0-2)。
+          if (!isLocalCall(req)) { sendJson(res, 403, LOCAL_ONLY_DENY); return }
           // 打开用户默认浏览器到官网授权页。只放行官方域名,防止被当任意 URL 打开器。
           if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: 'POST only' }); return }
           const raw = (url.searchParams.get('url') || '').trim()
@@ -86,6 +90,8 @@ const oauthOpen = async (req, res, url) => {
 }
 
 const oauthPoll = async (req, res, url) => {
+          // 授权轮询成功即落本机账号凭据,与 begin/open 同属本机登录流程(审计 P0-2)。
+          if (!isLocalCall(req)) { sendJson(res, 403, LOCAL_ONLY_DENY); return }
           if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: 'POST only' }); return }
           const deviceCode = (url.searchParams.get('device_code') || '').trim()
           if (!deviceCode) { sendJson(res, 400, { ok: false, error: '缺少 device_code 参数' }); return }
@@ -126,8 +132,18 @@ const oauthPoll = async (req, res, url) => {
 }
 
 const serverLogout = async (req, res, url) => {
+          // 宿主级写操作(审计 P0-2):清空官方 token 并把 link_secret 换随机值,
+          // 等于断开本机公网入口,仅限本机面板操作。
+          if (!isLocalCall(req)) { sendJson(res, 403, LOCAL_ONLY_DENY); return }
           if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: 'POST only' }); return }
-          const sec = readSecrets()
+          // 写路径严格读:secrets 损坏时拒绝登出写回,避免清空凭据。
+          let sec
+          try {
+            sec = readSecretsForWrite()
+          } catch (e) {
+            sendJson(res, 500, { ok: false, error: '凭据文件不可读,已拒绝写入:' + String((e && e.message) || e) })
+            return
+          }
           delete sec.server_uid
           delete sec.server_email
           delete sec.server_token
@@ -139,21 +155,40 @@ const serverLogout = async (req, res, url) => {
           // 在模式切换时留的备份,同属派生缓存字段,一起清(重新登录会拿到新 token)。
           delete sec.frp_token
           delete sec.frp_token_official
-          writeSecrets(sec)
+          try {
+            writeSecrets(sec)
+          } catch (e) {
+            sendJson(res, 500, {
+              ok: false,
+              error: '登出未能写入凭据文件(权限/磁盘/并发冲突),原登录态可能仍有效:'
+                + String((e && e.message) || e),
+            })
+            return
+          }
           // link_secret 换回本机随机值:闸机此后签发的 Cookie 不再匹配注册表,
           // 等于把自己从公网入口断开(账号还在服务器,重新登录即恢复)。
           // (M6:字段级写,只碰 link_secret/gate_kick_seq,不回写整快照)
           try {
+            const cur = readStateForWrite()
             writeStateFields({
               link_secret: crypto.randomBytes(16).toString('hex'),
-              gate_kick_seq: (readState().gate_kick_seq || 0) + 1,
+              gate_kick_seq: (cur.gate_kick_seq || 0) + 1,
             })
-          } catch (e) {}
+          } catch (e) {
+            sendJson(res, 500, {
+              ok: false,
+              error: '账号凭据已清理,但状态文件写入失败,旧会话可能仍有效:'
+                + String((e && e.message) || e),
+            })
+            return
+          }
           sendJson(res, 200, { ok: true })
           return
 }
 
 const serverLogin = async (req, res, url) => {
+          // 宿主级写操作(审计 P0-2):账号密码登录会改写本机账号绑定,仅限本机。
+          if (!isLocalCall(req)) { sendJson(res, 403, LOCAL_ONLY_DENY); return }
           // 账号密码登录(测试插件):POST {email,password} → 官方 /api/login → 落 secrets。
           // 「设备授权」流程仍然保留,两条路并存。
           if (req.method !== 'POST') { sendJson(res, 405, { ok: false, error: 'POST only' }); return }
@@ -178,7 +213,7 @@ const serverLogin = async (req, res, url) => {
               sendJson(res, r.ok ? 401 : r.status, { ok: false, error: (j && j.error) || '登录失败,请检查邮箱和密码' })
               return
             }
-            const sec = readSecrets()
+            const sec = readSecretsForWrite()
             sec.server_mode = 'official'
             sec.server_token = j.token
             sec.server_uid = j.uid || (j.user && j.user.uid) || sec.server_uid

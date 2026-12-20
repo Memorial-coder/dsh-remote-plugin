@@ -89,19 +89,29 @@ export function consumeOpenSessionHash(openSession) {
 // 本插件所有 fetch 都是绝对路径('/browserctl/api/*'、'/browserctl-gate/*'),不加前缀会
 // 落到域名根路径的静态反代 location(proxy_pass 指向生成时的固定端口)→ 端口一变就 502,
 // 表现为「桌面正常、扫码进远控端后面板全部接口 502」。所以请求统一带上页面自身的前缀。
-export function apiPrefix() {
+//
+// 2026-12-20 统一识别(P2-10):前缀只在这里算一次,`apiPrefix()` 与
+// client/path-prefix.js 的 `panelPrefix()` 共用 `panelPathPrefix()`,不再各自维护正则
+// (此前 apiPrefix 限死官方端口池且区分大小写,panelPrefix 认任意数字且带 i,两套会分叉)。
+// 规则:`/p/<digits>` 或 `/dsh-remote/p/<uid>`,后面必须紧跟 `/` 或字符串结束;
+// 大小写不敏感匹配,但返回值保留路径里的实际大小写(按实际路径处理),避免远控页
+// 请求到大小写不一致的地址。
+export function panelPathPrefix(pathname) {
   try {
-    const p = String((typeof location !== 'undefined' && location.pathname) || '')
-    // 2026-12-04 修复:旧正则 1[6-9]\d{4} 是 6 位数,而 /p/ 后是 5 位端口
-    // (allowPorts 16000-19000,池已扩 15000-20999),对任何合法端口都不命中,
-    // 远程端口形态面板的 API 前缀适配整体失效(扫码进远控端后全接口 502 的原始病灶)。
-    // 现按真实端口池匹配 5 位:1[5-9]\d{3} = 15000-19999,20\d{3} = 20000-20999。
-    let m = /^\/p\/(1[5-9]\d{3}|20\d{3})(?=\/|$)/.exec(p)
-    if (m) return '/p/' + m[1]
-    m = /^\/dsh-remote\/p\/([a-z0-9]{8,32})(?=\/|$)/.exec(p)
-    if (m) return '/dsh-remote/p/' + m[1]
-  } catch {}
-  return '' // 本机直连(桌面)无前缀
+    const p = String(pathname == null
+      ? ((typeof location !== 'undefined' && location.pathname) || '')
+      : pathname)
+    const m = /^\/(?:p\/[0-9]+|dsh-remote\/p\/[a-z0-9]{8,32})(?=\/|$)/i.exec(p)
+    if (!m) return ''
+    return m[0].charAt(m[0].length - 1) === '/' ? m[0] : m[0] + '/'
+  } catch {
+    return ''
+  }
+}
+
+export function apiPrefix() {
+  const p = panelPathPrefix()
+  return p ? p.slice(0, -1) : '' // 无尾斜杠形态,供 API_P + '/browserctl/api/*' 拼接
 }
 export const API_P = apiPrefix()
 

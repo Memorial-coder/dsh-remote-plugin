@@ -10,6 +10,7 @@ import { useState, useEffect, useRef } from 'react'
 import { API_P } from '../const.js'
 import { useToast } from '../hooks.js'
 import { Button } from '../ui.jsx'
+import { copyText } from '../clipboard.js'
 
 export function PairLongSegment({ t, reloadToken }) {
   const [data, setData] = useState(null)
@@ -84,7 +85,7 @@ export function PairLongSegment({ t, reloadToken }) {
           <div className="dshBrowserCtlUrlRow">
             <div className="dshBrowserCtlUrl" title={data.url}>{data.url}</div>
             <Button variant="ghost" size="sm" onClick={() => {
-              navigator.clipboard?.writeText(data.url).then(() => setCopied(true)).catch(() => {})
+              copyText(data.url).then(ok => { if (ok) setCopied(true) })
             }}>{copied ? t('copied') : t('appCopyLink')}</Button>
           </div>
         </>

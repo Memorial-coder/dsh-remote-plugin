@@ -23,11 +23,6 @@ import LOCALE_ZH from '../locale/zh.json'
 import LOCALE_EN from '../locale/en.json'
 
 
-// 通用路径前缀适配器(2026-12-20):面板经反向代理(/p/<port>/、/dsh-remote/p/<uid>/)打开时,
-// 第三方插件写死的根绝对 iframe src 会被重写进当前前缀,避免落到边缘网关兜底页。
-// 根路径直开时内部自动禁用(零行为变化)。详见 client/path-prefix.js。
-installPathPrefixAdapter()
-
 function BrowserCtlButton({ wide, useStore, actions, t }) {
   const open = useStore(state => state.open)
   // DSH 0.3「one handle, one scope」:按钮(root scope)与面板(session scope)各持独立
@@ -65,6 +60,12 @@ function BrowserCtlButton({ wide, useStore, actions, t }) {
 export const inject = ['slots', 'locale', 'uiWorkspace', 'sidebarRight', 'sidebarRightTabs']
 
 export function apply(ctx) {
+  // 通用路径前缀适配器(2026-12-20):面板经反向代理(/p/<port>/、/dsh-remote/p/<uid>/)打开时,
+  // 第三方插件写死的根绝对请求/静态资源地址会被重写进当前前缀,避免落到边缘网关兜底页。
+  // 根路径直开/闸机已注入统一适配器时内部自动跳过(零行为变化);返回的 cleanup 由
+  // ctx.effect 在插件禁用/热重载时调用,恢复所有全局补丁(不再有模块顶层永久副作用)。
+  // 详见 client/path-prefix.js。
+  ctx.effect(() => installPathPrefixAdapter(), 'browserctl: panel path prefix adapter')
   // C7 推送深链：面板（含手机远控页）加载后消费 #dshremote-open=<sessionId>，
   // 用官方 UI 导航服务切到对应会话（找不到/异常静默，不影响面板）。
   ctx.effect(() => consumeOpenSessionHash((sid) => ctx.uiWorkspace.openSession(sid)),

@@ -7,7 +7,8 @@
  */
 import { spawn } from 'node:child_process'
 import crypto from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync } from 'node:fs'
+import os from 'node:os'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import {
   GITHUB_RELEASE_API,
@@ -273,16 +274,14 @@ function runProcessAsync(cmd, args, timeoutMs) {
   })
 }
 
-// 把解包出的包根逐文件覆盖进当前插件目录。规则:
-//   - 运行态文件(isRuntimeArtifact)一律跳过,绝不覆盖;
-//   - 每个文件先写 <目标>.updating 再原子改名,避免被并发请求读到半截;
-//   - 被占用文件重试 3 次(每次隔 500ms),仍失败记入 errors(不中断其余文件)。
-async function copyTreeInto(srcDir, dstDir, result, skipNames = null) {
+// 收集待覆盖文件。运行态文件一律跳过;skipNames(如内容未变的 frpc.exe)只记
+// unchanged,不进入事务。真正写文件放到统一提交阶段。
+function collectTreeFiles(srcDir, dstDir, rows, result, skipNames) {
   let entries = []
   try {
     entries = readdirSync(srcDir, { withFileTypes: true })
   } catch (e) {
-    result.errors.push({ file: srcDir, error: String((e && e.message) || e) })
+    result.errors.push({ file: path.basename(srcDir), error: String((e && e.message) || e) })
     return
   }
   for (const entry of entries) {
@@ -290,33 +289,93 @@ async function copyTreeInto(srcDir, dstDir, result, skipNames = null) {
     const d = path.join(dstDir, entry.name)
     if (entry.isDirectory()) {
       if (/^__pycache__$/i.test(entry.name)) continue
-      try { mkdirSync(d, { recursive: true }) } catch (e) { result.errors.push({ file: d, error: String((e && e.message) || e) }); continue }
-      await copyTreeInto(s, d, result, skipNames)
+      try { mkdirSync(d, { recursive: true }) } catch (e) {
+        result.errors.push({ file: entry.name, error: String((e && e.message) || e) })
+        continue
+      }
+      collectTreeFiles(s, d, rows, result, skipNames)
     } else if (entry.isFile()) {
       if (isRuntimeArtifact(entry.name)) { result.skipped.push(entry.name); continue }
-      // 2026-12-20:调用方已确认「新旧内容相同」的文件直接跳过。最主要的是
-      // frpc.exe:运行中的 frpc.exe 在 Windows 上被锁,旧流程为此把整条隧道
-      // 停掉;现在内容没变就不碰它,frpc 可以一直服务。
       if (skipNames && skipNames.has(entry.name)) {
         ;(result.unchanged || (result.unchanged = [])).push(entry.name)
         continue
       }
-      let ok = false
-      let lastErr = ''
-      for (let attempt = 0; attempt < 3 && !ok; attempt++) {
-        try {
-          copyFileSync(s, d + '.updating')
-          renameSync(d + '.updating', d)
-          ok = true
-        } catch (e) {
-          lastErr = String((e && e.message) || e)
-          try { rmSync(d + '.updating', { force: true }) } catch {}
-          await new Promise((r) => setTimeout(r, 500))
-        }
-      }
-      if (ok) result.copied++
-      else result.errors.push({ file: entry.name, error: lastErr })
+      rows.push({ src: s, dst: d, file: entry.name })
     }
+  }
+}
+
+// 把解包出的包根逐文件覆盖进当前插件目录。规则:
+//   - 运行态文件(isRuntimeArtifact)与 skipNames 一律跳过;
+//   - 两阶段覆盖:先写唯一临时文件,全部准备成功后再统一改名;任一准备失败
+//     则清理临时文件并保持原目录不变,避免半安装;
+//   - 改名阶段保留旧文件备份;失败时回滚已覆盖文件;
+//   - frpc.exe 被占用属于允许的降级(旧版可继续用),不阻断其它文件更新。
+async function copyTreeInto(srcDir, dstDir, result, skipNames = null) {
+  const rows = []
+  collectTreeFiles(srcDir, dstDir, rows, result, skipNames)
+  if (result.errors.length) return false
+  if (!rows.length) return true
+
+  const backupRoot = mkdtempSync(path.join(os.tmpdir(), 'dshremote-update-backup-'))
+  const token = String(process.pid) + '-' + Date.now() + '-' + Math.random().toString(16).slice(2)
+  const staged = []
+  const backups = []
+  const committed = new Set()
+  const cleanupTemps = () => {
+    for (const f of staged) { try { rmSync(f.tmp, { force: true }) } catch {} }
+  }
+  try {
+    for (const row of rows) {
+      const tmp = row.dst + '.updating-' + token
+      try {
+        copyFileSync(row.src, tmp)
+        staged.push({ ...row, tmp })
+      } catch (e) {
+        try { rmSync(tmp, { force: true }) } catch {}
+        result.errors.push({ file: row.file, error: String((e && e.message) || e) })
+        if (/^frpc\.exe$/i.test(row.file)) continue
+        throw e
+      }
+    }
+    for (const row of staged) {
+      if (!existsSync(row.dst)) continue
+      const backup = path.join(backupRoot, 'backup-' + backups.length)
+      try {
+        copyFileSync(row.dst, backup)
+        backups.push({ dst: row.dst, backup })
+      } catch (e) {
+        result.errors.push({ file: row.file, error: '备份失败:' + String((e && e.message) || e) })
+        throw e
+      }
+    }
+    for (const row of staged) {
+      try {
+        renameSync(row.tmp, row.dst)
+        committed.add(row.dst)
+        result.copied++
+      } catch (e) {
+        result.errors.push({ file: row.file, error: String((e && e.message) || e) })
+        throw e
+      }
+    }
+    try { rmSync(backupRoot, { recursive: true, force: true }) } catch {}
+    return true
+  } catch (e) {
+    cleanupTemps()
+    const backupSet = new Set(backups.map((b) => b.dst))
+    for (const b of backups.reverse()) {
+      if (!committed.has(b.dst)) continue
+      try { copyFileSync(b.backup, b.dst) } catch (restoreErr) {
+        result.errors.push({ file: path.basename(b.dst), error: '回滚失败:' + String((restoreErr && restoreErr.message) || restoreErr) })
+      }
+    }
+    for (const dst of committed) {
+      if (backupSet.has(dst)) continue
+      try { rmSync(dst, { force: true }) } catch {}
+    }
+    try { rmSync(backupRoot, { recursive: true, force: true }) } catch {}
+    return false
   }
 }
 

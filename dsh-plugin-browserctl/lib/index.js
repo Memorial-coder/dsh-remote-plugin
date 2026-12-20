@@ -4566,7 +4566,7 @@ var require_lib = __commonJS({
 });
 
 // src/index.js
-import { spawn as spawn8 } from "node:child_process";
+import { spawn as spawn7 } from "node:child_process";
 import { existsSync as existsSync8 } from "node:fs";
 import path12 from "node:path";
 
@@ -4624,7 +4624,7 @@ function adminHeaders() {
   }
   return {};
 }
-var VERSION = true ? "1.1.30" : "dev";
+var VERSION = true ? "1.1.31" : "dev";
 var OFFICIAL_API_BASE = "https://remote.ymzcc.com/dsh-remote";
 var OAUTH_CLIENT_ID = "dsh-plugin-desktop";
 var PLUGIN_VERSION_API = OFFICIAL_API_BASE + "/api/plugin/version";
@@ -4864,6 +4864,15 @@ var tunnelState = {
   sessionTunnel: false,
   // ensure 并发互斥:快速连点「开始控制」时只让一个真正执行,其余返回 pending
   ensureRunning: null,
+  // /stop 正在执行(本机 browserctl.py stop + 服务端 release-port 的整个窗口)。
+  // 审计 P1-3:stop 与 ensure/repair 必须共用这一互斥状态 —— 否则 ensure 刚 claim
+  // 到新端口,晚到的 stop release 会按服务端当前 user.remotePort 把新端口删掉,
+  // registry 缺端口 → 公网 502。ensure/repair 启动前等待它,buildTunnel 检测到就
+  // 拒绝启动(含 selfheal/index 等绕过路由的调用方)。
+  stopRunning: null,
+  // repair-tunnel 正在执行(就地 browserctl.py start + 最长 100s 轮询)。
+  // 审计 P1-3:stop 要等它结束,ensure 检测到就返回 pending,避免 start 与 stop 交叉。
+  repairRunning: null,
   // 上一次 ensure 的失败原因。ensure 是后台跑的(前端拿到的是 pending),
   // 前端随后轮询 /browserctl/api/status;失败时若不在 status 里透出来,
   // 面板就会永远停在"隧道正在建立",用户完全看不到原因(同学实测反馈)。
@@ -4871,50 +4880,219 @@ var tunnelState = {
 };
 
 // src/host/state-io.js
-import { spawn } from "node:child_process";
-import { chmodSync, readFileSync as readFileSync3, renameSync, rmSync, writeFileSync } from "node:fs";
-function atomicWrite(file, data) {
-  const tmp = file + ".tmp";
-  writeFileSync(tmp, data, "utf8");
-  hardenFileAcl(tmp);
+import { spawnSync } from "node:child_process";
+import crypto from "node:crypto";
+import {
+  chmodSync,
+  closeSync as closeSync2,
+  fstatSync,
+  openSync as openSync2,
+  readFileSync as readFileSync3,
+  renameSync,
+  unlinkSync,
+  writeFileSync
+} from "node:fs";
+var MAX_WRITE_ATTEMPTS = 3;
+var RENAME_RETRY_DELAYS_MS = [10, 20, 40];
+var StateIoError = class extends Error {
+  constructor(message, code, cause) {
+    super(message);
+    this.name = "StateIoError";
+    this.code = code;
+    if (cause !== void 0) this.cause = cause;
+  }
+};
+var StateReadError = class extends StateIoError {
+  constructor(message, code = "E_STATE_READ", cause) {
+    super(message, code, cause);
+    this.name = "StateReadError";
+  }
+};
+var StateConflictError = class extends StateIoError {
+  constructor(message, cause) {
+    super(message, "E_STATE_CONFLICT", cause);
+    this.name = "StateConflictError";
+  }
+};
+var AclError = class extends StateIoError {
+  constructor(message, cause) {
+    super(message, "E_ACL", cause);
+    this.name = "AclError";
+  }
+};
+function sleepMs(ms) {
   try {
-    renameSync(tmp, file);
-  } catch (e) {
-    try {
-      rmSync(tmp, { force: true });
-    } catch {
-    }
-    throw e;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  } catch {
   }
 }
-var _aclWarned = /* @__PURE__ */ new Set();
-function hardenFileAcl(file) {
+function statSignature(st) {
+  if (!st) return "missing";
+  return [st.dev, st.ino, st.size, st.mtimeMs].join(":");
+}
+function readRawSnapshot(file) {
+  let fd;
   try {
-    if (process.platform === "win32") {
-      const user = process.env.USERNAME || "";
-      if (!user) return;
-      const child = spawn(
-        "icacls",
-        [file, "/inheritance:r", "/grant:r", user + ":F"],
-        { stdio: "ignore", windowsHide: true }
-      );
-      child.on("error", () => {
-        if (!_aclWarned.has(file)) {
-          _aclWarned.add(file);
-          console.warn("[browserctl] [\u5B89\u5168\u544A\u8B66] \u65E0\u6CD5\u6536\u7D27 " + file + " \u7684 ACL\uFF08\u6C99\u7BB1/\u6743\u9650\u4E0D\u8DB3\u65F6\u5C5E\u9884\u671F\uFF0C\u771F\u673A\u81EA\u52A8\u751F\u6548\uFF09");
-        }
-      });
-    } else {
-      try {
-        chmodSync(file, 384);
-      } catch (e) {
-        if (!_aclWarned.has(file)) {
-          _aclWarned.add(file);
-          console.warn("[browserctl] [\u5B89\u5168\u544A\u8B66] \u65E0\u6CD5\u6536\u7D27 " + file + " \u7684\u6743\u9650: " + (e && e.message));
-        }
-      }
+    fd = openSync2(file, "r");
+  } catch (e) {
+    if (e && e.code === "ENOENT") return { exists: false, raw: null, stat: null, sig: "missing" };
+    throw new StateReadError(
+      "\u65E0\u6CD5\u8BFB\u53D6\u6587\u4EF6(\u6743\u9650/\u5360\u7528): " + file + " [" + (e && e.code || "UNKNOWN") + "]",
+      "E_STATE_READ",
+      e
+    );
+  }
+  try {
+    const stat = fstatSync(fd);
+    const raw = readFileSync3(fd, "utf8");
+    return { exists: true, raw, stat, sig: statSignature(stat) };
+  } catch (e) {
+    throw new StateReadError(
+      "\u8BFB\u53D6\u6587\u4EF6\u5931\u8D25(\u6743\u9650/\u5360\u7528): " + file + " [" + (e && e.code || "UNKNOWN") + "]",
+      "E_STATE_READ",
+      e
+    );
+  } finally {
+    try {
+      closeSync2(fd);
+    } catch {
     }
-  } catch {
+  }
+}
+function readJsonObjectForWrite(file) {
+  const snap = readRawSnapshot(file);
+  if (!snap.exists) return { ...snap, value: {} };
+  let value;
+  try {
+    value = JSON.parse(snap.raw);
+  } catch (e) {
+    throw new StateReadError("JSON \u89E3\u6790\u5931\u8D25,\u5DF2\u62D2\u7EDD\u5199\u5165(\u539F\u6587\u4EF6\u4FDD\u7559): " + file, "E_STATE_CORRUPT", e);
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new StateReadError("\u9876\u5C42\u4E0D\u662F JSON \u5BF9\u8C61,\u5DF2\u62D2\u7EDD\u5199\u5165(\u539F\u6587\u4EF6\u4FDD\u7559): " + file, "E_STATE_CORRUPT");
+  }
+  return { ...snap, value };
+}
+function readStateForWrite() {
+  return readJsonObjectForWrite(STATE_PATH).value;
+}
+function readSecretsForWrite() {
+  return readJsonObjectForWrite(SECRETS_PATH).value;
+}
+function tempPathFor(file) {
+  return file + ".tmp." + process.pid + "." + crypto.randomBytes(6).toString("hex");
+}
+function assertTargetUnchanged(file, expected) {
+  const cur = readRawSnapshot(file);
+  const same = expected.exists === cur.exists && (!expected.exists || expected.raw === cur.raw && expected.sig === cur.sig);
+  if (!same) {
+    throw new StateConflictError("\u76EE\u6807\u6587\u4EF6\u5728\u5199\u5165\u671F\u95F4\u88AB\u5176\u5B83\u8FDB\u7A0B\u4FEE\u6539,\u5DF2\u653E\u5F03\u672C\u6B21\u5199\u5165: " + file);
+  }
+}
+function renameWithRetry(tmp, file) {
+  let lastErr;
+  for (let attempt = 0; attempt <= RENAME_RETRY_DELAYS_MS.length; attempt++) {
+    try {
+      renameSync(tmp, file);
+      return;
+    } catch (e) {
+      lastErr = e;
+      const transient = e && (e.code === "EPERM" || e.code === "EACCES" || e.code === "EBUSY");
+      if (!transient || attempt === RENAME_RETRY_DELAYS_MS.length) throw e;
+      sleepMs(RENAME_RETRY_DELAYS_MS[attempt]);
+    }
+  }
+  throw lastErr;
+}
+function atomicWrite(file, dataOrFactory, options = {}) {
+  const maxAttempts = Math.max(1, Math.min(5, Number(options.maxAttempts) || MAX_WRITE_ATTEMPTS));
+  let conflict = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    let data;
+    let expected;
+    if (typeof dataOrFactory === "function") {
+      const built = dataOrFactory(attempt);
+      if (built && typeof built === "object" && typeof built.data === "string") {
+        data = built.data;
+        expected = built.expected;
+      } else {
+        data = built;
+        expected = options.expected;
+      }
+    } else {
+      data = dataOrFactory;
+      expected = options.expected;
+    }
+    if (typeof data !== "string") {
+      throw new TypeError("atomicWrite \u53EA\u63A5\u53D7\u5B57\u7B26\u4E32\u6216\u8FD4\u56DE {data, expected} \u7684\u5DE5\u5382\u51FD\u6570");
+    }
+    const tmp = tempPathFor(file);
+    try {
+      writeFileSync(tmp, data, { encoding: "utf8", mode: 384 });
+      hardenFileAcl(tmp);
+      if (expected) assertTargetUnchanged(file, expected);
+      renameWithRetry(tmp, file);
+      return;
+    } catch (e) {
+      try {
+        unlinkSync(tmp);
+      } catch {
+      }
+      if (e instanceof StateConflictError && typeof dataOrFactory === "function") {
+        conflict = e;
+        continue;
+      }
+      throw e;
+    }
+  }
+  throw conflict || new StateConflictError("\u5199\u5165\u51B2\u7A81\u91CD\u8BD5\u8017\u5C3D: " + file);
+}
+var _aclRunner = null;
+var _aclWarned = /* @__PURE__ */ new Set();
+function defaultHardener(file) {
+  if (process.platform === "win32") {
+    const user = process.env.USERNAME || "";
+    if (!user) throw new AclError("\u65E0\u6CD5\u6536\u7D27 ACL:\u5F53\u524D\u8FDB\u7A0B\u7F3A\u5C11 USERNAME \u73AF\u5883\u53D8\u91CF: " + file);
+    const res = spawnSync(
+      "icacls",
+      [file, "/inheritance:r", "/grant:r", user + ":F"],
+      { windowsHide: true, encoding: "utf8", timeout: 15e3 }
+    );
+    if (res.error) {
+      throw new AclError(
+        "\u65E0\u6CD5\u6536\u7D27 ACL(icacls \u672A\u80FD\u542F\u52A8/\u8D85\u65F6): " + file + " [" + (res.error && res.error.code || "UNKNOWN") + "]",
+        res.error
+      );
+    }
+    if (res.status !== 0) {
+      const detail = String(res.stderr || "").replace(/\s+/g, " ").trim().slice(0, 200);
+      throw new AclError(
+        "\u65E0\u6CD5\u6536\u7D27 ACL(icacls \u9000\u51FA\u7801 " + res.status + "): " + file + (detail ? " \u2014 " + detail : "")
+      );
+    }
+    return;
+  }
+  try {
+    chmodSync(file, 384);
+  } catch (e) {
+    throw new AclError(
+      "\u65E0\u6CD5\u6536\u7D27\u6587\u4EF6\u6743\u9650(chmod 0600 \u5931\u8D25): " + file + " [" + (e && e.code || "UNKNOWN") + "]",
+      e
+    );
+  }
+}
+function hardenFileAcl(file) {
+  const runner = _aclRunner || defaultHardener;
+  try {
+    runner(file);
+  } catch (e) {
+    const err = e instanceof AclError ? e : new AclError("\u65E0\u6CD5\u6536\u7D27\u6587\u4EF6 ACL: " + file + " \u2014 " + (e && e.message || String(e)), e);
+    const key = err.code + "|" + (err.cause && err.cause.code || "") + "|" + (err.cause && err.cause.status || "");
+    if (!_aclWarned.has(key)) {
+      _aclWarned.add(key);
+      console.error("[browserctl] [\u5B89\u5168\u544A\u8B66] " + err.message + "(\u672C\u6B21\u672A\u843D\u76D8)");
+    }
+    throw err;
   }
 }
 function readState() {
@@ -4957,12 +5135,18 @@ function writeBlacklist(rows) {
   return deduped;
 }
 function writeStateFields(patch) {
-  const st = readState();
-  for (const [k, v] of Object.entries(patch || {})) {
-    if (v === void 0) delete st[k];
-    else st[k] = v;
+  if (!patch || typeof patch !== "object" || Array.isArray(patch)) {
+    throw new TypeError("writeStateFields \u53EA\u63A5\u53D7\u5BF9\u8C61 patch");
   }
-  atomicWrite(STATE_PATH, JSON.stringify(st, null, 2));
+  atomicWrite(STATE_PATH, () => {
+    const snap = readJsonObjectForWrite(STATE_PATH);
+    const st = snap.value;
+    for (const [k, v] of Object.entries(patch)) {
+      if (v === void 0) delete st[k];
+      else st[k] = v;
+    }
+    return { data: JSON.stringify(st, null, 2), expected: snap };
+  }, { maxAttempts: MAX_WRITE_ATTEMPTS });
 }
 function readSecrets() {
   try {
@@ -4972,17 +5156,21 @@ function readSecrets() {
   }
 }
 function writeSecrets(sec) {
-  atomicWrite(SECRETS_PATH, JSON.stringify(sec, null, 2));
+  if (!sec || typeof sec !== "object" || Array.isArray(sec)) {
+    throw new TypeError("writeSecrets \u53EA\u63A5\u53D7 JSON \u5BF9\u8C61");
+  }
+  const snap = readJsonObjectForWrite(SECRETS_PATH);
+  atomicWrite(SECRETS_PATH, JSON.stringify(sec, null, 2), { expected: snap });
 }
 
 // src/host/tunnel.js
-import { spawn as spawn3 } from "node:child_process";
+import { spawn as spawn2 } from "node:child_process";
 import net from "node:net";
-import { closeSync as closeSync2, existsSync as existsSync4, openSync as openSync2, readFileSync as readFileSync5, readSync as readSync2, statSync, truncateSync } from "node:fs";
+import { closeSync as closeSync3, existsSync as existsSync4, openSync as openSync3, readFileSync as readFileSync5, readSync as readSync2, statSync, truncateSync } from "node:fs";
 import path5 from "node:path";
 
 // src/host/elevate.js
-import { spawn as spawn2, spawnSync } from "node:child_process";
+import { spawn, spawnSync as spawnSync2 } from "node:child_process";
 import { existsSync as existsSync3, readdirSync, readFileSync as readFileSync4 } from "node:fs";
 import path4 from "node:path";
 
@@ -5076,7 +5264,7 @@ function _pythonCandidates() {
 }
 function _pythonUsable(cand) {
   try {
-    const r = spawnSync(cand.cmd, [
+    const r = spawnSync2(cand.cmd, [
       ...cand.pre,
       "-c",
       "import sys; raise SystemExit(0 if sys.version_info >= (3, 8) else 1)"
@@ -5133,7 +5321,7 @@ function runElevated(action = "start") {
     };
     let child = null;
     try {
-      child = spawn2(PS_EXE, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", cmd], {
+      child = spawn(PS_EXE, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", cmd], {
         windowsHide: true,
         stdio: ["ignore", "pipe", "pipe"]
       });
@@ -5171,15 +5359,25 @@ function runElevated(action = "start") {
   });
 }
 function runAntivirusFix(timeoutMs = 18e4) {
-  if (process.platform !== "win32") {
-    return Promise.resolve({ ok: false, error: "\u6740\u8F6F\u4FEE\u590D\u53EA\u652F\u6301 Windows(\u5F53\u524D\u5E73\u53F0 " + process.platform + ")" });
+  return runAntivirusFixWithDeps(timeoutMs, null);
+}
+function runAntivirusFixWithDeps(timeoutMs = 18e4, deps = null) {
+  const d = deps || {};
+  const platform = d.platform || process.platform;
+  const root = Object.prototype.hasOwnProperty.call(d, "root") ? d.root : ROOT;
+  const scriptPath = Object.prototype.hasOwnProperty.call(d, "scriptPath") ? d.scriptPath : SCRIPT_PATH;
+  const exists = d.existsSync || existsSync3;
+  const readFile = d.readFileSync || readFileSync4;
+  const spawnFn = d.spawn || spawn;
+  if (platform !== "win32") {
+    return Promise.resolve({ ok: false, error: "\u6740\u8F6F\u4FEE\u590D\u53EA\u652F\u6301 Windows(\u5F53\u524D\u5E73\u53F0 " + platform + ")" });
   }
-  if (!ROOT) return Promise.resolve({ ok: false, error: coreNotFoundError() });
-  const avScript = path4.join(ROOT, "fix-antivirus.ps1");
-  if (!existsSync3(avScript)) {
+  if (!root) return Promise.resolve({ ok: false, error: coreNotFoundError() });
+  const avScript = path4.join(root, "fix-antivirus.ps1");
+  if (!exists(avScript)) {
     return Promise.resolve({ ok: false, error: "fix-antivirus.ps1 \u4E0D\u5B58\u5728: " + avScript });
   }
-  const avLog = path4.join(path4.dirname(SCRIPT_PATH), "browserctl_antivirus.log");
+  const avLog = path4.join(path4.dirname(scriptPath), "browserctl_antivirus.log");
   const inner = "& " + _psQuote(avScript) + " -NoPause *>&1 | Out-File -FilePath " + _psQuote(avLog) + " -Encoding utf8";
   const b64 = Buffer.from(inner, "utf16le").toString("base64");
   const cmd = "$ErrorActionPreference='Stop'; try { $p = Start-Process -FilePath " + _psQuote("powershell.exe") + " -ArgumentList @(" + ["-NoProfile", "-ExecutionPolicy", "Bypass", "-EncodedCommand", b64].map(_psQuote).join(",") + ") -WorkingDirectory " + _psQuote(path4.dirname(avScript)) + " -Verb RunAs -WindowStyle Hidden -PassThru; Write-Output ('FIX_PID=' + $p.Id); $p.WaitForExit(); Write-Output ('FIX_EXIT=' + $p.ExitCode) } catch { Write-Output ('ELEVATE_ERROR=' + $_.Exception.Message); exit 3 }";
@@ -5197,7 +5395,7 @@ function runAntivirusFix(timeoutMs = 18e4) {
     };
     const tailLog = (n = 1500) => {
       try {
-        const buf = readFileSync4(avLog);
+        const buf = readFile(avLog);
         let t;
         if (buf.length >= 2 && buf[0] === 255 && buf[1] === 254) t = buf.toString("utf16le").slice(1);
         else if (buf.length >= 3 && buf[0] === 239 && buf[1] === 187 && buf[2] === 191) t = buf.toString("utf8").slice(1);
@@ -5208,7 +5406,7 @@ function runAntivirusFix(timeoutMs = 18e4) {
       }
     };
     try {
-      child = spawn2(PS_EXE, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", cmd], {
+      child = spawnFn(PS_EXE, ["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", cmd], {
         windowsHide: true,
         stdio: ["ignore", "pipe", "pipe"]
       });
@@ -5216,11 +5414,11 @@ function runAntivirusFix(timeoutMs = 18e4) {
       finish({ ok: false, error: "\u65E0\u6CD5\u8C03\u7528 PowerShell: " + String(e && e.message || e) });
       return;
     }
-    child.stdout.on("data", (d) => {
-      out += String(d);
+    child.stdout.on("data", (d2) => {
+      out += String(d2);
     });
-    child.stderr.on("data", (d) => {
-      err += String(d);
+    child.stderr.on("data", (d2) => {
+      err += String(d2);
     });
     child.on("error", (e) => finish({ ok: false, error: "\u65E0\u6CD5\u8C03\u7528 PowerShell: " + String(e && e.message || e) }));
     timer = setTimeout(() => {
@@ -5233,8 +5431,25 @@ function runAntivirusFix(timeoutMs = 18e4) {
     child.on("exit", (code) => {
       const pid = (/FIX_PID=(\d+)/.exec(out) || [])[1];
       const ex = (/FIX_EXIT=(-?\d+)/.exec(out) || [])[1];
-      if (code === 0 && pid) {
-        finish({ ok: true, fixed: true, pid: Number(pid), exitCode: ex === void 0 ? null : Number(ex), log: tailLog() });
+      const exitCode = ex === void 0 ? null : Number(ex);
+      if (code === 0 && pid && exitCode === 0) {
+        finish({ ok: true, fixed: true, pid: Number(pid), exitCode: 0, log: tailLog() });
+        return;
+      }
+      if (code === 0) {
+        const log = tailLog();
+        const tail = log ? " \u65E5\u5FD7\u5C3E\u90E8: " + log.slice(-500) : "";
+        let why;
+        if (exitCode === null) {
+          why = "\u6740\u8F6F\u4FEE\u590D\u672A\u786E\u8BA4\u7ED3\u679C:\u811A\u672C\u6CA1\u6709\u56DE\u62A5 FIX_EXIT(\u63D0\u6743\u8FDB\u7A0B\u53EF\u80FD\u88AB\u7EC8\u6B62\u6216\u811A\u672C\u672A\u6267\u884C\u5B8C)";
+        } else if (!pid && exitCode === 0) {
+          why = "\u6740\u8F6F\u4FEE\u590D\u672A\u786E\u8BA4\u7ED3\u679C:\u811A\u672C\u9000\u51FA\u7801 0,\u4F46\u6CA1\u6709\u56DE\u62A5 FIX_PID(\u65E0\u6CD5\u786E\u8BA4\u63D0\u6743\u8FDB\u7A0B\u5DF2\u542F\u52A8)";
+        } else {
+          why = "\u6740\u8F6F\u4FEE\u590D\u5931\u8D25:fix-antivirus.ps1 \u9000\u51FA\u7801 " + exitCode;
+        }
+        const fail = { ok: false, exitCode, log, error: why + tail };
+        if (pid) fail.pid = Number(pid);
+        finish(fail);
         return;
       }
       const reason = (/ELEVATE_ERROR=(.+)/.exec(out) || [])[1] || err.trim() || out.trim();
@@ -5249,7 +5464,7 @@ function runAntivirusFix(timeoutMs = 18e4) {
 
 // src/host/auth.js
 var import_qrcode = __toESM(require_lib(), 1);
-import crypto from "node:crypto";
+import crypto2 from "node:crypto";
 async function qrSvg(text) {
   return import_qrcode.default.toString(text, {
     type: "svg",
@@ -5335,10 +5550,10 @@ function verifyGateCookie(raw, linkSecret) {
   if (parts.length !== 3 || parts[0] !== "v1") return false;
   const body = parts[1];
   const sig2 = parts[2];
-  const expect = b64u(crypto.createHmac("sha256", String(linkSecret)).update(body).digest());
+  const expect = b64u(crypto2.createHmac("sha256", String(linkSecret)).update(body).digest());
   if (sig2.length !== expect.length) return false;
   try {
-    if (!crypto.timingSafeEqual(Buffer.from(sig2), Buffer.from(expect))) return false;
+    if (!crypto2.timingSafeEqual(Buffer.from(sig2), Buffer.from(expect))) return false;
   } catch {
     return false;
   }
@@ -5364,7 +5579,15 @@ function apiAuthorized(req) {
     return true;
   }
   if (st.cookie_name && Object.prototype.hasOwnProperty.call(cookies, st.cookie_name)) {
-    return true;
+    const got = String(cookies[st.cookie_name] || "");
+    if (!st.cookie_value) return true;
+    const want = String(st.cookie_value);
+    try {
+      const a = Buffer.from(got);
+      const b = Buffer.from(want);
+      if (a.length === b.length && crypto2.timingSafeEqual(a, b)) return true;
+    } catch {
+    }
   }
   const peer = String(req.socket && req.socket.remoteAddress || "");
   const loopback = peer === "127.0.0.1" || peer === "::1" || peer === "::ffff:127.0.0.1";
@@ -5395,6 +5618,12 @@ function csrfBlocked(req) {
 }
 
 // src/host/tunnel.js
+var DEFAULT_STOP_TIMEOUT_MS = 60 * 1e3;
+function stopTimeoutMs() {
+  const n = Number(process.env.BC_STOP_TIMEOUT_MS);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : DEFAULT_STOP_TIMEOUT_MS;
+}
+var runtime = { spawn: spawn2, resolvePython };
 var DIAG_UTF8_STRICT = new TextDecoder("utf-8", { fatal: true });
 var DIAG_GBK_DECODER = null;
 try {
@@ -5433,13 +5662,13 @@ function readTextTail(file, maxBytes = 262144) {
     if (!info.isFile() || info.size <= 0) return "";
     const start = Math.max(0, info.size - maxBytes);
     const len = info.size - start;
-    const fd = openSync2(file, "r");
+    const fd = openSync3(file, "r");
     try {
       const buf = Buffer.alloc(len);
       readSync2(fd, buf, 0, len, start);
       return decodeLogBuffer(buf);
     } finally {
-      closeSync2(fd);
+      closeSync3(fd);
     }
   } catch {
     return "";
@@ -5557,7 +5786,7 @@ function startLogFd() {
     if (existsSync4(START_LOG) && statSync(START_LOG).size > START_LOG_MAX) {
       truncateSync(START_LOG, 0);
     }
-    return openSync2(START_LOG, "a");
+    return openSync3(START_LOG, "a");
   } catch {
     return null;
   }
@@ -5580,11 +5809,11 @@ function runBrowserctl(args) {
   if (!existsSync4(script)) {
     return { started: false, error: ROOT ? "browserctl.py \u4E0D\u5B58\u5728: " + script : coreNotFoundError() };
   }
-  const py = resolvePython();
+  const py = runtime.resolvePython();
   if (py.missing) return { started: false, error: PY_NOT_FOUND };
   const creationflags = process.platform === "win32" ? 8 | 512 | 16777216 | 134217728 : 0;
   const fd = startLogFd();
-  const child = spawn3(py.cmd, [...py.pre, script, ...args], {
+  const child = runtime.spawn(py.cmd, [...py.pre, script, ...args], {
     cwd: path5.dirname(script),
     // 有 fd 就把子进程输出落盘(失败原因可回读);拿不到 fd 才退回忽略
     stdio: fd === null ? "ignore" : ["ignore", fd, fd],
@@ -5594,7 +5823,7 @@ function runBrowserctl(args) {
   });
   if (fd !== null) {
     try {
-      closeSync2(fd);
+      closeSync3(fd);
     } catch {
     }
   }
@@ -5603,48 +5832,129 @@ function runBrowserctl(args) {
   child.unref();
   return { started: true };
 }
+function killProcessTree(child) {
+  const pid = Number(child && child.pid);
+  if (!(pid > 0)) {
+    try {
+      child.kill();
+    } catch {
+    }
+    return;
+  }
+  if (process.platform === "win32") {
+    try {
+      const killer = runtime.spawn(
+        "taskkill",
+        ["/PID", String(pid), "/T", "/F"],
+        { stdio: "ignore", windowsHide: true }
+      );
+      if (killer) {
+        killer.on("error", () => {
+        });
+        if (typeof killer.unref === "function") killer.unref();
+      }
+      return;
+    } catch {
+    }
+  } else {
+    try {
+      process.kill(-pid, "SIGKILL");
+      return;
+    } catch {
+    }
+  }
+  try {
+    child.kill();
+  } catch {
+  }
+}
+function describeRunFailure(r, action) {
+  const what = action || "browserctl.py stop";
+  if (!r) return what + " \u5931\u8D25:\u672A\u77E5\u9519\u8BEF";
+  if (r.timedOut) {
+    return what + " \u8D85\u65F6(" + (Number(r.timeoutMs) || 0) + "ms),\u5DF2\u7EC8\u6B62\u8FDB\u7A0B\u6811;\u672A\u7EE7\u7EED\u7533\u8BF7\u7AEF\u53E3\u6216\u542F\u52A8,\u8BF7\u7A0D\u540E\u91CD\u8BD5";
+  }
+  if (r.error) return what + " \u5931\u8D25:" + String(r.error);
+  if (r.exitCode !== void 0 && r.exitCode !== null) {
+    return what + " \u5931\u8D25:\u9000\u51FA\u7801 " + r.exitCode;
+  }
+  if (r.started === false) return what + " \u5931\u8D25:\u672A\u6210\u529F\u542F\u52A8";
+  return what + " \u5931\u8D25";
+}
 function runBrowserctlAsync(args, timeoutMs = 8e3) {
   return new Promise((resolve) => {
     const script = SCRIPT_PATH;
     if (!existsSync4(script)) {
-      resolve({ started: false, error: ROOT ? "browserctl.py \u4E0D\u5B58\u5728: " + script : coreNotFoundError() });
+      resolve({ started: false, ok: false, error: ROOT ? "browserctl.py \u4E0D\u5B58\u5728: " + script : coreNotFoundError() });
       return;
     }
-    const py = resolvePython();
+    const py = runtime.resolvePython();
     if (py.missing) {
-      resolve({ started: false, error: PY_NOT_FOUND });
+      resolve({ started: false, ok: false, error: PY_NOT_FOUND });
       return;
     }
     const creationflags = process.platform === "win32" ? 8 | 512 | 16777216 | 134217728 : 0;
     let done = false;
-    const child = spawn3(py.cmd, [...py.pre, script, ...args], {
-      cwd: path5.dirname(script),
-      // 同 runBrowserctl:不注入 PYTHONUTF8(见其注释,2026-11-09 已撤);探活窗口同注入。
-      stdio: "ignore",
-      detached: true,
-      creationflags,
-      env: spawnEnv()
-    });
-    const timer = setTimeout(() => {
+    let timer = null;
+    let stdoutTail = "";
+    let stderrTail = "";
+    const finish = (payload) => {
       if (done) return;
       done = true;
-      try {
-        child.kill();
-      } catch {
-      }
-      resolve({ started: false, timedOut: true });
+      if (timer) clearTimeout(timer);
+      resolve(payload);
+    };
+    let child;
+    try {
+      child = runtime.spawn(py.cmd, [...py.pre, script, ...args], {
+        cwd: path5.dirname(script),
+        // 同 runBrowserctl:不注入 PYTHONUTF8(见其注释,2026-11-09 已撤);探活窗口同注入。
+        // 捕获输出:stop 抢 _ctl_lock 超时时 cmd_stop 会打印原因,旧实现
+        // stdio:'ignore' 只能给用户看「退出码 1」,面板无从判断是启动尚未结束。
+        stdio: ["ignore", "pipe", "pipe"],
+        detached: true,
+        creationflags,
+        env: spawnEnv()
+      });
+    } catch (e) {
+      finish({ started: false, ok: false, error: String(e && e.message || e) });
+      return;
+    }
+    const collect = (stream, which) => {
+      if (!stream || typeof stream.on !== "function") return;
+      stream.on("data", (chunk) => {
+        const text = String(chunk);
+        if (which === "out") stdoutTail = (stdoutTail + text).slice(-2e3);
+        else stderrTail = (stderrTail + text).slice(-2e3);
+      });
+    };
+    collect(child.stdout, "out");
+    collect(child.stderr, "err");
+    timer = setTimeout(() => {
+      if (done) return;
+      done = true;
+      killProcessTree(child);
+      const detail = String(stderrTail || stdoutTail || "").trim().split(/\r?\n/).slice(-4).join(" | ");
+      resolve({
+        started: false,
+        ok: false,
+        timedOut: true,
+        timeoutMs,
+        error: "browserctl.py " + String(args && args[0] || "") + " \u8D85\u65F6(" + timeoutMs + "ms),\u5DF2\u7EC8\u6B62\u8FDB\u7A0B\u6811" + (detail ? " \u2014 " + detail : "")
+      });
     }, timeoutMs);
-    child.on("exit", () => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      resolve({ started: true });
+    child.on("exit", (code, signal) => {
+      const detail = String(stderrTail || stdoutTail || "").trim().split(/\r?\n/).slice(-6).join(" | ");
+      finish({
+        started: true,
+        ok: code === 0,
+        exitCode: code === void 0 ? null : code,
+        signal: signal || null,
+        ...code === 0 ? {} : { error: "\u9000\u51FA\u7801 " + code + (signal ? " / \u4FE1\u53F7 " + signal : "") + (detail ? " \u2014 " + detail : "") }
+      });
     });
     child.on("error", (e) => {
-      if (done) return;
-      done = true;
-      clearTimeout(timer);
-      resolve({ started: false, error: String(e && e.message || e) });
+      finish({ started: false, ok: false, error: String(e && e.message || e) });
     });
   });
 }
@@ -5718,7 +6028,7 @@ async function publicLeaseProbe(port) {
   }
 }
 async function tryReuseLease() {
-  const sec = readSecrets();
+  const sec = readSecretsForWrite();
   if (!(Number(sec.frp_remote_port) > 0)) return null;
   const result = runBrowserctl(["start"]);
   if (result.started === false) return null;
@@ -5739,8 +6049,25 @@ async function tryReuseLease() {
   tunnelState.sessionTunnel = true;
   return { ok: true, started: true, forwarder: true, tunnel: tunnel.tunnel, reusedLease: true };
 }
-async function buildTunnel() {
+async function buildTunnel(options = {}) {
   if (!ROOT) return { ok: false, started: false, forwarder: false, error: coreNotFoundError() };
+  if (tunnelState.stopRunning) {
+    return {
+      ok: false,
+      started: false,
+      forwarder: false,
+      error: "\u96A7\u9053\u6B63\u5728\u505C\u6B62(/stop \u8FDB\u884C\u4E2D),\u5DF2\u53D6\u6D88\u672C\u6B21\u542F\u52A8;\u8BF7\u7A0D\u540E\u91CD\u8BD5"
+    };
+  }
+  if (tunnelState.repairRunning) {
+    return {
+      ok: false,
+      started: false,
+      forwarder: false,
+      error: "\u96A7\u9053\u6B63\u5728\u5C31\u5730\u4FEE\u590D(repair-tunnel \u8FDB\u884C\u4E2D),\u5DF2\u53D6\u6D88\u672C\u6B21\u542F\u52A8;\u8BF7\u7A0D\u540E\u91CD\u8BD5"
+    };
+  }
+  const stopWaitMs = Number(options && options.stopTimeoutMs) > 0 ? Number(options.stopTimeoutMs) : stopTimeoutMs();
   const startedAt = Date.now();
   if (tunnelState.sessionTunnel) {
     const fwd2 = await portOpen(gatePort());
@@ -5835,12 +6162,12 @@ async function buildTunnel() {
 }
 
 // src/host/gate-readers.js
-import crypto2 from "node:crypto";
-import { closeSync as closeSync3, existsSync as existsSync5, openSync as openSync3, readFileSync as readFileSync6, readSync as readSync3, statSync as statSync2 } from "node:fs";
+import crypto3 from "node:crypto";
+import { closeSync as closeSync4, existsSync as existsSync5, openSync as openSync4, readFileSync as readFileSync6, readSync as readSync3, statSync as statSync2 } from "node:fs";
 import os from "node:os";
 import path6 from "node:path";
 function applyOfficialSession(j) {
-  const sec = readSecrets();
+  const sec = readSecretsForWrite();
   sec.server_mode = "official";
   sec.server_uid = j.uid;
   sec.server_email = j.email || "";
@@ -5920,7 +6247,7 @@ function tailLogText(file, maxBytes) {
     const st = statSync2(file);
     if (!Number(st.size)) return { text: "", truncated: false };
     const start = Math.max(0, Number(st.size) - maxBytes);
-    const fd = openSync3(file, "r");
+    const fd = openSync4(file, "r");
     try {
       const buf = Buffer.alloc(Number(st.size) - start);
       readSync3(fd, buf, 0, buf.length, start);
@@ -5932,7 +6259,7 @@ function tailLogText(file, maxBytes) {
       }
       return { text, truncated: false };
     } finally {
-      closeSync3(fd);
+      closeSync4(fd);
     }
   } catch {
     return { text: "", truncated: false };
@@ -5982,13 +6309,18 @@ function exportDir() {
   return base;
 }
 function totpWrite(enabled, reset) {
-  const cur = readState();
+  let cur;
+  try {
+    cur = readStateForWrite();
+  } catch (e) {
+    return { ok: false, error: String(e && e.message || e) };
+  }
   const patch = {
     totp_enabled: !!enabled,
     gate_kick_seq: (cur.gate_kick_seq || 0) + 1
   };
   if (enabled && (reset || !cur.totp_secret)) {
-    patch.totp_secret = base32Encode(crypto2.randomBytes(20));
+    patch.totp_secret = base32Encode(crypto3.randomBytes(20));
   }
   if (!enabled && reset) patch.totp_secret = void 0;
   if (enabled) patch.gate_kicked_devs = void 0;
@@ -6042,10 +6374,33 @@ function readEvents() {
     return [];
   }
 }
+var DEVICE_DISPLAY_FIELDS = [
+  "key",
+  "dev",
+  "name",
+  "kind",
+  "ip",
+  "loc",
+  "ua",
+  "online",
+  "online_since",
+  "last_seen",
+  "first_seen",
+  "times",
+  "total_online"
+];
+function projectDeviceRow(row) {
+  const out = {};
+  for (const field of DEVICE_DISPLAY_FIELDS) {
+    if (row[field] !== void 0) out[field] = row[field];
+  }
+  return out;
+}
 function readDevices() {
   try {
     const rows = JSON.parse(readFileSync6(DEVICES_PATH, "utf8"));
-    return Array.isArray(rows) ? rows : [];
+    if (!Array.isArray(rows)) return [];
+    return rows.filter((r) => r && typeof r === "object" && !Array.isArray(r)).map(projectDeviceRow);
   } catch {
     return [];
   }
@@ -6206,8 +6561,71 @@ var hotReload = async (req, res, url) => {
 
 // src/host/routes/lifecycle.js
 var HOST_STARTED_AT = Math.round(Date.now() - process.uptime() * 1e3);
+var DEFAULT_STOP_JOIN_TIMEOUT_MS = 180 * 1e3;
+function stopJoinTimeoutMs() {
+  const n = Number(process.env.BC_STOP_JOIN_TIMEOUT_MS);
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : DEFAULT_STOP_JOIN_TIMEOUT_MS;
+}
+function waitForBusy(promise) {
+  if (!promise) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      resolve(false);
+    }, stopJoinTimeoutMs());
+    Promise.resolve(promise).then(
+      () => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(true);
+        }
+      },
+      () => {
+        if (!settled) {
+          settled = true;
+          clearTimeout(timer);
+          resolve(true);
+        }
+      }
+    );
+  });
+}
+async function waitForStopIdle() {
+  for (let i = 0; i < 4; i++) {
+    const gate = tunnelState.stopRunning;
+    if (!gate) return true;
+    if (!await waitForBusy(gate)) return false;
+    if (tunnelState.stopRunning === gate) return true;
+  }
+  return false;
+}
+async function waitForStartIdle() {
+  for (let i = 0; i < 4; i++) {
+    const gate = tunnelState.ensureRunning || tunnelState.repairRunning;
+    if (!gate) return true;
+    if (!await waitForBusy(gate)) return false;
+    if (tunnelState.ensureRunning === gate || tunnelState.repairRunning === gate) return true;
+  }
+  return false;
+}
 var ensure = async (req, res, url) => {
-  if (tunnelState.ensureRunning) {
+  if (tunnelState.stopRunning) {
+    const idle = await waitForStopIdle();
+    if (!idle) {
+      sendJson(res, 409, {
+        ok: false,
+        pending: false,
+        error: "\u96A7\u9053\u6B63\u5728\u505C\u6B62,\u8BF7\u7A0D\u540E\u91CD\u8BD5",
+        link: secretLink(),
+        tunnel: tunnelReady().tunnel
+      });
+      return;
+    }
+  }
+  if (tunnelState.repairRunning || tunnelState.ensureRunning) {
     sendJson(res, 200, {
       ok: true,
       pending: true,
@@ -6266,20 +6684,88 @@ var status = async (req, res, url) => {
   return;
 };
 var stop = async (req, res, url) => {
-  try {
-    const sec = readSecrets();
-    if (sec.server_mode === "official" && sec.server_token) {
-      await fetch(OFFICIAL_API_BASE + "/api/release-port", {
-        method: "POST",
-        headers: { authorization: "Bearer " + sec.server_token },
-        signal: AbortSignal.timeout(5e3)
-      });
-    }
-  } catch (e) {
-    console.error("[browserctl] release-port \u5F02\u5E38:", e);
+  if (tunnelState.stopRunning) {
+    sendJson(res, 409, { ok: false, pending: true, error: "\u96A7\u9053\u6B63\u5728\u505C\u6B62,\u8BF7\u7A0D\u540E\u91CD\u8BD5" });
+    return;
   }
-  sendJson(res, 200, runBrowserctl(["stop"]));
-  return;
+  let settle = null;
+  const gate = new Promise((resolve) => {
+    settle = resolve;
+  });
+  tunnelState.stopRunning = gate;
+  try {
+    if (tunnelState.ensureRunning || tunnelState.repairRunning) {
+      const idle = await waitForStartIdle();
+      if (!idle) {
+        sendJson(res, 409, {
+          ok: false,
+          pending: true,
+          error: "\u96A7\u9053\u6B63\u5728\u542F\u52A8/\u4FEE\u590D,\u672A\u80FD\u505C\u6B62;\u8BF7\u7B49\u542F\u52A8\u5B8C\u6210\u540E\u518D\u8BD5"
+        });
+        return;
+      }
+    }
+    const stopRes = await runBrowserctlAsync(["stop"], stopTimeoutMs());
+    if (stopRes.timedOut || stopRes.error || stopRes.started === false || stopRes.ok === false) {
+      const timedOut = !!stopRes.timedOut;
+      sendJson(res, timedOut ? 504 : 500, {
+        ok: false,
+        started: false,
+        stopped: false,
+        timedOut,
+        error: describeRunFailure(stopRes)
+      });
+      return;
+    }
+    tunnelState.sessionTunnel = false;
+    let sec = {};
+    try {
+      sec = readSecrets();
+    } catch {
+      sec = {};
+    }
+    const official = sec.server_mode === "official" && !!sec.server_token;
+    let released = false;
+    if (official) {
+      let detail = "";
+      try {
+        const r = await fetch(OFFICIAL_API_BASE + "/api/release-port", {
+          method: "POST",
+          headers: { authorization: "Bearer " + sec.server_token },
+          signal: AbortSignal.timeout(5e3)
+        });
+        let j = {};
+        try {
+          j = await r.json();
+        } catch {
+          j = {};
+        }
+        if (!r.ok) {
+          detail = "HTTP " + r.status + (j && j.error ? ": " + j.error : "");
+        } else if (!j || j.ok !== true) {
+          detail = "\u54CD\u5E94\u672A\u786E\u8BA4\u6210\u529F" + (j && j.error ? ": " + j.error : "");
+        } else {
+          released = true;
+        }
+      } catch (e) {
+        detail = String(e && e.message || e);
+      }
+      if (!released) {
+        sendJson(res, 502, {
+          ok: false,
+          started: true,
+          stopped: true,
+          released: false,
+          error: "\u672C\u673A\u96A7\u9053\u5DF2\u505C\u6B62,\u4F46\u91CA\u653E\u670D\u52A1\u7AEF\u7AEF\u53E3\u5931\u8D25:" + detail + "(\u7AEF\u53E3\u79DF\u7EA6\u53EF\u80FD\u4ECD\u88AB\u5360\u7528,\u4E0B\u6B21\u5EFA\u7ACB\u65F6\u4F1A\u7531 claim \u8986\u76D6)"
+        });
+        return;
+      }
+    }
+    sendJson(res, 200, { ok: true, started: true, stopped: true, released });
+  } finally {
+    if (tunnelState.stopRunning === gate) tunnelState.stopRunning = null;
+    if (settle) settle();
+  }
 };
 var elevate = async (req, res, url) => {
   if (!isLocalCall(req)) {
@@ -6363,30 +6849,61 @@ var fixAv = async (req, res, url) => {
   return;
 };
 var repairTunnel = async (req, res, url) => {
-  const result = runBrowserctl(["start"]);
-  if (result.started === false) {
-    sendJson(res, 503, { ok: false, error: result.error || "\u65E0\u6CD5\u542F\u52A8 browserctl.py", tunnel: tunnelReady().tunnel });
+  if (tunnelState.stopRunning) {
+    const idle = await waitForStopIdle();
+    if (!idle) {
+      sendJson(res, 409, {
+        ok: false,
+        pending: true,
+        error: "\u96A7\u9053\u6B63\u5728\u505C\u6B62,\u8BF7\u7A0D\u540E\u91CD\u8BD5",
+        tunnel: tunnelReady().tunnel
+      });
+      return;
+    }
+  }
+  if (tunnelState.ensureRunning || tunnelState.repairRunning) {
+    sendJson(res, 409, {
+      ok: false,
+      pending: true,
+      error: "\u96A7\u9053\u6B63\u5728\u542F\u52A8/\u4FEE\u590D\u4E2D,\u8BF7\u7A0D\u540E\u91CD\u8BD5",
+      tunnel: tunnelReady().tunnel
+    });
     return;
   }
-  const deadline = Date.now() + 1e5;
-  let fwd = false;
-  let tunnel = tunnelReady();
-  while (Date.now() < deadline) {
-    fwd = await portOpen(gatePort());
-    if (fwd) {
-      tunnel = tunnelReady();
-      if (tunnel.ok) break;
-    }
-    await new Promise((r) => setTimeout(r, 600));
-  }
-  const ok = !!(fwd && tunnel.ok);
-  sendJson(res, ok ? 200 : 503, {
-    ok,
-    forwarder: fwd,
-    error: ok ? "" : tunnel.error || (fwd ? "frp \u96A7\u9053\u672A\u5C31\u7EEA" : "\u672C\u673A\u95F8\u673A\u672A\u5C31\u7EEA"),
-    tunnel: tunnel.tunnel
+  let settle = null;
+  const gate = new Promise((resolve) => {
+    settle = resolve;
   });
-  return;
+  tunnelState.repairRunning = gate;
+  try {
+    const result = runBrowserctl(["start"]);
+    if (result.started === false) {
+      sendJson(res, 503, { ok: false, error: result.error || "\u65E0\u6CD5\u542F\u52A8 browserctl.py", tunnel: tunnelReady().tunnel });
+      return;
+    }
+    const deadline = Date.now() + 1e5;
+    let fwd = false;
+    let tunnel = tunnelReady();
+    while (Date.now() < deadline) {
+      fwd = await portOpen(gatePort());
+      if (fwd) {
+        tunnel = tunnelReady();
+        if (tunnel.ok) break;
+      }
+      await new Promise((r) => setTimeout(r, 600));
+    }
+    const ok = !!(fwd && tunnel.ok);
+    sendJson(res, ok ? 200 : 503, {
+      ok,
+      forwarder: fwd,
+      error: ok ? "" : tunnel.error || (fwd ? "frp \u96A7\u9053\u672A\u5C31\u7EEA" : "\u672C\u673A\u95F8\u673A\u672A\u5C31\u7EEA"),
+      tunnel: tunnel.tunnel
+    });
+    return;
+  } finally {
+    if (tunnelState.repairRunning === gate) tunnelState.repairRunning = null;
+    if (settle) settle();
+  }
 };
 var ROUTES = {
   "/browserctl/api/ensure": ensure,
@@ -6479,11 +6996,29 @@ var pairLong = async (req, res, url) => {
   }
   return;
 };
+var SESSION_DISPLAY_FIELDS = ["dev", "devid", "name", "kind", "ip", "ua", "ts", "since", "loc"];
+function projectSessions(rows) {
+  if (!Array.isArray(rows)) return [];
+  return rows.map((row) => {
+    const out = {};
+    for (const field of SESSION_DISPLAY_FIELDS) {
+      if (row && row[field] !== void 0) out[field] = row[field];
+    }
+    return out;
+  });
+}
 var totp = async (req, res, url) => {
+  const local = isLocalCall(req);
   const st = readState();
   const enabled = !!st.totp_enabled;
+  const sessions = projectSessions(readSessions());
+  const devices = readDevices();
+  if (!local) {
+    sendJson(res, 200, { enabled, local: false, sessions, devices });
+    return;
+  }
   const secret = st.totp_secret || null;
-  const base = { enabled, secret, sessions: readSessions(), devices: readDevices(), events: readEvents() };
+  const base = { enabled, local: true, secret, sessions, devices, events: readEvents() };
   if (enabled && secret) {
     base.uri = totpUri(secret);
     try {
@@ -6537,7 +7072,13 @@ var totpKick = async (req, res, url) => {
     } catch {
     }
   }
-  const st = readState();
+  let st;
+  try {
+    st = readStateForWrite();
+  } catch (e) {
+    sendJson(res, 500, { ok: false, error: "\u72B6\u6001\u6587\u4EF6\u4E0D\u53EF\u8BFB,\u5DF2\u62D2\u7EDD\u5199\u5165:" + String(e && e.message || e) });
+    return;
+  }
   const kickPatch = dev ? { gate_kick_devs: [...st.gate_kick_devs || [], dev] } : { gate_kick_seq: (st.gate_kick_seq || 0) + 1 };
   try {
     writeStateFields(kickPatch);
@@ -6560,12 +7101,13 @@ var ROUTES2 = {
 // src/host/routes/security.js
 var blacklistRemove = async (req, res, url) => {
   const ip = (url.searchParams.get("ip") || "").trim();
-  if (!ip) {
-    sendJson(res, 400, { ok: false, error: "\u7F3A\u5C11 ip \u53C2\u6570" });
+  const dev = (url.searchParams.get("dev") || "").trim();
+  if (!ip && !dev) {
+    sendJson(res, 400, { ok: false, error: "\u7F3A\u5C11 ip \u6216 dev \u53C2\u6570" });
     return;
   }
   const rows = readBlacklist();
-  const next = rows.filter((r) => r.ip !== ip);
+  const next = ip ? rows.filter((r) => r.ip !== ip) : rows.filter((r) => !(!(r.ip || "").trim() && (r.dev || "").trim() === dev));
   try {
     writeBlacklist(next);
   } catch (e) {
@@ -6715,9 +7257,21 @@ var gateRestart = async (req, res, url) => {
       signal: AbortSignal.timeout(4e3)
     });
     const j = await r.json().catch(() => ({}));
-    sendJson(res, j && j.ok ? 200 : 502, j);
+    const confirmed = r.ok && j && j.ok === true && j.restarting === true;
+    if (confirmed) {
+      sendJson(res, 200, j);
+    } else {
+      sendJson(res, 502, {
+        ok: false,
+        error: j && j.error || "\u95F8\u673A\u672A\u786E\u8BA4\u91CD\u542F(HTTP " + r.status + ")",
+        gateStatus: r.status
+      });
+    }
   } catch (e) {
-    sendJson(res, 200, { ok: true, restarting: true, hint: "\u95F8\u673A\u5DF2\u9000\u51FA,\u6B63\u5728\u91CD\u542F" });
+    sendJson(res, 503, {
+      ok: false,
+      error: "\u95F8\u673A\u672A\u8FD0\u884C\u6216\u4E0D\u53EF\u8FBE,\u65E0\u6CD5\u91CD\u542F: " + String(e && e.message || e)
+    });
   }
   return;
 };
@@ -6752,10 +7306,14 @@ var ROUTES3 = {
 };
 
 // src/host/routes/account.js
-import { spawn as spawn4 } from "node:child_process";
-import crypto3 from "node:crypto";
+import { spawn as spawn3 } from "node:child_process";
+import crypto4 from "node:crypto";
 import path8 from "node:path";
 var oauthBegin = async (req, res, url) => {
+  if (!isLocalCall(req)) {
+    sendJson(res, 403, LOCAL_ONLY_DENY);
+    return;
+  }
   if (req.method !== "POST") {
     sendJson(res, 405, { ok: false, error: "POST only" });
     return;
@@ -6786,6 +7344,10 @@ var oauthBegin = async (req, res, url) => {
   return;
 };
 var oauthOpen = async (req, res, url) => {
+  if (!isLocalCall(req)) {
+    sendJson(res, 403, LOCAL_ONLY_DENY);
+    return;
+  }
   if (req.method !== "POST") {
     sendJson(res, 405, { ok: false, error: "POST only" });
     return;
@@ -6811,7 +7373,7 @@ var oauthOpen = async (req, res, url) => {
   let launched = false;
   for (const [bin, args] of candidates) {
     try {
-      const child = spawn4(bin, args, {
+      const child = spawn3(bin, args, {
         cwd: path8.dirname(SCRIPT_PATH),
         stdio: "ignore",
         detached: true,
@@ -6833,6 +7395,10 @@ var oauthOpen = async (req, res, url) => {
   return;
 };
 var oauthPoll = async (req, res, url) => {
+  if (!isLocalCall(req)) {
+    sendJson(res, 403, LOCAL_ONLY_DENY);
+    return;
+  }
   if (req.method !== "POST") {
     sendJson(res, 405, { ok: false, error: "POST only" });
     return;
@@ -6877,11 +7443,21 @@ var oauthPoll = async (req, res, url) => {
   return;
 };
 var serverLogout = async (req, res, url) => {
+  if (!isLocalCall(req)) {
+    sendJson(res, 403, LOCAL_ONLY_DENY);
+    return;
+  }
   if (req.method !== "POST") {
     sendJson(res, 405, { ok: false, error: "POST only" });
     return;
   }
-  const sec = readSecrets();
+  let sec;
+  try {
+    sec = readSecretsForWrite();
+  } catch (e) {
+    sendJson(res, 500, { ok: false, error: "\u51ED\u636E\u6587\u4EF6\u4E0D\u53EF\u8BFB,\u5DF2\u62D2\u7EDD\u5199\u5165:" + String(e && e.message || e) });
+    return;
+  }
   delete sec.server_uid;
   delete sec.server_email;
   delete sec.server_token;
@@ -6890,18 +7466,36 @@ var serverLogout = async (req, res, url) => {
   delete sec.frp_remote_port;
   delete sec.frp_token;
   delete sec.frp_token_official;
-  writeSecrets(sec);
   try {
+    writeSecrets(sec);
+  } catch (e) {
+    sendJson(res, 500, {
+      ok: false,
+      error: "\u767B\u51FA\u672A\u80FD\u5199\u5165\u51ED\u636E\u6587\u4EF6(\u6743\u9650/\u78C1\u76D8/\u5E76\u53D1\u51B2\u7A81),\u539F\u767B\u5F55\u6001\u53EF\u80FD\u4ECD\u6709\u6548:" + String(e && e.message || e)
+    });
+    return;
+  }
+  try {
+    const cur = readStateForWrite();
     writeStateFields({
-      link_secret: crypto3.randomBytes(16).toString("hex"),
-      gate_kick_seq: (readState().gate_kick_seq || 0) + 1
+      link_secret: crypto4.randomBytes(16).toString("hex"),
+      gate_kick_seq: (cur.gate_kick_seq || 0) + 1
     });
   } catch (e) {
+    sendJson(res, 500, {
+      ok: false,
+      error: "\u8D26\u53F7\u51ED\u636E\u5DF2\u6E05\u7406,\u4F46\u72B6\u6001\u6587\u4EF6\u5199\u5165\u5931\u8D25,\u65E7\u4F1A\u8BDD\u53EF\u80FD\u4ECD\u6709\u6548:" + String(e && e.message || e)
+    });
+    return;
   }
   sendJson(res, 200, { ok: true });
   return;
 };
 var serverLogin = async (req, res, url) => {
+  if (!isLocalCall(req)) {
+    sendJson(res, 403, LOCAL_ONLY_DENY);
+    return;
+  }
   if (req.method !== "POST") {
     sendJson(res, 405, { ok: false, error: "POST only" });
     return;
@@ -6934,7 +7528,7 @@ var serverLogin = async (req, res, url) => {
       sendJson(res, r.ok ? 401 : r.status, { ok: false, error: j && j.error || "\u767B\u5F55\u5931\u8D25,\u8BF7\u68C0\u67E5\u90AE\u7BB1\u548C\u5BC6\u7801" });
       return;
     }
-    const sec = readSecrets();
+    const sec = readSecretsForWrite();
     sec.server_mode = "official";
     sec.server_token = j.token;
     sec.server_uid = j.uid || j.user && j.user.uid || sec.server_uid;
@@ -7051,16 +7645,17 @@ var ROUTES4 = {
 };
 
 // src/host/routes/plugin.js
-import { spawn as spawn6 } from "node:child_process";
+import { spawn as spawn5 } from "node:child_process";
 import net2 from "node:net";
-import os2 from "node:os";
-import { existsSync as existsSync7, mkdirSync as mkdirSync2, readFileSync as readFileSync9, rmSync as rmSync3, statSync as statSync3, writeFileSync as writeFileSync2 } from "node:fs";
+import os3 from "node:os";
+import { existsSync as existsSync7, mkdirSync as mkdirSync2, readFileSync as readFileSync9, rmSync as rmSync2, statSync as statSync3, writeFileSync as writeFileSync2 } from "node:fs";
 import path10 from "node:path";
 
 // src/host/update.js
-import { spawn as spawn5 } from "node:child_process";
-import crypto4 from "node:crypto";
-import { copyFileSync, existsSync as existsSync6, mkdirSync, readdirSync as readdirSync2, readFileSync as readFileSync8, realpathSync, renameSync as renameSync2, rmSync as rmSync2 } from "node:fs";
+import { spawn as spawn4 } from "node:child_process";
+import crypto5 from "node:crypto";
+import os2 from "node:os";
+import { copyFileSync, existsSync as existsSync6, mkdirSync, mkdtempSync, readdirSync as readdirSync2, readFileSync as readFileSync8, realpathSync, renameSync as renameSync2, rmSync } from "node:fs";
 import path9 from "node:path";
 function cmpVersion(a, b) {
   const pa = String(a || "").replace(/^v/i, "").split(".").map((x) => Number(x) || 0);
@@ -7101,7 +7696,7 @@ function normalizeReleaseSha256(value) {
 function verifyUpdateDownload(buf, release) {
   const expected = normalizeReleaseSha256(release && release.zipSha256);
   if (!expected) return { ok: false, error: "\u66F4\u65B0\u6E90\u672A\u63D0\u4F9B SHA-256 \u6458\u8981\uFF0C\u4E3A\u907F\u514D\u6267\u884C\u672A\u6821\u9A8C\u4EE3\u7801\u5DF2\u4E2D\u6B62" };
-  const actual = crypto4.createHash("sha256").update(buf).digest("hex");
+  const actual = crypto5.createHash("sha256").update(buf).digest("hex");
   if (actual !== expected) {
     return { ok: false, error: "\u5B89\u88C5\u5305 SHA-256 \u6821\u9A8C\u4E0D\u7B26\uFF0C\u5DF2\u653E\u5F03\uFF08\u671F\u671B " + expected + "\uFF0C\u5B9E\u5F97 " + actual + "\uFF09" };
   }
@@ -7238,7 +7833,7 @@ function runProcessAsync(cmd, args, timeoutMs) {
   return new Promise((resolve) => {
     let done = false;
     let out = "";
-    const child = spawn5(cmd, args, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+    const child = spawn4(cmd, args, { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
     const timer = setTimeout(() => {
       if (done) return;
       done = true;
@@ -7268,12 +7863,12 @@ function runProcessAsync(cmd, args, timeoutMs) {
     });
   });
 }
-async function copyTreeInto(srcDir, dstDir, result, skipNames = null) {
+function collectTreeFiles(srcDir, dstDir, rows, result, skipNames) {
   let entries = [];
   try {
     entries = readdirSync2(srcDir, { withFileTypes: true });
   } catch (e) {
-    result.errors.push({ file: srcDir, error: String(e && e.message || e) });
+    result.errors.push({ file: path9.basename(srcDir), error: String(e && e.message || e) });
     return;
   }
   for (const entry of entries) {
@@ -7284,10 +7879,10 @@ async function copyTreeInto(srcDir, dstDir, result, skipNames = null) {
       try {
         mkdirSync(d, { recursive: true });
       } catch (e) {
-        result.errors.push({ file: d, error: String(e && e.message || e) });
+        result.errors.push({ file: entry.name, error: String(e && e.message || e) });
         continue;
       }
-      await copyTreeInto(s, d, result, skipNames);
+      collectTreeFiles(s, d, rows, result, skipNames);
     } else if (entry.isFile()) {
       if (isRuntimeArtifact(entry.name)) {
         result.skipped.push(entry.name);
@@ -7298,25 +7893,93 @@ async function copyTreeInto(srcDir, dstDir, result, skipNames = null) {
         (result.unchanged || (result.unchanged = [])).push(entry.name);
         continue;
       }
-      let ok = false;
-      let lastErr = "";
-      for (let attempt = 0; attempt < 3 && !ok; attempt++) {
-        try {
-          copyFileSync(s, d + ".updating");
-          renameSync2(d + ".updating", d);
-          ok = true;
-        } catch (e) {
-          lastErr = String(e && e.message || e);
-          try {
-            rmSync2(d + ".updating", { force: true });
-          } catch {
-          }
-          await new Promise((r) => setTimeout(r, 500));
-        }
-      }
-      if (ok) result.copied++;
-      else result.errors.push({ file: entry.name, error: lastErr });
+      rows.push({ src: s, dst: d, file: entry.name });
     }
+  }
+}
+async function copyTreeInto(srcDir, dstDir, result, skipNames = null) {
+  const rows = [];
+  collectTreeFiles(srcDir, dstDir, rows, result, skipNames);
+  if (result.errors.length) return false;
+  if (!rows.length) return true;
+  const backupRoot = mkdtempSync(path9.join(os2.tmpdir(), "dshremote-update-backup-"));
+  const token = String(process.pid) + "-" + Date.now() + "-" + Math.random().toString(16).slice(2);
+  const staged = [];
+  const backups = [];
+  const committed = /* @__PURE__ */ new Set();
+  const cleanupTemps = () => {
+    for (const f of staged) {
+      try {
+        rmSync(f.tmp, { force: true });
+      } catch {
+      }
+    }
+  };
+  try {
+    for (const row of rows) {
+      const tmp = row.dst + ".updating-" + token;
+      try {
+        copyFileSync(row.src, tmp);
+        staged.push({ ...row, tmp });
+      } catch (e) {
+        try {
+          rmSync(tmp, { force: true });
+        } catch {
+        }
+        result.errors.push({ file: row.file, error: String(e && e.message || e) });
+        if (/^frpc\.exe$/i.test(row.file)) continue;
+        throw e;
+      }
+    }
+    for (const row of staged) {
+      if (!existsSync6(row.dst)) continue;
+      const backup = path9.join(backupRoot, "backup-" + backups.length);
+      try {
+        copyFileSync(row.dst, backup);
+        backups.push({ dst: row.dst, backup });
+      } catch (e) {
+        result.errors.push({ file: row.file, error: "\u5907\u4EFD\u5931\u8D25:" + String(e && e.message || e) });
+        throw e;
+      }
+    }
+    for (const row of staged) {
+      try {
+        renameSync2(row.tmp, row.dst);
+        committed.add(row.dst);
+        result.copied++;
+      } catch (e) {
+        result.errors.push({ file: row.file, error: String(e && e.message || e) });
+        throw e;
+      }
+    }
+    try {
+      rmSync(backupRoot, { recursive: true, force: true });
+    } catch {
+    }
+    return true;
+  } catch (e) {
+    cleanupTemps();
+    const backupSet = new Set(backups.map((b) => b.dst));
+    for (const b of backups.reverse()) {
+      if (!committed.has(b.dst)) continue;
+      try {
+        copyFileSync(b.backup, b.dst);
+      } catch (restoreErr) {
+        result.errors.push({ file: path9.basename(b.dst), error: "\u56DE\u6EDA\u5931\u8D25:" + String(restoreErr && restoreErr.message || restoreErr) });
+      }
+    }
+    for (const dst of committed) {
+      if (backupSet.has(dst)) continue;
+      try {
+        rmSync(dst, { force: true });
+      } catch {
+      }
+    }
+    try {
+      rmSync(backupRoot, { recursive: true, force: true });
+    } catch {
+    }
+    return false;
   }
 }
 
@@ -7373,7 +8036,7 @@ async function applyUpdateAfterCopy({ wasRunning, frpcChanged, gateChanged }) {
       return { action: "tunnel", tunnelRestarting: false, tunnelRestartError: String(e && e.message || e) };
     }
   }
-  if (gateChanged && wasRunning) {
+  if (gateChanged) {
     const g = await restartGateOnly();
     return {
       action: "gate",
@@ -7383,6 +8046,32 @@ async function applyUpdateAfterCopy({ wasRunning, frpcChanged, gateChanged }) {
     };
   }
   return { action: "hot-reload", tunnelRestarting: false, gateRestarting: false };
+}
+function restoreTunnelAfterFailedUpdate() {
+  try {
+    const r = runBrowserctl(["start"]);
+    if (r && r.started === false) {
+      console.error("[browserctl] \u66F4\u65B0\u5931\u8D25\u540E\u6062\u590D\u96A7\u9053\u672A\u542F\u52A8:", r.error || "unknown");
+    }
+  } catch (e) {
+    console.error("[browserctl] \u66F4\u65B0\u5931\u8D25\u540E\u6062\u590D\u96A7\u9053\u5F02\u5E38:", e);
+  }
+}
+function findGitAncestor(startDir) {
+  let d = startDir;
+  for (let i = 0; d && i < 8; i++) {
+    const marker = path10.join(d, ".git");
+    if (existsSync7(marker)) {
+      try {
+        if (statSync3(marker).isFile() || existsSync7(path10.join(marker, "HEAD"))) return d;
+      } catch {
+      }
+    }
+    const parent = path10.dirname(d);
+    if (parent === d) break;
+    d = parent;
+  }
+  return null;
 }
 var sysinfo = async (req, res, url) => {
   try {
@@ -7399,9 +8088,13 @@ var sysinfo = async (req, res, url) => {
 };
 var config = async (req, res, url) => {
   if (req.method === "POST" || req.method === "PUT") {
+    if (!isLocalCall(req)) {
+      sendJson(res, 403, LOCAL_ONLY_DENY);
+      return;
+    }
     const mode = (url.searchParams.get("mode") || "official").trim();
     try {
-      const sec2 = readSecrets();
+      const sec2 = readSecretsForWrite();
       if (sec2.frp_token && !sec2.frp_token_official) {
         sec2.frp_token_official = sec2.frp_token;
       }
@@ -7535,6 +8228,10 @@ var updateApply = async (req, res, url) => {
     sendJson(res, 403, LOCAL_ONLY_DENY);
     return;
   }
+  if (!isLocalCall(req)) {
+    sendJson(res, 403, LOCAL_ONLY_DENY);
+    return;
+  }
   if (updateApplying) {
     sendJson(res, 409, { ok: false, error: "\u5DF2\u6709\u4E00\u6B21\u66F4\u65B0\u5728\u8FDB\u884C\u4E2D,\u8BF7\u7A0D\u5019" });
     return;
@@ -7565,6 +8262,7 @@ var updateApply = async (req, res, url) => {
     return;
   }
   updateApplying = true;
+  let stoppedForUpdate = false;
   const updTunnelRunning = tunnelWasRunning();
   applyProgress = { phase: "downloading", pct: 2, done: 0, total: 0, error: "", at: Date.now() };
   const fail = (code, obj) => {
@@ -7593,7 +8291,7 @@ var updateApply = async (req, res, url) => {
       fail(502, { ok: false, error: "\u66F4\u65B0\u6E90\u6CA1\u6709\u53EF\u7528\u7684 zip \u76F4\u94FE" });
       return;
     }
-    const tmpDir = path10.join(os2.tmpdir(), "dshremote-update-" + Date.now());
+    const tmpDir = path10.join(os3.tmpdir(), "dshremote-update-" + Date.now());
     mkdirSync2(tmpDir, { recursive: true });
     const zipPath = path10.join(tmpDir, "update.zip");
     let buf = null;
@@ -7666,21 +8364,36 @@ var updateApply = async (req, res, url) => {
     const plan = planUpdate(pkgRoot);
     if (plan.frpcChanged && updTunnelRunning) {
       applyProgress.phase = "stopping";
-      await runBrowserctlAsync(["stop"], 3e4);
+      const stopRes = await runBrowserctlAsync(["stop"], stopTimeoutMs());
+      if (stopRes.timedOut || stopRes.error || stopRes.started === false || stopRes.ok === false) {
+        fail(502, { ok: false, error: "\u66F4\u65B0\u524D\u505C\u6B62\u96A7\u9053\u5931\u8D25,\u672A\u8986\u76D6\u4EFB\u4F55\u6587\u4EF6:" + (stopRes.error || (stopRes.timedOut ? "stop \u8D85\u65F6" : "stop \u672A\u6210\u529F")) });
+        return;
+      }
       await new Promise((r) => setTimeout(r, 1e3));
+      stoppedForUpdate = true;
     }
     const result = { copied: 0, skipped: [], unchanged: [], errors: [] };
     applyProgress.phase = "copying";
     applyProgress.pct = 98;
-    await copyTreeInto(
+    const copyOk = await copyTreeInto(
       pkgRoot,
       PKG_ROOT,
       result,
       plan.frpcChanged ? null : /* @__PURE__ */ new Set(["frpc.exe"])
     );
+    if (!copyOk || result.copied === 0 && result.errors.length > 0) {
+      if (stoppedForUpdate) restoreTunnelAfterFailedUpdate();
+      fail(500, {
+        ok: false,
+        error: "\u6587\u4EF6\u8986\u76D6\u672A\u5B8C\u6210(\u5DF2\u56DE\u6EDA):" + (result.errors.map((e) => e.file).join(", ") || "\u6CA1\u6709\u6587\u4EF6\u88AB\u590D\u5236"),
+        copied: result.copied
+      });
+      return;
+    }
     const fatal = result.errors.filter((e) => !/^frpc\.exe$/i.test(e.file));
-    rmSync3(tmpDir, { recursive: true, force: true });
+    rmSync2(tmpDir, { recursive: true, force: true });
     if (fatal.length) {
+      if (stoppedForUpdate) restoreTunnelAfterFailedUpdate();
       fail(500, {
         ok: false,
         error: "\u90E8\u5206\u6587\u4EF6\u8986\u76D6\u5931\u8D25(\u88AB\u5360\u7528):" + fatal.map((e) => e.file).join(", ") + "\u3002\u8BF7\u5173\u95ED\u5360\u7528\u7A0B\u5E8F\u540E\u91CD\u8BD5",
@@ -7718,6 +8431,7 @@ var updateApply = async (req, res, url) => {
       restartRequired: true
     });
   } catch (e) {
+    if (stoppedForUpdate) restoreTunnelAfterFailedUpdate();
     fail(500, { ok: false, error: "\u81EA\u66F4\u65B0\u5931\u8D25:" + (e && e.message || String(e)) });
   } finally {
     updateApplying = false;
@@ -7728,6 +8442,10 @@ var updateApplyStatus = async (req, res, url) => {
   return;
 };
 var updateImport = async (req, res, url) => {
+  if (!isLocalCall(req)) {
+    sendJson(res, 403, LOCAL_ONLY_DENY);
+    return;
+  }
   if ((req.method || "GET") !== "POST") {
     sendJson(res, 405, { ok: false, error: "POST only" });
     return;
@@ -7746,41 +8464,37 @@ var updateImport = async (req, res, url) => {
   }
   applyProgress = { phase: "idle", pct: 0, done: 0, total: 0, error: "", at: Date.now() };
   const impForm = detectInstallForm();
-  let gitRoot = null;
-  for (let d = impForm.dir, i = 0; d && i < 8; i++) {
-    if (existsSync7(path10.join(d, ".git"))) {
-      gitRoot = d;
-      break;
-    }
-    const parent = path10.dirname(d);
-    if (parent === d) break;
-    d = parent;
-  }
+  const gitRoot = findGitAncestor(impForm.dir);
   if (gitRoot) {
     sendJson(res, 403, { ok: false, error: "\u63D2\u4EF6\u76EE\u5F55\u4F4D\u4E8E git \u4ED3\u5E93\u5185,\u5BFC\u5165\u66F4\u65B0\u4F1A\u5F04\u810F\u5DE5\u4F5C\u533A;\u8BF7\u5728\u4ED3\u5E93 git pull,\u6216\u628A zip \u89E3\u538B\u5230\u72EC\u7ACB\u76EE\u5F55\u5B89\u88C5" });
     return;
   }
+  updateApplying = true;
+  const abortBeforeImport = (code, obj) => {
+    updateApplying = false;
+    sendJson(res, code, obj);
+  };
   let buf = null;
   try {
     buf = await readRawBody(req, IMPORT_MAX_BYTES);
   } catch (e) {
     const msg = String(e && e.message || e);
     if (msg.indexOf("PAYLOAD_TOO_LARGE") === 0) {
-      sendJson(res, 413, { ok: false, error: "\u6587\u4EF6\u8D85\u8FC7 " + Math.round(IMPORT_MAX_BYTES / 1024 / 1024) + "MB \u4E0A\u9650,\u4E0D\u662F\u6709\u6548\u7684\u63D2\u4EF6\u5305" });
+      abortBeforeImport(413, { ok: false, error: "\u6587\u4EF6\u8D85\u8FC7 " + Math.round(IMPORT_MAX_BYTES / 1024 / 1024) + "MB \u4E0A\u9650,\u4E0D\u662F\u6709\u6548\u7684\u63D2\u4EF6\u5305" });
     } else {
-      sendJson(res, 400, { ok: false, error: "\u8BFB\u53D6\u4E0A\u4F20\u5185\u5BB9\u5931\u8D25:" + msg });
+      abortBeforeImport(400, { ok: false, error: "\u8BFB\u53D6\u4E0A\u4F20\u5185\u5BB9\u5931\u8D25:" + msg });
     }
     return;
   }
   if (!buf || !buf.length) {
-    sendJson(res, 400, { ok: false, error: "\u6CA1\u6709\u6536\u5230\u6587\u4EF6\u5185\u5BB9,\u8BF7\u91CD\u65B0\u9009\u62E9 zip \u5B89\u88C5\u5305" });
+    abortBeforeImport(400, { ok: false, error: "\u6CA1\u6709\u6536\u5230\u6587\u4EF6\u5185\u5BB9,\u8BF7\u91CD\u65B0\u9009\u62E9 zip \u5B89\u88C5\u5305" });
     return;
   }
   if (!looksLikeZip(buf)) {
-    sendJson(res, 422, { ok: false, error: "\u6240\u9009\u6587\u4EF6\u4E0D\u662F zip \u5B89\u88C5\u5305(\u53EF\u80FD\u6CA1\u4E0B\u5B8C\u6216\u9009\u9519\u6587\u4EF6),\u8BF7\u91CD\u65B0\u4E0B\u8F7D\u5B98\u65B9 zip" });
+    abortBeforeImport(422, { ok: false, error: "\u6240\u9009\u6587\u4EF6\u4E0D\u662F zip \u5B89\u88C5\u5305(\u53EF\u80FD\u6CA1\u4E0B\u5B8C\u6216\u9009\u9519\u6587\u4EF6),\u8BF7\u91CD\u65B0\u4E0B\u8F7D\u5B98\u65B9 zip" });
     return;
   }
-  updateApplying = true;
+  let stoppedForUpdate = false;
   const impTunnelRunning = tunnelWasRunning();
   const fail = (code, obj) => {
     applyProgress = {
@@ -7794,7 +8508,7 @@ var updateImport = async (req, res, url) => {
     sendJson(res, code, obj);
   };
   try {
-    const tmpDir = path10.join(os2.tmpdir(), "dshremote-import-" + Date.now());
+    const tmpDir = path10.join(os3.tmpdir(), "dshremote-import-" + Date.now());
     mkdirSync2(tmpDir, { recursive: true });
     applyProgress = { phase: "validating", pct: 20, done: 0, total: buf.length, error: "", at: Date.now() };
     const zipPath = path10.join(tmpDir, "import.zip");
@@ -7824,21 +8538,36 @@ var updateImport = async (req, res, url) => {
     if (plan.frpcChanged && impTunnelRunning) {
       applyProgress.phase = "stopping";
       applyProgress.pct = 80;
-      await runBrowserctlAsync(["stop"], 3e4);
+      const stopRes = await runBrowserctlAsync(["stop"], stopTimeoutMs());
+      if (stopRes.timedOut || stopRes.error || stopRes.started === false || stopRes.ok === false) {
+        fail(502, { ok: false, error: "\u5BFC\u5165\u66F4\u65B0\u524D\u505C\u6B62\u96A7\u9053\u5931\u8D25,\u672A\u8986\u76D6\u4EFB\u4F55\u6587\u4EF6:" + (stopRes.error || (stopRes.timedOut ? "stop \u8D85\u65F6" : "stop \u672A\u6210\u529F")) });
+        return;
+      }
       await new Promise((r) => setTimeout(r, 1e3));
+      stoppedForUpdate = true;
     }
     const result = { copied: 0, skipped: [], unchanged: [], errors: [] };
     applyProgress.phase = "copying";
     applyProgress.pct = 98;
-    await copyTreeInto(
+    const copyOk = await copyTreeInto(
       v.pkgRoot,
       PKG_ROOT,
       result,
       plan.frpcChanged ? null : /* @__PURE__ */ new Set(["frpc.exe"])
     );
+    if (!copyOk || result.copied === 0 && result.errors.length > 0) {
+      if (stoppedForUpdate) restoreTunnelAfterFailedUpdate();
+      fail(500, {
+        ok: false,
+        error: "\u6587\u4EF6\u8986\u76D6\u672A\u5B8C\u6210(\u5DF2\u56DE\u6EDA):" + (result.errors.map((e) => e.file).join(", ") || "\u6CA1\u6709\u6587\u4EF6\u88AB\u590D\u5236"),
+        copied: result.copied
+      });
+      return;
+    }
     const fatal = result.errors.filter((e) => !/^frpc\.exe$/i.test(e.file));
-    rmSync3(tmpDir, { recursive: true, force: true });
+    rmSync2(tmpDir, { recursive: true, force: true });
     if (fatal.length) {
+      if (stoppedForUpdate) restoreTunnelAfterFailedUpdate();
       fail(500, {
         ok: false,
         error: "\u90E8\u5206\u6587\u4EF6\u8986\u76D6\u5931\u8D25(\u88AB\u5360\u7528):" + fatal.map((e) => e.file).join(", ") + "\u3002\u8BF7\u5173\u95ED\u5360\u7528\u7A0B\u5E8F\u540E\u91CD\u8BD5",
@@ -7873,12 +8602,17 @@ var updateImport = async (req, res, url) => {
       restartRequired: true
     });
   } catch (e) {
+    if (stoppedForUpdate) restoreTunnelAfterFailedUpdate();
     fail(500, { ok: false, error: "\u5BFC\u5165\u66F4\u65B0\u5931\u8D25:" + (e && e.message || String(e)) });
   } finally {
     updateApplying = false;
   }
 };
 var ticketExportDiag = async (req, res, url) => {
+  if (!isLocalCall(req)) {
+    sendJson(res, 403, LOCAL_ONLY_DENY);
+    return;
+  }
   if ((req.method || "GET") !== "GET") {
     sendJson(res, 405, { ok: false, error: "GET only" });
     return;
@@ -7947,12 +8681,12 @@ var ticketExportDiag = async (req, res, url) => {
   };
   try {
     parts.push("---- \u7CFB\u7EDF\u4FE1\u606F ----");
-    parts.push("\u4E3B\u673A\u540D: " + (os2.hostname() || "-"));
-    parts.push("\u7CFB\u7EDF: " + os2.type() + " " + os2.release() + " (" + os2.arch() + ")");
-    const cpus = os2.cpus() || [];
+    parts.push("\u4E3B\u673A\u540D: " + (os3.hostname() || "-"));
+    parts.push("\u7CFB\u7EDF: " + os3.type() + " " + os3.release() + " (" + os3.arch() + ")");
+    const cpus = os3.cpus() || [];
     parts.push("CPU: " + (cpus[0] && cpus[0].model || "-") + " \xD7" + cpus.length);
-    parts.push("\u5185\u5B58: \u53EF\u7528 " + Math.round(os2.freemem() / 1048576) + " MB / \u5171 " + Math.round(os2.totalmem() / 1048576) + " MB");
-    parts.push("\u5F00\u673A\u65F6\u957F: " + Math.round(os2.uptime() / 3600) + " \u5C0F\u65F6");
+    parts.push("\u5185\u5B58: \u53EF\u7528 " + Math.round(os3.freemem() / 1048576) + " MB / \u5171 " + Math.round(os3.totalmem() / 1048576) + " MB");
+    parts.push("\u5F00\u673A\u65F6\u957F: " + Math.round(os3.uptime() / 3600) + " \u5C0F\u65F6");
     parts.push("\u63D2\u4EF6\u8FD0\u884C\u65F6: Node " + process.version);
     if (Number(st.watchdog_last_respawn) > 0) parts.push("\u770B\u95E8\u72D7\u6700\u8FD1\u91CD\u62C9: " + fmtSec(st.watchdog_last_respawn));
     if (Number(st.tunnel_ts) > 0) parts.push("\u96A7\u9053\u72B6\u6001\u66F4\u65B0: " + fmtSec(st.tunnel_ts));
@@ -8102,6 +8836,10 @@ var ticketExportDiag = async (req, res, url) => {
   return;
 };
 var ticketReveal = async (req, res, url) => {
+  if (!isLocalCall(req)) {
+    sendJson(res, 403, LOCAL_ONLY_DENY);
+    return;
+  }
   if ((req.method || "GET") !== "GET") {
     sendJson(res, 405, { ok: false, error: "GET only" });
     return;
@@ -8126,7 +8864,7 @@ var ticketReveal = async (req, res, url) => {
     return;
   }
   try {
-    const child = spawn6("explorer", ["/select," + resolved], { detached: true, stdio: "ignore" });
+    const child = spawn5("explorer", ["/select," + resolved], { detached: true, stdio: "ignore" });
     child.on("error", () => {
     });
     child.unref();
@@ -8222,9 +8960,9 @@ var ROUTES6 = {
 };
 
 // src/host/routes/dsh-restart.js
-import { spawn as spawn7 } from "node:child_process";
-import { mkdirSync as mkdirSync3, rmSync as rmSync4, writeFileSync as writeFileSync3 } from "node:fs";
-import os3 from "node:os";
+import { spawn as spawn6 } from "node:child_process";
+import { mkdirSync as mkdirSync3, rmSync as rmSync3, writeFileSync as writeFileSync3 } from "node:fs";
+import os4 from "node:os";
 import path11 from "node:path";
 var DETACHED_PROCESS = 8;
 var CREATE_NEW_PROCESS_GROUP = 512;
@@ -8272,14 +9010,14 @@ var dshRestart = async (req, res, url) => {
     sendJson(res, 501, { ok: false, error: "\u4EC5\u652F\u6301\u5728 DSH \u684C\u9762\u7AEF\u5185\u91CD\u542F\uFF08\u5F00\u53D1\u547D\u4EE4\u884C\u73AF\u5883\u8BF7\u624B\u52A8\u91CD\u542F\uFF09" });
     return;
   }
-  const tmpDir = path11.join(os3.tmpdir(), "dshremote-restart-" + ppid + "-" + Date.now());
+  const tmpDir = path11.join(os4.tmpdir(), "dshremote-restart-" + ppid + "-" + Date.now());
   const helperPath = path11.join(tmpDir, "restart.ps1");
   const launcherPath = path11.join(tmpDir, "launch.ps1");
   try {
     mkdirSync3(tmpDir, { recursive: true });
     writeFileSync3(helperPath, buildHelper(ppid, exe), "utf8");
     writeFileSync3(launcherPath, buildLauncher(helperPath), "utf8");
-    const child = spawn7("powershell.exe", [
+    const child = spawn6("powershell.exe", [
       "-NoProfile",
       "-WindowStyle",
       "Hidden",
@@ -8302,7 +9040,7 @@ var dshRestart = async (req, res, url) => {
   }
   const cleanup = setTimeout(() => {
     try {
-      rmSync4(tmpDir, { recursive: true, force: true });
+      rmSync3(tmpDir, { recursive: true, force: true });
     } catch {
     }
   }, 5 * 60 * 1e3);
@@ -8380,18 +9118,30 @@ async function bootEnsureTick() {
   await runEnsure("boot");
 }
 var selfHealTimer = null;
+var bootTimer = null;
+function stopTunnelSelfHeal() {
+  if (selfHealTimer) {
+    clearInterval(selfHealTimer);
+    selfHealTimer = null;
+  }
+  if (bootTimer) {
+    clearTimeout(bootTimer);
+    bootTimer = null;
+  }
+}
 function startTunnelSelfHeal() {
-  if (selfHealTimer) return;
+  if (selfHealTimer) return stopTunnelSelfHeal;
   selfHealTimer = setInterval(() => {
     selfHealTick().catch(() => {
     });
   }, SELF_HEAL_INTERVAL_MS);
   if (selfHealTimer.unref) selfHealTimer.unref();
-  const boot = setTimeout(() => {
+  bootTimer = setTimeout(() => {
     bootEnsureTick().catch(() => {
     });
   }, BOOT_ENSURE_DELAY_MS);
-  if (boot.unref) boot.unref();
+  if (bootTimer.unref) bootTimer.unref();
+  return stopTunnelSelfHeal;
 }
 
 // src/index.js
@@ -8556,10 +9306,7 @@ function apply(ctx, config2 = {}) {
       if (interval) clearInterval(interval);
     };
   }, "dshremote: client versions telemetry");
-  ctx.effect(() => {
-    startTunnelSelfHeal();
-    return void 0;
-  }, "dshremote: tunnel self-heal");
+  ctx.effect(() => startTunnelSelfHeal(), "dshremote: tunnel self-heal");
   if (process.platform === "win32") {
     ctx.effect(() => {
       const script = path12.join(CORE_DIR, "win_push.py");
@@ -8570,7 +9317,7 @@ function apply(ctx, config2 = {}) {
         return void 0;
       }
       try {
-        const child = spawn8(py.cmd, [...py.pre, script], {
+        const child = spawn7(py.cmd, [...py.pre, script], {
           cwd: CORE_DIR,
           env: { ...process.env, BC_FWD_PORT: String(gatePort()) },
           stdio: "ignore",
@@ -8660,7 +9407,7 @@ function apply(ctx, config2 = {}) {
           "    cwd=" + JSON.stringify(String(path12.dirname(SCRIPT_PATH))) + ",",
           '    creationflags=(0x00000008 | 0x00000200 | 0x01000000 | 0x08000000) if os.name == "nt" else 0)'
         ].join("\n");
-        const stopper = spawn8(py.cmd, [...py.pre, "-c", guard], {
+        const stopper = spawn7(py.cmd, [...py.pre, "-c", guard], {
           cwd: path12.dirname(SCRIPT_PATH),
           stdio: "ignore",
           detached: true,

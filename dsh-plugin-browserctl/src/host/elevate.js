@@ -180,15 +180,32 @@ function runElevated(action = 'start') {
  *   - 超时(默认 3 分钟)按失败返回,不让面板永远转圈。
  */
 function runAntivirusFix(timeoutMs = 180000) {
-  if (process.platform !== 'win32') {
-    return Promise.resolve({ ok: false, error: '杀软修复只支持 Windows(当前平台 ' + process.platform + ')' })
+  return runAntivirusFixWithDeps(timeoutMs, null)
+}
+
+/**
+ * runAntivirusFix 的实现体:依赖可注入,供 test/misc-regression.cjs 离线覆盖
+ * 「外层 PowerShell 退出 0 但 FIX_EXIT 非 0」等分支(测试不得真弹 UAC/起 PowerShell)。
+ * deps 为 null 时全部使用生产依赖;可注入字段:
+ *   platform / root / scriptPath / existsSync / readFileSync / spawn。
+ */
+function runAntivirusFixWithDeps(timeoutMs = 180000, deps = null) {
+  const d = deps || {}
+  const platform = d.platform || process.platform
+  const root = Object.prototype.hasOwnProperty.call(d, 'root') ? d.root : ROOT
+  const scriptPath = Object.prototype.hasOwnProperty.call(d, 'scriptPath') ? d.scriptPath : SCRIPT_PATH
+  const exists = d.existsSync || existsSync
+  const readFile = d.readFileSync || readFileSync
+  const spawnFn = d.spawn || spawn
+  if (platform !== 'win32') {
+    return Promise.resolve({ ok: false, error: '杀软修复只支持 Windows(当前平台 ' + platform + ')' })
   }
-  if (!ROOT) return Promise.resolve({ ok: false, error: coreNotFoundError() })
-  const avScript = path.join(ROOT, 'fix-antivirus.ps1')
-  if (!existsSync(avScript)) {
+  if (!root) return Promise.resolve({ ok: false, error: coreNotFoundError() })
+  const avScript = path.join(root, 'fix-antivirus.ps1')
+  if (!exists(avScript)) {
     return Promise.resolve({ ok: false, error: 'fix-antivirus.ps1 不存在: ' + avScript })
   }
-  const avLog = path.join(path.dirname(SCRIPT_PATH), 'browserctl_antivirus.log')
+  const avLog = path.join(path.dirname(scriptPath), 'browserctl_antivirus.log')
   // 内层命令:elevated 的那个 powershell 负责跑脚本并把全部输出写进日志。
   // 两个坑(2026-12-03 自测):
   //   ① fix-antivirus.ps1 全程用 Write-Host(信息流 6),`2>&1` 在 PS 5.1 里**不包含**
@@ -222,7 +239,7 @@ function runAntivirusFix(timeoutMs = 180000) {
       try {
         // PS 5.1 的 Out-File -Encoding utf8 会带 BOM;若某台机器仍写出 UTF-16LE
         // (老版本/不同 ExecutionPolicy),这里按 BOM 兜底解码,绝不把乱码甩给用户。
-        const buf = readFileSync(avLog)
+        const buf = readFile(avLog)
         let t
         if (buf.length >= 2 && buf[0] === 0xff && buf[1] === 0xfe) t = buf.toString('utf16le').slice(1)
         else if (buf.length >= 3 && buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) t = buf.toString('utf8').slice(1)
@@ -231,7 +248,7 @@ function runAntivirusFix(timeoutMs = 180000) {
       } catch { return '' }
     }
     try {
-      child = spawn(PS_EXE, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', cmd], {
+      child = spawnFn(PS_EXE, ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', cmd], {
         windowsHide: true,
         stdio: ['ignore', 'pipe', 'pipe'],
       })
@@ -249,8 +266,30 @@ function runAntivirusFix(timeoutMs = 180000) {
     child.on('exit', (code) => {
       const pid = (/FIX_PID=(\d+)/.exec(out) || [])[1]
       const ex = (/FIX_EXIT=(-?\d+)/.exec(out) || [])[1]
-      if (code === 0 && pid) {
-        finish({ ok: true, fixed: true, pid: Number(pid), exitCode: ex === undefined ? null : Number(ex), log: tailLog() })
+      const exitCode = ex === undefined ? null : Number(ex)
+      // P2-1(2026-12-20 审计):外层 PowerShell 退出 0 只代表「命令跑完了」,
+      // 不代表提权进程里的 fix-antivirus.ps1 成功。只有 FIX_EXIT=0 且拿到
+      // FIX_PID 才算真成功;FIX_EXIT 非 0/缺失一律失败,并把日志尾部作为证据返回。
+      if (code === 0 && pid && exitCode === 0) {
+        finish({ ok: true, fixed: true, pid: Number(pid), exitCode: 0, log: tailLog() })
+        return
+      }
+      // 外层 PowerShell 成功退出但没有「FIX_EXIT=0 + FIX_PID」的完整成功证据:
+      // 结构化失败,把 exitCode 与日志尾部一并带回(含 FIX_EXIT 非 0 / 缺失,或缺 FIX_PID)。
+      if (code === 0) {
+        const log = tailLog()
+        const tail = log ? (' 日志尾部: ' + log.slice(-500)) : ''
+        let why
+        if (exitCode === null) {
+          why = '杀软修复未确认结果:脚本没有回报 FIX_EXIT(提权进程可能被终止或脚本未执行完)'
+        } else if (!pid && exitCode === 0) {
+          why = '杀软修复未确认结果:脚本退出码 0,但没有回报 FIX_PID(无法确认提权进程已启动)'
+        } else {
+          why = '杀软修复失败:fix-antivirus.ps1 退出码 ' + exitCode
+        }
+        const fail = { ok: false, exitCode, log, error: why + tail }
+        if (pid) fail.pid = Number(pid)
+        finish(fail)
         return
       }
       const reason = (/ELEVATE_ERROR=(.+)/.exec(out) || [])[1] || err.trim() || out.trim()
@@ -263,4 +302,4 @@ function runAntivirusFix(timeoutMs = 180000) {
   })
 }
 
-export { PY_NOT_FOUND, resolvePython, runElevated, runAntivirusFix }
+export { PY_NOT_FOUND, resolvePython, runElevated, runAntivirusFix, runAntivirusFixWithDeps }

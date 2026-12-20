@@ -41,15 +41,71 @@ export const MODAL_Z_BASE = 1000
 export const MODAL_Z_NESTED = 1010
 export const MODAL_Z_PROMPT = 1020
 export const MODAL_STACK = []
+
+// 弹窗内可聚焦元素(焦点陷阱用)。排除 disabled 与 aria-hidden 节点;
+// 不依赖 offsetParent——面板里不少元素在动画/滚动容器内,offsetParent 可能为 null。
+function modalFocusables(root) {
+  if (!root || typeof root.querySelectorAll !== 'function') return []
+  try {
+    return Array.prototype.slice.call(root.querySelectorAll(
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    )).filter(el => el && el.getAttribute && el.getAttribute('aria-hidden') !== 'true')
+  } catch {
+    return []
+  }
+}
+
 export function BaseModal({ t, title, subtitle, onClose, className, overlayClassName, z, children }) {
   const closeRef = useRef(onClose)
   closeRef.current = onClose
+  const panelRef = useRef(null)
   useEffect(() => {
     const entry = { close: () => closeRef.current() }
     MODAL_STACK.push(entry)
+    // 焦点陷阱(2026-12-20 审计 P3-2):打开即把焦点移入弹窗;Tab/Shift+Tab 在
+    // 弹窗内循环,避免键盘用户把焦点移出遮罩背后。只处理栈顶弹窗,嵌套弹窗互不抢。
+    let prevFocus = null
+    try { prevFocus = document.activeElement } catch {}
+    const focusFirst = () => {
+      const nodes = modalFocusables(panelRef.current)
+      const target = nodes[0] || panelRef.current
+      try { target && target.focus && target.focus({ preventScroll: true }) } catch {}
+    }
+    focusFirst()
+    const onKeyDown = (event) => {
+      if (MODAL_STACK[MODAL_STACK.length - 1] !== entry) return
+      if (event.key === 'Escape') {
+        // 主浮层也有 Esc 栈监听;它先注册先执行并关掉栈顶,这里再判一次栈顶,
+        // 不会重复关到下一层(关闭幂等,且关闭后 entry 已不在栈顶)。
+        event.preventDefault()
+        entry.close()
+        return
+      }
+      if (event.key !== 'Tab') return
+      const nodes = modalFocusables(panelRef.current)
+      if (!nodes.length) {
+        event.preventDefault()
+        try { panelRef.current && panelRef.current.focus && panelRef.current.focus() } catch {}
+        return
+      }
+      const active = document.activeElement
+      const idx = nodes.indexOf(active)
+      if (event.shiftKey) {
+        if (idx <= 0) {
+          event.preventDefault()
+          try { nodes[nodes.length - 1].focus() } catch {}
+        }
+      } else if (idx === -1 || idx === nodes.length - 1) {
+        event.preventDefault()
+        try { nodes[0].focus() } catch {}
+      }
+    }
+    document.addEventListener('keydown', onKeyDown)
     return () => {
+      document.removeEventListener('keydown', onKeyDown)
       const i = MODAL_STACK.indexOf(entry)
       if (i >= 0) MODAL_STACK.splice(i, 1)
+      try { prevFocus && prevFocus.focus && prevFocus.focus() } catch {}
     }
   }, [])
   return (
@@ -61,7 +117,7 @@ export function BaseModal({ t, title, subtitle, onClose, className, overlayClass
       aria-label={title}
     >
       <button className="dshBrowserCtlOverlayMask" type="button" aria-label={t('close')} onClick={onClose} />
-      <section className={'dshBrowserCtlPanel' + (className ? ' ' + className : '')}>
+      <section ref={panelRef} tabIndex={-1} className={'dshBrowserCtlPanel' + (className ? ' ' + className : '')}>
         <header className="dshBrowserCtlHeader">
           <div>
             <h1>{title}</h1>

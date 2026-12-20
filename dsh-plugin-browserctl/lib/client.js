@@ -2126,7 +2126,7 @@ var NS = "browserctl";
 var IS_TEST = /-test$/.test(NS);
 var PANEL_EVT = "bc:panel:" + NS;
 var STYLE_ID = NS + "/styles";
-var VERSION = true ? "1.1.30" : "dev";
+var VERSION = true ? "1.1.31" : "dev";
 var ABOUT_LINKS = {
   website: "https://remote.ymzcc.com/dsh-remote/",
   github: "https://github.com/Memorial-coder/dsh-remote-plugin",
@@ -2187,16 +2187,19 @@ function consumeOpenSessionHash(openSession) {
   } catch (e) {
   }
 }
-function apiPrefix() {
+function panelPathPrefix(pathname) {
   try {
-    const p = String(typeof location !== "undefined" && location.pathname || "");
-    let m = /^\/p\/(1[5-9]\d{3}|20\d{3})(?=\/|$)/.exec(p);
-    if (m) return "/p/" + m[1];
-    m = /^\/dsh-remote\/p\/([a-z0-9]{8,32})(?=\/|$)/.exec(p);
-    if (m) return "/dsh-remote/p/" + m[1];
+    const p = String(pathname == null ? typeof location !== "undefined" && location.pathname || "" : pathname);
+    const m = /^\/(?:p\/[0-9]+|dsh-remote\/p\/[a-z0-9]{8,32})(?=\/|$)/i.exec(p);
+    if (!m) return "";
+    return m[0].charAt(m[0].length - 1) === "/" ? m[0] : m[0] + "/";
   } catch {
+    return "";
   }
-  return "";
+}
+function apiPrefix() {
+  const p = panelPathPrefix();
+  return p ? p.slice(0, -1) : "";
 }
 var API_P = apiPrefix();
 function cmpVer3(a, b) {
@@ -2284,9 +2287,11 @@ var css = `
   display: flex;
   align-items: center;
   gap: 10px;
+  flex-wrap: wrap;
+  row-gap: 6px;
 }
 .dshBrowserCtlHeader > div {
-  flex: 1;
+  flex: 1 1 auto;
   min-width: 0;
 }
 .dshBrowserCtlHeader h1 {
@@ -2309,11 +2314,32 @@ var css = `
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* \u89E6\u63A7\u70ED\u533A(2026-12-20 \u5BA1\u8BA1 P3-2):\u9875\u5934\u56FE\u6807\u6309\u94AE\u7684\u53EF\u89C1\u9AD8\u5EA6\u6B64\u524D\u53EA\u6709 24-29px,
+   \u4F4E\u4E8E\u79FB\u52A8\u7AEF\u5E38\u7528\u7684 40-44px\u3002\u89C6\u89C9\u5B57\u53F7\u4E0D\u53D8,\u53EA\u7528 min-height/min-width \u6269\u547D\u4E2D\u5E26\u3002 */
+.dshBrowserCtlHeader button {
+  min-height: 36px;
+}
+.dshBrowserCtlHeader button[aria-label] {
+  min-width: 36px;
+}
 /* \u624B\u673A\u7A84\u5C4F:\u8D26\u53F7\u6309\u94AE\u53EA\u7559\u4EBA\u50CF\u56FE\u6807(\u6587\u6848\u8FDB tooltip/\u70B9\u51FB\u5F39\u7A97),\u7ED9\u53F3\u4FA7\u56FE\u6807\u884C\u817E\u4F4D\u3002
-   560px \u6309\u300C\u5185\u5BB9\u5BBD 490 \u2212 \u8D26\u53F7 138 \u2212 \u56FE\u6807\u884C 5\xD728+\u95F4\u8DDD 60\u300D\u4F30\u7B97,\u518D\u7A84\u624D\u6536\u3002 */
+    560px \u6309\u300C\u5185\u5BB9\u5BBD 490 \u2212 \u8D26\u53F7 138 \u2212 \u56FE\u6807\u884C 5\xD728+\u95F4\u8DDD 60\u300D\u4F30\u7B97,\u518D\u7A84\u624D\u6536\u3002 */
 @media (max-width: 560px) {
   .dshBrowserCtlHeaderAcct { max-width: none; }
   .dshBrowserCtlHeaderAcctLabel { display: none; }
+  /* 2026-12-20 \u5BA1\u8BA1 P2-7:390px \u4E0B\u516D\u4E2A\u56FE\u6807\u6309\u94AE\u628A\u6807\u9898\u6324\u5230\u7EA6 26px \u5BBD\u3002
+     \u7A84\u5C4F\u6539\u4E24\u884C:\u6807\u9898\u533A\u72EC\u5360\u6574\u884C(\u53EF\u8BFB),\u52A8\u4F5C\u6309\u94AE\u6362\u5230\u7B2C\u4E8C\u884C;\u4E0D\u9690\u85CF\u4EFB\u4F55\u5165\u53E3,
+     GitHub/\u5DE5\u5355/\u901A\u77E5/\u8BBE\u7F6E/\u5173\u95ED/\u8D26\u53F7\u4ECD\u5168\u90E8\u53EF\u8FBE\u3002 */
+  .dshBrowserCtlHeader > div {
+    flex: 1 1 100%;
+    min-width: 160px;
+  }
+  .dshBrowserCtlHeader h1,
+  .dshBrowserCtlHeader p {
+    overflow: visible;
+    text-overflow: clip;
+    white-space: normal;
+  }
 }
 .dshBrowserCtlStatus {
   display: flex;
@@ -2387,6 +2413,8 @@ var css = `
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
+  box-sizing: border-box;
+  min-height: 36px;
   transition: background .15s ease, color .15s ease;
 }
 .dshBrowserCtlTab:hover {
@@ -2492,6 +2520,23 @@ var css = `
   line-height: 1.5;
   color: var(--dsw-alias-state-warning-primary, var(--dshb-warn));
 }
+/* \u52A8\u4F5C\u6761\u5931\u8D25\u539F\u56E0(2026-12-20 P1-7):\u542F\u52A8/\u91CD\u5EFA\u5931\u8D25\u540E\u5FC5\u987B\u5E38\u9A7B\u4E00\u884C\u53EF\u8BFB\u539F\u56E0,
+   \u4E0D\u518D\u53EA\u85CF\u5728\u4E8C\u7EF4\u7801\u5360\u4F4D\u6846\u91CC\u3002\u72EC\u5360\u6574\u884C\u3001\u53EF\u6362\u884C\u3001\u4E0D\u6324\u538B\u6309\u94AE\u3002 */
+.dshBrowserCtlActionErr {
+  flex: 1 0 100%;
+  box-sizing: border-box;
+  padding: 4px 2px 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+  text-align: left;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--dsw-alias-state-error-primary, var(--dshb-danger));
+}
+/* \u89E6\u63A7\u70ED\u533A(2026-12-20 P3-2):\u52A8\u4F5C\u6761\u6309\u94AE\u81F3\u5C11 36px \u9AD8;\u7C97\u6307\u9488\u8BBE\u5907\u63D0\u9AD8\u5230 40px\u3002 */
+.dshBrowserCtlActions button {
+  min-height: 36px;
+}
 /* ---------- \u5E95\u90E8\u300C\u6C42 star\u300D\u6761(2026-11-29 \u7528\u6237\u8981\u6C42) ----------
    \u9762\u677F\u6700\u4E0B\u65B9\u8D34\u5E95\u7684\u4E00\u6761\u7A84\u63D0\u793A:\u6587\u6848\u5C45\u4E2D\u3001\u6574\u884C\u9EC4\u8272\u52A0\u7C97,\u70B9=\u6253\u5F00 GitHub \u4ED3\u5E93;
    \u53F3\u4FA7 \xD7 \u6C38\u4E45\u5173\u95ED\u3002TabBody \u672C\u6765\u5C31\u662F\u72EC\u7ACB\u6EDA\u52A8\u533A(flex:1 + overflow-y:auto),
@@ -2516,6 +2561,8 @@ var css = `
   align-items: center;
   justify-content: center;
   gap: 6px;
+  box-sizing: border-box;
+  min-height: 36px;
   padding: 4px 34px;
   border: none;
   border-radius: 8px;
@@ -3087,6 +3134,17 @@ div[data-slot='sidebar.footer.action'] [data-slot-item] > * {
    \u89E6\u5C4F\u4E5F\u6CA1\u6709 wheel \u90A3\u6837\u7684\u53CC\u5C42\u6EDA\u52A8\u63A5\u7EED\u3002\u624B\u673A\u6539\u4E3A\u5916\u5C42\u5355\u5C42\u6EDA\u52A8\uFF1A
    \u5DE5\u4F5C\u533A\u6309\u5185\u5BB9\u5C55\u5F00\uFF0C\u5E95\u90E8\u56FA\u5B9A\u533A\u4E0D\u518D\u51B3\u5B9A\u5217\u8868\u80FD\u5426\u89E6\u6478\u548C\u6EDA\u5230\u5E95\u3002 */
 @media (pointer: coarse), (hover: none) {
+  /* \u89E6\u63A7\u70ED\u533A(2026-12-20 P3-2):\u7C97\u6307\u9488\u8BBE\u5907\u7EDF\u4E00\u62AC\u5230 40px,\u8986\u76D6\u9875\u5934\u3001\u9875\u7B7E\u3001
+     \u52A8\u4F5C\u6761\u4E0E\u5E95\u90E8\u6C42 star \u6761;\u4EC5\u6269\u547D\u4E2D\u5E26,\u4E0D\u653E\u5927\u56FE\u6807\u672C\u8EAB\u3002 */
+  .dshBrowserCtlHeader button,
+  .dshBrowserCtlTab,
+  .dshBrowserCtlActions button,
+  .dshBrowserCtlStarAskMain {
+    min-height: 40px;
+  }
+  .dshBrowserCtlHeader button[aria-label] {
+    min-width: 40px;
+  }
   [data-sidebar-scrollport] {
     -webkit-overflow-scrolling: touch;
     overscroll-behavior-y: contain;
@@ -4488,15 +4546,81 @@ var Button = (0, import_react.forwardRef)(function Button2({ variant = "ghost", 
 var MODAL_Z_BASE = 1e3;
 var MODAL_Z_PROMPT = 1020;
 var MODAL_STACK = [];
+function modalFocusables(root) {
+  if (!root || typeof root.querySelectorAll !== "function") return [];
+  try {
+    return Array.prototype.slice.call(root.querySelectorAll(
+      'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    )).filter((el) => el && el.getAttribute && el.getAttribute("aria-hidden") !== "true");
+  } catch {
+    return [];
+  }
+}
 function BaseModal({ t, title, subtitle, onClose, className, overlayClassName, z, children }) {
   const closeRef = (0, import_react.useRef)(onClose);
   closeRef.current = onClose;
+  const panelRef = (0, import_react.useRef)(null);
   (0, import_react.useEffect)(() => {
     const entry = { close: () => closeRef.current() };
     MODAL_STACK.push(entry);
+    let prevFocus = null;
+    try {
+      prevFocus = document.activeElement;
+    } catch {
+    }
+    const focusFirst = () => {
+      const nodes = modalFocusables(panelRef.current);
+      const target = nodes[0] || panelRef.current;
+      try {
+        target && target.focus && target.focus({ preventScroll: true });
+      } catch {
+      }
+    };
+    focusFirst();
+    const onKeyDown = (event) => {
+      if (MODAL_STACK[MODAL_STACK.length - 1] !== entry) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        entry.close();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const nodes = modalFocusables(panelRef.current);
+      if (!nodes.length) {
+        event.preventDefault();
+        try {
+          panelRef.current && panelRef.current.focus && panelRef.current.focus();
+        } catch {
+        }
+        return;
+      }
+      const active = document.activeElement;
+      const idx = nodes.indexOf(active);
+      if (event.shiftKey) {
+        if (idx <= 0) {
+          event.preventDefault();
+          try {
+            nodes[nodes.length - 1].focus();
+          } catch {
+          }
+        }
+      } else if (idx === -1 || idx === nodes.length - 1) {
+        event.preventDefault();
+        try {
+          nodes[0].focus();
+        } catch {
+        }
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
     return () => {
+      document.removeEventListener("keydown", onKeyDown);
       const i = MODAL_STACK.indexOf(entry);
       if (i >= 0) MODAL_STACK.splice(i, 1);
+      try {
+        prevFocus && prevFocus.focus && prevFocus.focus();
+      } catch {
+      }
     };
   }, []);
   return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
@@ -4509,7 +4633,7 @@ function BaseModal({ t, title, subtitle, onClose, className, overlayClassName, z
       "aria-label": title,
       children: [
         /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("button", { className: "dshBrowserCtlOverlayMask", type: "button", "aria-label": t("close"), onClick: onClose }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("section", { className: "dshBrowserCtlPanel" + (className ? " " + className : ""), children: [
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("section", { ref: panelRef, tabIndex: -1, className: "dshBrowserCtlPanel" + (className ? " " + className : ""), children: [
           /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("header", { className: "dshBrowserCtlHeader", children: [
             /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { children: [
               /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("h1", { children: title }),
@@ -4866,6 +4990,15 @@ async function banViaGate({ dev, ip, name, reason }) {
 
 // src/client/cards/devices.jsx
 var import_jsx_runtime3 = require("react/jsx-runtime");
+function uiZh(t) {
+  return /[\u4e00-\u9fa5]/.test(String(t && t("cancel") || ""));
+}
+function retryText(t) {
+  return uiZh(t) ? "\u91CD\u8BD5" : "Retry";
+}
+function devBanOkText(t, name) {
+  return uiZh(t) ? "\u5DF2\u89E3\u7981\u8BBE\u5907\u300C" + name + "\u300D" : 'Device "' + name + '" unbanned';
+}
 function Inset({ title, meta, action, children }) {
   return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "dshBrowserCtlInsetBox", children: [
     /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "dshBrowserCtlInsetHead", children: [
@@ -4903,25 +5036,35 @@ function DevicesSection({ t, reloadToken, onRefresh, disabled }) {
   const [blackData, setBlackData] = (0, import_react3.useState)(null);
   const [banAddOpen, setBanAddOpen] = (0, import_react3.useState)(false);
   const [banIp, setBanIp] = (0, import_react3.useState)("");
+  const [loadErr, setLoadErr] = (0, import_react3.useState)("");
+  const [retryTick, setRetryTick] = (0, import_react3.useState)(0);
   const anyBusy = disabled || busy;
   const loadTotp = () => fetch(API_P + "/browserctl/api/totp", { cache: "no-store" }).then((r) => r.text().then((tx) => {
+    let j = null;
     try {
-      return JSON.parse(tx);
+      j = JSON.parse(tx);
     } catch {
-      return { error: "HTTP " + r.status };
+      j = { error: "HTTP " + r.status };
     }
+    if (!j || typeof j !== "object") j = { error: "HTTP " + r.status };
+    if (!r.ok && !j.error) j.error = "HTTP " + r.status;
+    return j;
   }));
   const loadBlacklist = () => fetch(API_P + "/browserctl-gate/blacklist", { cache: "no-store" }).then((r) => r.ok ? r.json() : Promise.reject());
   (0, import_react3.useEffect)(() => {
     let alive = true;
+    setLoadErr("");
     loadTotp().then((j) => {
-      if (alive) setData(j);
+      if (!alive) return;
+      setData(j);
+      if (j && j.error) setLoadErr(String(j.error));
     }).catch(() => {
+      if (alive) setLoadErr(t("sdLoadFail"));
     });
     return () => {
       alive = false;
     };
-  }, [reloadToken]);
+  }, [reloadToken, retryTick]);
   (0, import_react3.useEffect)(() => {
     let alive = true;
     loadBlacklist().then((j) => {
@@ -4935,8 +5078,10 @@ function DevicesSection({ t, reloadToken, onRefresh, disabled }) {
   }, [reloadToken]);
   (0, import_react3.useEffect)(() => {
     const h = setInterval(() => {
-      loadTotp().then((j) => setData(j)).catch(() => {
-      });
+      loadTotp().then((j) => {
+        setData(j);
+        setLoadErr(j && j.error ? String(j.error) : "");
+      }).catch(() => setLoadErr(t("sdLoadFail")));
       loadBlacklist().then((j) => setBlackData(Array.isArray(j.blacklist) ? j.blacklist : [])).catch(() => setBlackData([]));
     }, 45e3);
     return () => clearInterval(h);
@@ -5129,24 +5274,41 @@ function DevicesSection({ t, reloadToken, onRefresh, disabled }) {
   }
   const banNameDisplay = (n) => n === "\u672A\u77E5" ? t("devUnknown") : n || "unknown";
   const banReasonDisplay = (reason) => reason === "\u7BA1\u7406\u5458\u5C01\u7981" ? t("banReasonAdmin") : reason || "";
-  async function unban(ip) {
+  async function unban(row) {
+    const ip = String(row && row.ip || "").trim();
+    const dev = String(row && row.dev || "").trim();
+    const name = String(row && row.name || dev || ip || "");
+    const devOnly = !ip && !!dev;
+    if (!ip && !dev) {
+      setBanOk(false);
+      setBanMsg({ text: t("banUnbanFail"), ok: false });
+      return;
+    }
     setBusy(true);
+    setBanMsg("");
     try {
       let r = await fetch(API_P + "/browserctl-gate/blacklist/remove", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ip })
+        body: JSON.stringify(devOnly ? { dev } : { ip, dev })
       }).catch(() => null);
       if (!r || !r.ok) {
-        r = await fetch(API_P + "/browserctl/api/blacklist-remove?ip=" + encodeURIComponent(ip), { cache: "no-store" }).catch(() => null);
+        const qs = (ip ? "ip=" + encodeURIComponent(ip) : "") + (dev ? (ip ? "&" : "") + "dev=" + encodeURIComponent(dev) : "");
+        r = await fetch(API_P + "/browserctl/api/blacklist-remove?" + qs, { cache: "no-store" }).catch(() => null);
       }
-      if (r && r.ok) {
-        setBlackData((d) => (d || []).filter((x) => x.ip !== ip));
+      let j = {};
+      try {
+        j = r ? await r.json() : {};
+      } catch {
+        j = {};
+      }
+      if (r && r.ok && (!j || j.ok !== false)) {
+        setBlackData((d) => (d || []).filter((x) => devOnly ? !(!String(x.ip || "").trim() && String(x.dev || "").trim() === dev) : x.ip !== ip));
         setBanOk(true);
-        setBanMsg({ text: t("banUnbanOk").replace("{ip}", ip), ok: true });
+        setBanMsg({ text: devOnly ? devBanOkText(t, name) : t("banUnbanOk").replace("{ip}", ip), ok: true });
       } else {
         setBanOk(false);
-        setBanMsg({ text: t("banUnbanFail"), ok: false });
+        setBanMsg({ text: t("banUnbanFail") + (r ? " (HTTP " + r.status + ")" : ""), ok: false });
       }
     } catch {
       setBanOk(false);
@@ -5155,7 +5317,30 @@ function DevicesSection({ t, reloadToken, onRefresh, disabled }) {
       setBusy(false);
     }
   }
-  if (!data) return null;
+  if (!data) {
+    return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "dshBrowserCtlCard", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "dshBrowserCtlCardHead", style: { cursor: "default" }, children: [
+        Svg.desk,
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { children: t("devCardTitle") })
+      ] }),
+      /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "dshBrowserCtlCardBody dshBrowserCtlCardBodyTall", "data-open": "true", style: { paddingTop: 12 }, children: [
+        loadErr ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("p", { role: "alert", style: {
+          margin: 0,
+          fontSize: 12,
+          lineHeight: "17px",
+          color: "var(--dsw-alias-state-error-primary,#e5655c)"
+        }, children: loadErr }) : /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("p", { className: "dshBrowserCtlDevEmpty", style: { display: "inline-flex", alignItems: "center", gap: 6 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+          t("ticketLoading")
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "dshBrowserCtlActions", style: { marginTop: 8 }, children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Button, { variant: "secondary", size: "sm", disabled: anyBusy, onClick: () => {
+          setData(null);
+          setLoadErr("");
+          setRetryTick((x) => x + 1);
+        }, children: retryText(t) }) })
+      ] })
+    ] });
+  }
   const kickBtn = (dev) => {
     const target = kickTargetOf(dev);
     const armed = kickConfirm === target;
@@ -5180,6 +5365,20 @@ function DevicesSection({ t, reloadToken, onRefresh, disabled }) {
       /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "dshBrowserCtlCardStat", style: { color: "var(--dsw-alias-label-tertiary,#8b8f98)", fontWeight: 400 }, children: t("devCardMeta") })
     ] }),
     /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { className: "dshBrowserCtlCardBody dshBrowserCtlCardBodyTall", "data-open": "true", children: [
+      loadErr && /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, margin: "0 0 8px", flexWrap: "wrap" }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("p", { role: "alert", style: {
+          margin: 0,
+          flex: "1 1 140px",
+          fontSize: 11.5,
+          lineHeight: "16px",
+          color: "var(--dsw-alias-state-error-primary,#e5655c)"
+        }, children: loadErr }),
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Button, { variant: "ghost", size: "sm", disabled: anyBusy, onClick: () => {
+          setData(null);
+          setLoadErr("");
+          setRetryTick((x) => x + 1);
+        }, children: retryText(t) })
+      ] }),
       /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
         Inset,
         {
@@ -5231,7 +5430,7 @@ function DevicesSection({ t, reloadToken, onRefresh, disabled }) {
             ] })
           ] })
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "dshBrowserCtlDevActions", children: banBtn(d.key, d.ip, d.name) })
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "dshBrowserCtlDevActions", children: banBtn(d.dev || "", d.ip, d.name) })
       ] }, d.key)) }) }),
       /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
         Inset,
@@ -5268,13 +5467,13 @@ function DevicesSection({ t, reloadToken, onRefresh, disabled }) {
               }, children: t("banCancel") })
             ] }),
             blacklist.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "dshBrowserCtlDevEmpty", children: t("banEmpty") }) : /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { className: "dshBrowserCtlBanBody", style: { maxHeight: 180 }, children: blacklist.map((r, i) => /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(InRow, { first: i === 0 && !banAddOpen, children: [
-              /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("span", { className: "dshBrowserCtlBanInfo", title: r.ip, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("span", { className: "dshBrowserCtlBanInfo", title: r.ip || r.dev, children: [
                 /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { style: { color: "var(--dsw-alias-label-primary,inherit)", fontWeight: 500 }, children: banNameDisplay(r.name) }),
                 " ",
-                /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { style: { color: "var(--dsw-alias-label-secondary,#a6aab2)" }, children: r.ip }),
+                /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { style: { color: "var(--dsw-alias-label-secondary,#a6aab2)" }, children: r.ip || (r.dev ? "dev:" + String(r.dev).slice(0, 12) : "") }),
                 /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { className: "dshBrowserCtlBanReason", children: r.reason ? " \xB7 " + banReasonDisplay(r.reason) : "" })
               ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Button, { variant: "ghost", size: "sm", disabled: anyBusy, onClick: () => unban(r.ip), children: t("banUnban") })
+              /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(Button, { variant: "ghost", size: "sm", disabled: anyBusy, onClick: () => unban(r), children: t("banUnban") })
             ] }, i)) }),
             banMsg && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { style: { textAlign: "center", fontSize: 12, color: banMsg.ok ? "var(--dsw-alias-state-success-primary,#34b371)" : "var(--dsw-alias-state-error-primary,#e5655c)", padding: "2px 0 0" }, children: banMsg.text })
           ]
@@ -5434,6 +5633,42 @@ function LogCard({ t, reloadToken }) {
 
 // src/client/cards/app-pair.jsx
 var import_react5 = require("react");
+
+// src/client/clipboard.js
+async function copyText(text) {
+  const value = String(text == null ? "" : text);
+  if (!value) return false;
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+      await navigator.clipboard.writeText(value);
+      return true;
+    }
+  } catch {
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = value;
+    ta.setAttribute("readonly", "");
+    ta.style.cssText = "position:fixed;left:-9999px;top:0;opacity:0";
+    document.body.appendChild(ta);
+    const active = document.activeElement;
+    ta.select();
+    const ok = document.execCommand("copy");
+    try {
+      ta.remove();
+    } catch {
+    }
+    try {
+      if (active && active.focus) active.focus();
+    } catch {
+    }
+    return !!ok;
+  } catch {
+    return false;
+  }
+}
+
+// src/client/cards/app-pair.jsx
 var import_jsx_runtime5 = require("react/jsx-runtime");
 function PairLongSegment({ t, reloadToken }) {
   const [data, setData] = (0, import_react5.useState)(null);
@@ -5495,7 +5730,8 @@ function PairLongSegment({ t, reloadToken }) {
       /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "dshBrowserCtlUrlRow", children: [
         /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { className: "dshBrowserCtlUrl", title: data.url, children: data.url }),
         /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Button, { variant: "ghost", size: "sm", onClick: () => {
-          navigator.clipboard?.writeText(data.url).then(() => setCopied(true)).catch(() => {
+          copyText(data.url).then((ok2) => {
+            if (ok2) setCopied(true);
           });
         }, children: copied ? t("copied") : t("appCopyLink") })
       ] })
@@ -5549,31 +5785,212 @@ function IosGuideCard({ t }) {
 }
 
 // src/client/cards/totp.jsx
+var import_react8 = require("react");
+
+// src/client/cards/webpair.jsx
 var import_react7 = require("react");
 var import_jsx_runtime7 = require("react/jsx-runtime");
+function localOnlyNotice(t) {
+  const zh = /[\u4e00-\u9fa5]/.test(String(t && t("wpLoadFail") || ""));
+  return zh ? "\u4EC5\u9650\u672C\u673A\u64CD\u4F5C:\u8FDC\u7A0B\u9762\u677F\u65E0\u6CD5\u6267\u884C\u6B64\u64CD\u4F5C" : "Local panel only: this action cannot be performed remotely";
+}
+function WebpairBody({ t, data, busy, err, disabled, onAct }) {
+  const [confirmUid, setConfirmUid] = (0, import_react7.useState)("");
+  const enabled = !!(data && data.enabled);
+  const ready = !!data && !data.remoteDenied;
+  const pending = data && Array.isArray(data.pending) ? data.pending : [];
+  const bindings = data && Array.isArray(data.bindings) ? data.bindings : [];
+  const act = (body, tag) => Promise.resolve(onAct(body, tag)).then((ok) => {
+    if (ok !== false) setConfirmUid("");
+    return ok;
+  });
+  return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", marginBottom: 8 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { style: { display: "inline-flex", color: "var(--dsw-alias-label-secondary,#b6bac2)" }, "aria-hidden": "true", children: Svg.lock }),
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { style: { fontSize: 12.5, fontWeight: 600, color: "var(--dsw-alias-label-primary,#e7e9ee)" }, children: t("wpTitle") }),
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { style: {
+        fontWeight: 500,
+        fontSize: 12,
+        color: enabled ? "var(--dsw-alias-label-secondary,#b6bac2)" : "var(--dsw-alias-label-tertiary,#8b8f98)"
+      }, children: data === null ? err ? t("wpLoadFail") : t("wpLoading") : data.remoteDenied ? t("wpLoadFail") : enabled ? t("wpOn") : t("wpOff") }),
+      pending.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { style: {
+        marginLeft: "auto",
+        fontSize: 11,
+        fontWeight: 600,
+        lineHeight: "16px",
+        padding: "1px 7px",
+        borderRadius: 8,
+        background: "var(--dsw-alias-state-warning-primary,#e0a33e)",
+        color: "#1b1d22"
+      }, children: t("wpPendingTag").replace("{n}", pending.length) })
+    ] }),
+    ready && /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "dshBrowserCtlActions", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+      Button,
+      {
+        variant: enabled ? "secondary" : "primary",
+        size: "sm",
+        disabled: disabled || busy === "toggle",
+        onClick: () => act({ action: "toggle", enabled: !enabled }, "toggle"),
+        children: busy === "toggle" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(import_jsx_runtime7.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+          " ",
+          t("wpSaving")
+        ] }) : enabled ? t("wpDisable") : t("wpEnable")
+      }
+    ) }),
+    ready && pending.map((p) => /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: {
+      display: "flex",
+      alignItems: "center",
+      gap: 8,
+      flexWrap: "wrap",
+      padding: "8px 0",
+      borderTop: "1px solid var(--dsw-alias-border-l2,#2a2c33)"
+    }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { style: {
+        flex: "1 1 140px",
+        minWidth: 0,
+        fontSize: 12,
+        lineHeight: "17px",
+        color: "var(--dsw-alias-label-primary,#e7e9ee)",
+        wordBreak: "break-all"
+      }, children: p.email || p.uid.slice(0, 12) }),
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+        Button,
+        {
+          variant: "primary",
+          size: "sm",
+          disabled: disabled || !!busy,
+          onClick: () => act({ action: "approve", uid: p.uid }, p.uid),
+          children: busy === p.uid ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(import_jsx_runtime7.Fragment, { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+            " ",
+            t("wpWorking")
+          ] }) : t("wpApprove")
+        }
+      ),
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+        Button,
+        {
+          variant: "secondary",
+          size: "sm",
+          disabled: disabled || !!busy,
+          onClick: () => act({ action: "deny", uid: p.uid }, p.uid),
+          children: busy === p.uid ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(import_jsx_runtime7.Fragment, { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+            " ",
+            t("wpWorking")
+          ] }) : t("wpDeny")
+        }
+      )
+    ] }, p.uid)),
+    ready && pending.length === 0 && /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { style: {
+      margin: "6px 0 0",
+      fontSize: 12,
+      lineHeight: "17px",
+      color: "var(--dsw-alias-label-tertiary,#8b8f98)"
+    }, children: t("wpNone") }),
+    ready && bindings.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { borderTop: "1px solid var(--dsw-alias-border-l2,#2a2c33)", paddingTop: 8 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { style: {
+        margin: "0 0 4px",
+        fontSize: 11,
+        lineHeight: "16px",
+        color: "var(--dsw-alias-label-tertiary,#8b8f98)"
+      }, children: t("wpBoundHint").replace("{n}", bindings.length) }),
+      bindings.map((b) => /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, padding: "4px 0" }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { style: {
+          flex: 1,
+          minWidth: 0,
+          fontSize: 12,
+          lineHeight: "17px",
+          color: "var(--dsw-alias-label-secondary,#b6bac2)",
+          wordBreak: "break-all"
+        }, children: b.email || b.uid.slice(0, 12) }),
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+          Button,
+          {
+            variant: "secondary",
+            size: "sm",
+            disabled: disabled || !!busy,
+            onClick: () => {
+              if (confirmUid !== b.uid) {
+                setConfirmUid(b.uid);
+                return;
+              }
+              act({ action: "revoke", uid: b.uid }, b.uid);
+            },
+            children: busy === b.uid ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(import_jsx_runtime7.Fragment, { children: [
+              /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+              " ",
+              t("wpWorking")
+            ] }) : confirmUid === b.uid ? t("wpRevokeConfirm") : t("wpRevoke")
+          }
+        )
+      ] }, b.uid))
+    ] }),
+    err && /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { role: "alert", style: {
+      margin: "6px 0 0",
+      fontSize: 12,
+      lineHeight: "17px",
+      color: "var(--dsw-alias-state-error-primary,#e5655c)"
+    }, children: err }),
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { style: {
+      margin: "6px 0 0",
+      fontSize: 12,
+      lineHeight: "17px",
+      color: "var(--dsw-alias-label-tertiary,#8b8f98)"
+    }, children: t("wpHint") })
+  ] });
+}
+
+// src/client/cards/totp.jsx
+var import_jsx_runtime8 = require("react/jsx-runtime");
 function TotpCard({ t, reloadToken, onRefresh, disabled }) {
-  const [data, setData] = (0, import_react7.useState)(null);
-  const [busy, setBusy] = (0, import_react7.useState)(false);
-  const [open, setOpen] = (0, import_react7.useState)(true);
-  const anyBusy = disabled || busy;
-  (0, import_react7.useEffect)(() => {
+  const [data, setData] = (0, import_react8.useState)(null);
+  const [busy, setBusy] = (0, import_react8.useState)(false);
+  const [open, setOpen] = (0, import_react8.useState)(true);
+  const [err, setErr] = (0, import_react8.useState)("");
+  const [remoteDenied, setRemoteDenied] = (0, import_react8.useState)(false);
+  const [retryTick, setRetryTick] = (0, import_react8.useState)(0);
+  const anyBusy = disabled || busy || remoteDenied;
+  (0, import_react8.useEffect)(() => {
     let alive = true;
     fetch(API_P + "/browserctl/api/totp", { cache: "no-store" }).then((r) => r.text().then((tx) => {
+      let j = null;
       try {
-        return JSON.parse(tx);
+        j = JSON.parse(tx);
       } catch {
-        return { error: "HTTP " + r.status };
+        j = { error: "HTTP " + r.status };
       }
-    })).then((j) => {
-      if (alive) setData(j);
+      return { r, j };
+    })).then(({ r, j }) => {
+      if (!alive) return;
+      setData(j);
+      if (r && r.status === 403) {
+        setRemoteDenied(true);
+        setErr(localOnlyNotice(t));
+      } else if (j && j.local === false) {
+        setRemoteDenied(true);
+        setErr(localOnlyNotice(t));
+      } else if (j && j.error) {
+        setErr(String(j.error));
+      } else {
+        setRemoteDenied(false);
+        setErr("");
+      }
     }).catch(() => {
+      if (alive) setErr(t("sdLoadFail"));
     });
     return () => {
       alive = false;
     };
-  }, [reloadToken]);
+  }, [reloadToken, retryTick]);
   async function toggle(enable, reset) {
+    if (remoteDenied) {
+      setErr(localOnlyNotice(t));
+      return;
+    }
     setBusy(true);
+    setErr("");
     try {
       const q = new URLSearchParams({ enabled: enable ? "1" : "0", reset: reset ? "1" : "0" }).toString();
       const r = await fetch(API_P + "/browserctl/api/totp-toggle?" + q, { cache: "no-store" });
@@ -5583,23 +6000,34 @@ function TotpCard({ t, reloadToken, onRefresh, disabled }) {
       } catch {
         j = { ok: false, error: "HTTP " + r.status };
       }
-      if (j.ok) onRefresh();
-      else if (j.error) setData((d) => ({ ...d, error: j.error }));
+      if (r.status === 403) {
+        setRemoteDenied(true);
+        setErr(localOnlyNotice(t));
+      } else if (j && j.ok) {
+        setErr("");
+        onRefresh();
+      } else {
+        setErr(j && j.error || "HTTP " + r.status);
+        if (j && j.error) setData((d) => ({ ...d || {}, error: j.error }));
+      }
+    } catch (e) {
+      setErr(String(e && e.message || e));
     } finally {
       setBusy(false);
     }
   }
+  const errText = err || data && data.error || "";
   const sessions = Array.isArray(data?.sessions) ? data.sessions : [];
   const status = data ? data.enabled ? sessions.length > 0 ? t("totpOn") + " \xB7 " + t("devicesOnline").replace("{n}", sessions.length) : t("totpOn") : t("totpOff") : "\u2026";
   const [copiedSecret, setCopiedSecret] = useToast(1600);
-  const [disableConfirm, setDisableConfirm] = (0, import_react7.useState)(false);
-  (0, import_react7.useEffect)(() => {
+  const [disableConfirm, setDisableConfirm] = (0, import_react8.useState)(false);
+  (0, import_react8.useEffect)(() => {
     if (!disableConfirm) return;
     const id = setTimeout(() => setDisableConfirm(false), 2600);
     return () => clearTimeout(id);
   }, [disableConfirm]);
-  return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "dshBrowserCtlCard", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
+  return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "dshBrowserCtlCard", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
       "button",
       {
         type: "button",
@@ -5608,38 +6036,39 @@ function TotpCard({ t, reloadToken, onRefresh, disabled }) {
         onClick: () => setOpen((o) => !o),
         children: [
           Svg.lock,
-          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { children: t("totpTitle") }),
-          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { style: {
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { children: t("totpTitle") }),
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { style: {
             fontWeight: 500,
             fontSize: 12,
             color: data?.enabled ? "var(--dsw-alias-state-success-primary,#34b371)" : "var(--dsw-alias-label-tertiary,#8b8f98)"
           }, children: status }),
-          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "dshBrowserCtlCardArrow", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("svg", { width: "12", height: "12", viewBox: "0 0 12 12", fill: "none", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("path", { d: "M4 2.5 7.5 6 4 9.5", stroke: "currentColor", strokeWidth: "1.4", strokeLinecap: "round", strokeLinejoin: "round" }) }) })
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "dshBrowserCtlCardArrow", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("svg", { width: "12", height: "12", viewBox: "0 0 12 12", fill: "none", children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("path", { d: "M4 2.5 7.5 6 4 9.5", stroke: "currentColor", strokeWidth: "1.4", strokeLinecap: "round", strokeLinejoin: "round" }) }) })
         ]
       }
     ),
-    /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "dshBrowserCtlCardBody", "data-open": open, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("totpHintShort") }),
-      /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "dshBrowserCtlCardBody", "data-open": open, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("totpHintShort") }),
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: [
         t("totpAppHint"),
         " ",
-        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("a", { href: MS_AUTHENTICATOR_URL, target: "_blank", rel: "noopener noreferrer", style: { color: "var(--dsw-alias-accent-strong,#4da3ff)" }, children: t("totpAppLink") })
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("a", { href: MS_AUTHENTICATOR_URL, target: "_blank", rel: "noopener noreferrer", style: { color: "var(--dsw-alias-accent-strong,#4da3ff)" }, children: t("totpAppLink") })
       ] }),
-      data?.enabled && data?.svg && /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "dshBrowserCtlTotpQr", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("img", { alt: t("totpBind"), src: "data:image/svg+xml;charset=utf-8," + encodeURIComponent(data.svg) }) }),
-      data?.secret && /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "dshBrowserCtlSecretRow", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "dshBrowserCtlSecret", title: data.secret, children: [
+      data?.enabled && data?.svg && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "dshBrowserCtlTotpQr", children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("img", { alt: t("totpBind"), src: "data:image/svg+xml;charset=utf-8," + encodeURIComponent(data.svg) }) }),
+      data?.secret && /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "dshBrowserCtlSecretRow", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "dshBrowserCtlSecret", title: data.secret, children: [
           t("totpSecretLabel"),
           ": ",
           data.secret
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Button, { variant: "ghost", size: "sm", onClick: () => {
-          navigator.clipboard?.writeText(data.secret).then(() => setCopiedSecret(true)).catch(() => {
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Button, { variant: "ghost", size: "sm", onClick: () => {
+          copyText(data.secret).then((ok) => {
+            if (ok) setCopiedSecret(true);
           });
         }, children: copiedSecret ? t("copied") : t("copySecret") })
       ] }),
-      disableConfirm && /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-state-warning-primary,#c78d33)" }, children: t("totpDisableWarn") }),
-      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "dshBrowserCtlActions", children: data?.enabled ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(import_jsx_runtime7.Fragment, { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+      disableConfirm && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-state-warning-primary,#c78d33)" }, children: t("totpDisableWarn") }),
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "dshBrowserCtlActions", children: data?.enabled ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(import_jsx_runtime8.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
           Button,
           {
             variant: "secondary",
@@ -5657,23 +6086,36 @@ function TotpCard({ t, reloadToken, onRefresh, disabled }) {
             children: disableConfirm ? t("totpDisableConfirm") : t("totpDisable")
           }
         ),
-        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Button, { variant: "secondary", size: "sm", disabled: anyBusy, onClick: () => {
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Button, { variant: "secondary", size: "sm", disabled: anyBusy, onClick: () => {
           setDisableConfirm(false);
           toggle(true, true);
         }, children: t("totpReset") })
-      ] }) : /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Button, { variant: "primary", size: "sm", disabled: anyBusy || !data, onClick: () => toggle(true), children: t("totpEnable") }) })
+      ] }) : /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Button, { variant: "primary", size: "sm", disabled: anyBusy || !data, onClick: () => toggle(true), children: t("totpEnable") }) }),
+      errText && /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { role: "alert", style: {
+          margin: 0,
+          flex: "1 1 140px",
+          fontSize: 12,
+          lineHeight: "17px",
+          color: "var(--dsw-alias-state-error-primary,#e5655c)"
+        }, children: errText }),
+        !remoteDenied && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Button, { variant: "secondary", size: "sm", disabled: busy, onClick: () => {
+          setErr("");
+          setRetryTick((x) => x + 1);
+        }, children: t("refresh") })
+      ] })
     ] })
   ] });
 }
 
 // src/client/cards/session.jsx
-var import_react8 = require("react");
-var import_jsx_runtime8 = require("react/jsx-runtime");
+var import_react9 = require("react");
+var import_jsx_runtime9 = require("react/jsx-runtime");
 function SessionDaysCard({ t, disabled }) {
-  const [days, setDays] = (0, import_react8.useState)(null);
-  const [busy, setBusy] = (0, import_react8.useState)(false);
-  const [err, setErr] = (0, import_react8.useState)("");
-  (0, import_react8.useEffect)(() => {
+  const [days, setDays] = (0, import_react9.useState)(null);
+  const [busy, setBusy] = (0, import_react9.useState)(false);
+  const [err, setErr] = (0, import_react9.useState)("");
+  (0, import_react9.useEffect)(() => {
     let alive = true;
     fetch(API_P + "/browserctl/api/session-days", { cache: "no-store" }).then((r) => r.json().catch(() => ({}))).then((j) => {
       if (!alive) return;
@@ -5702,18 +6144,18 @@ function SessionDaysCard({ t, disabled }) {
     }
   }
   const opts = [1, 7, 30];
-  return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "dshBrowserCtlCard", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "dshBrowserCtlCardHead", "data-open": "true", style: { cursor: "default" }, children: [
+  return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "dshBrowserCtlCard", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "dshBrowserCtlCardHead", "data-open": "true", style: { cursor: "default" }, children: [
       Svg.lock,
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { children: t("sdTitle") }),
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { style: {
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { children: t("sdTitle") }),
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { style: {
         fontWeight: 500,
         fontSize: 12,
         color: "var(--dsw-alias-label-tertiary,#8b8f98)"
       }, children: days ? t("sdCurrent").replace("{n}", days) : t("sdLoading") })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "dshBrowserCtlCardBody", "data-open": "true", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "dshBrowserCtlActions", children: opts.map((n) => /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "dshBrowserCtlCardBody", "data-open": "true", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "dshBrowserCtlActions", children: opts.map((n) => /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
         Button,
         {
           variant: days === n ? "primary" : "secondary",
@@ -5724,23 +6166,23 @@ function SessionDaysCard({ t, disabled }) {
         },
         n
       )) }),
-      err && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-state-error-primary,#e5655c)" }, children: err }),
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("sdHint") })
+      err && /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-state-error-primary,#e5655c)" }, children: err }),
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("sdHint") })
     ] })
   ] });
 }
 
 // src/client/cards/computer-name.jsx
-var import_react9 = require("react");
-var import_jsx_runtime9 = require("react/jsx-runtime");
+var import_react10 = require("react");
+var import_jsx_runtime10 = require("react/jsx-runtime");
 function ComputerNameCard({ t, disabled }) {
-  const [name, setName] = (0, import_react9.useState)("");
-  const [effName, setEffName] = (0, import_react9.useState)("");
-  const [loaded, setLoaded] = (0, import_react9.useState)(false);
-  const [busy, setBusy] = (0, import_react9.useState)(false);
-  const [err, setErr] = (0, import_react9.useState)("");
-  const [saved, setSaved] = (0, import_react9.useState)(false);
-  (0, import_react9.useEffect)(() => {
+  const [name, setName] = (0, import_react10.useState)("");
+  const [effName, setEffName] = (0, import_react10.useState)("");
+  const [loaded, setLoaded] = (0, import_react10.useState)(false);
+  const [busy, setBusy] = (0, import_react10.useState)(false);
+  const [err, setErr] = (0, import_react10.useState)("");
+  const [saved, setSaved] = (0, import_react10.useState)(false);
+  (0, import_react10.useEffect)(() => {
     let alive = true;
     fetch(API_P + "/browserctl/api/computer-name", { cache: "no-store" }).then((r) => r.json().catch(() => ({}))).then((j) => {
       if (!alive) return;
@@ -5780,19 +6222,19 @@ function ComputerNameCard({ t, disabled }) {
       setBusy(false);
     }
   }
-  return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "dshBrowserCtlCard", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "dshBrowserCtlCardHead", "data-open": "true", style: { cursor: "default" }, children: [
+  return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "dshBrowserCtlCard", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "dshBrowserCtlCardHead", "data-open": "true", style: { cursor: "default" }, children: [
       Svg.lock,
-      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { children: t("cnTitle") }),
-      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { style: {
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { children: t("cnTitle") }),
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { style: {
         fontWeight: 500,
         fontSize: 12,
         color: "var(--dsw-alias-label-tertiary,#8b8f98)"
       }, children: loaded && effName ? t("cnCurrent").replace("{n}", effName) : t("sdLoading") })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "dshBrowserCtlCardBody", "data-open": "true", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "dshBrowserCtlActions", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "dshBrowserCtlCardBody", "data-open": "true", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "dshBrowserCtlActions", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
           "input",
           {
             value: name,
@@ -5815,32 +6257,32 @@ function ComputerNameCard({ t, disabled }) {
             }
           }
         ),
-        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Button, { variant: "primary", size: "sm", disabled: disabled || busy, onClick: save, children: busy ? t("cnSaving") : saved ? t("cnSaved") : t("cnSave") })
+        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Button, { variant: "primary", size: "sm", disabled: disabled || busy, onClick: save, children: busy ? t("cnSaving") : saved ? t("cnSaved") : t("cnSave") })
       ] }),
-      err && /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-state-error-primary,#e5655c)" }, children: err }),
-      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("cnHint") })
+      err && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-state-error-primary,#e5655c)" }, children: err }),
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("cnHint") })
     ] })
   ] });
 }
 
 // src/client/cards/sig-enforce.jsx
-var import_react10 = require("react");
-var import_jsx_runtime10 = require("react/jsx-runtime");
+var import_react11 = require("react");
+var import_jsx_runtime11 = require("react/jsx-runtime");
 function SigEnforceCard({ t, reloadToken }) {
-  const [data, setData] = (0, import_react10.useState)(null);
-  const [busy, setBusy] = (0, import_react10.useState)(false);
-  const [confirming, setConfirming] = (0, import_react10.useState)(false);
-  const [err, setErr] = (0, import_react10.useState)("");
-  const [devsOpen, setDevsOpen] = (0, import_react10.useState)(false);
-  const [acting, setActing] = (0, import_react10.useState)("");
+  const [data, setData] = (0, import_react11.useState)(null);
+  const [busy, setBusy] = (0, import_react11.useState)(false);
+  const [confirming, setConfirming] = (0, import_react11.useState)(false);
+  const [err, setErr] = (0, import_react11.useState)("");
+  const [devsOpen, setDevsOpen] = (0, import_react11.useState)(false);
+  const [acting, setActing] = (0, import_react11.useState)("");
   const [msg, setMsg] = useToast();
-  const [dedupeConfirm, setDedupeConfirm] = (0, import_react10.useState)(false);
-  const [health, setHealth] = (0, import_react10.useState)(null);
-  const [allConfirm, setAllConfirm] = (0, import_react10.useState)(false);
+  const [dedupeConfirm, setDedupeConfirm] = (0, import_react11.useState)(false);
+  const [health, setHealth] = (0, import_react11.useState)(null);
+  const [allConfirm, setAllConfirm] = (0, import_react11.useState)(false);
   const [allMsg, setAllMsg] = useToast();
-  const [advOpen, setAdvOpen] = (0, import_react10.useState)(false);
-  const [forceOpen, setForceOpen] = (0, import_react10.useState)(false);
-  (0, import_react10.useEffect)(() => {
+  const [advOpen, setAdvOpen] = (0, import_react11.useState)(false);
+  const [forceOpen, setForceOpen] = (0, import_react11.useState)(false);
+  (0, import_react11.useEffect)(() => {
     let alive = true;
     fetch(API_P + "/browserctl/api/sig", { cache: "no-store" }).then((r) => r.json().catch(() => ({}))).then((j) => {
       if (alive && j && j.ok) setData(j);
@@ -5891,11 +6333,11 @@ function SigEnforceCard({ t, reloadToken }) {
       setHealth({ ok: false });
     }
   }
-  const [restarting, setRestarting] = (0, import_react10.useState)(false);
-  (0, import_react10.useEffect)(() => {
+  const [restarting, setRestarting] = (0, import_react11.useState)(false);
+  (0, import_react11.useEffect)(() => {
     loadHealth();
   }, [reloadToken]);
-  (0, import_react10.useEffect)(() => {
+  (0, import_react11.useEffect)(() => {
     const timer = setInterval(() => {
       refetch();
       loadHealth();
@@ -5912,9 +6354,9 @@ function SigEnforceCard({ t, reloadToken }) {
       document.removeEventListener("visibilitychange", onVis);
     };
   }, []);
-  const restartTimerRef = (0, import_react10.useRef)(null);
-  const mountedRef = (0, import_react10.useRef)(true);
-  (0, import_react10.useEffect)(() => () => {
+  const restartTimerRef = (0, import_react11.useRef)(null);
+  const mountedRef = (0, import_react11.useRef)(true);
+  (0, import_react11.useEffect)(() => () => {
     mountedRef.current = false;
     if (restartTimerRef.current) clearInterval(restartTimerRef.current);
   }, []);
@@ -6050,24 +6492,24 @@ function SigEnforceCard({ t, reloadToken }) {
   }
   const enforce = !!(data && data.enforce);
   const rd = health && health.sig_readiness || null;
-  return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "dshBrowserCtlCard", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "dshBrowserCtlCardHead", "data-open": "true", style: { cursor: "default" }, children: [
+  return /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "dshBrowserCtlCard", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "dshBrowserCtlCardHead", "data-open": "true", style: { cursor: "default" }, children: [
       Svg.shield,
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { children: t("sigTitle") }),
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { style: {
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { children: t("sigTitle") }),
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { style: {
         fontWeight: 500,
         fontSize: 12,
         color: data ? enforce ? "var(--dsw-alias-state-success-primary,#34b371)" : "var(--dsw-alias-label-tertiary,#8b8f98)" : "inherit"
       }, children: data ? enforce ? t("sigOn") : t("sigOff") : t("sigLoading") })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "dshBrowserCtlCardBody dshBrowserCtlCardBodyTall", "data-open": "true", children: [
-      data && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("sigCounts").replace("{d}", String(data.devices ?? 0)).replace("{k}", String(data.devices_with_key ?? 0)).replace("{p}", String(data.devices_with_pubkey ?? 0)) }),
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "dshBrowserCtlSwitchRow", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("span", { className: "dshBrowserCtlSwitchLabel", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "dshBrowserCtlSwitchTitle", children: t("sigSwitchLabel") }),
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "dshBrowserCtlSwitchHint", children: t("sigSwitchHint") })
+    /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "dshBrowserCtlCardBody dshBrowserCtlCardBodyTall", "data-open": "true", children: [
+      data && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("sigCounts").replace("{d}", String(data.devices ?? 0)).replace("{k}", String(data.devices_with_key ?? 0)).replace("{p}", String(data.devices_with_pubkey ?? 0)) }),
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "dshBrowserCtlSwitchRow", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("span", { className: "dshBrowserCtlSwitchLabel", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "dshBrowserCtlSwitchTitle", children: t("sigSwitchLabel") }),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "dshBrowserCtlSwitchHint", children: t("sigSwitchHint") })
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(
+        /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(
           "button",
           {
             type: "button",
@@ -6080,47 +6522,47 @@ function SigEnforceCard({ t, reloadToken }) {
             disabled: busy || !data,
             onClick: () => toggle(!enforce),
             children: [
-              /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "dshBrowserCtlSwitchKnob", "aria-hidden": "true" }),
-              busy && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "dshBrowserCtlSwitchBusy", "aria-hidden": "true" })
+              /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "dshBrowserCtlSwitchKnob", "aria-hidden": "true" }),
+              busy && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "dshBrowserCtlSwitchBusy", "aria-hidden": "true" })
             ]
           }
         )
       ] }),
-      rd && !rd.ready && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-state-warning-primary,#c78d33)" }, children: t("sigRdLock").replace("{w}", String(rd.recent_with_key)).replace("{t}", String(rd.recent_total)).replace("{n}", String(rd.remaining)) }),
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "dshBrowserCtlDevInfo", style: { flex: 1, minWidth: 0 }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "dshBrowserCtlDevTop", children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { style: { fontSize: 12, fontWeight: 500, color: "var(--dsw-alias-label-primary,inherit)" }, children: t("sigRdTitle") }) }),
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "dshBrowserCtlDevIp", children: rd && rd.ready ? t("sigRdReady") : t("sigRdNotReady") })
+      rd && !rd.ready && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-state-warning-primary,#c78d33)" }, children: t("sigRdLock").replace("{w}", String(rd.recent_with_key)).replace("{t}", String(rd.recent_total)).replace("{n}", String(rd.remaining)) }),
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "dshBrowserCtlDevInfo", style: { flex: 1, minWidth: 0 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "dshBrowserCtlDevTop", children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { style: { fontSize: 12, fontWeight: 500, color: "var(--dsw-alias-label-primary,inherit)" }, children: t("sigRdTitle") }) }),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "dshBrowserCtlDevIp", children: rd && rd.ready ? t("sigRdReady") : t("sigRdNotReady") })
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "dshBrowserCtlKindTag", "data-kind": data && (enforce || rd && rd.ready) ? "app" : "web", style: { margin: 0 }, children: data ? enforce ? t("sigOn") : rd && rd.ready ? t("sigRdCanOn") : t("sigOff") : t("sigLoading") })
+        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "dshBrowserCtlKindTag", "data-kind": data && (enforce || rd && rd.ready) ? "app" : "web", style: { margin: 0 }, children: data ? enforce ? t("sigOn") : rd && rd.ready ? t("sigRdCanOn") : t("sigOff") : t("sigLoading") })
       ] }),
-      confirming && /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "dshBrowserCtlActions", role: "alertdialog", "aria-label": t("sigYes"), children: [
-        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-state-warning-primary,#c78d33)" }, children: t("sigConfirm") }),
-        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Button, { variant: "primary", size: "sm", disabled: busy, onClick: () => toggle(true), children: t("sigYes") }),
-        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Button, { variant: "secondary", size: "sm", disabled: busy, onClick: () => setConfirming(false), children: t("sigCancel") })
+      confirming && /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "dshBrowserCtlActions", role: "alertdialog", "aria-label": t("sigYes"), children: [
+        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-state-warning-primary,#c78d33)" }, children: t("sigConfirm") }),
+        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Button, { variant: "primary", size: "sm", disabled: busy, onClick: () => toggle(true), children: t("sigYes") }),
+        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Button, { variant: "secondary", size: "sm", disabled: busy, onClick: () => setConfirming(false), children: t("sigCancel") })
       ] }),
-      data && Array.isArray(data.device_list) && data.device_list.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { marginTop: 4 }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("button", { type: "button", className: "dshBrowserCtlCardHead dshBrowserCtlFoldBtn", "data-open": devsOpen ? "true" : "false", onClick: () => setDevsOpen((o) => !o), children: [
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { "aria-hidden": "true", style: { display: "inline-flex", flex: "none", color: "var(--dsw-alias-label-tertiary,#8b8f98)", transform: devsOpen ? "rotate(90deg)" : "none", transition: "transform .15s ease" }, children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("svg", { width: "12", height: "12", viewBox: "0 0 12 12", fill: "none", children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("path", { d: "M4 2.5 7.5 6 4 9.5", stroke: "currentColor", strokeWidth: "1.4", strokeLinecap: "round", strokeLinejoin: "round" }) }) }),
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("span", { style: { fontSize: 13, fontWeight: 500 }, children: [
+      data && Array.isArray(data.device_list) && data.device_list.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { style: { marginTop: 4 }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("button", { type: "button", className: "dshBrowserCtlCardHead dshBrowserCtlFoldBtn", "data-open": devsOpen ? "true" : "false", onClick: () => setDevsOpen((o) => !o), children: [
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { "aria-hidden": "true", style: { display: "inline-flex", flex: "none", color: "var(--dsw-alias-label-tertiary,#8b8f98)", transform: devsOpen ? "rotate(90deg)" : "none", transition: "transform .15s ease" }, children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("svg", { width: "12", height: "12", viewBox: "0 0 12 12", fill: "none", children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("path", { d: "M4 2.5 7.5 6 4 9.5", stroke: "currentColor", strokeWidth: "1.4", strokeLinecap: "round", strokeLinejoin: "round" }) }) }),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("span", { style: { fontSize: 13, fontWeight: 500 }, children: [
             t("sigDevs"),
             " (",
             data.device_list.length,
             ")"
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "dshBrowserCtlCardStat", style: { fontWeight: 400, color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("sigDevsHint") })
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "dshBrowserCtlCardStat", style: { fontWeight: 400, color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("sigDevsHint") })
         ] }),
-        devsOpen && /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "dshBrowserCtlSigDevs", children: [
-          dedupePlan.mergedDevs.map((d) => /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, padding: "6px 8px", border: "1px solid var(--dsw-alias-separator,#2a2c33)", borderRadius: 8 }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { flex: 1, minWidth: 0 }, children: [
-              /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6, minWidth: 0 }, children: [
-                /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("span", { style: { fontSize: 12, color: "var(--dsw-alias-label-primary,#e7e9ee)", flex: "0 1 auto", minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }, children: [
+        devsOpen && /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "dshBrowserCtlSigDevs", children: [
+          dedupePlan.mergedDevs.map((d) => /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, padding: "6px 8px", border: "1px solid var(--dsw-alias-separator,#2a2c33)", borderRadius: 8 }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { style: { flex: 1, minWidth: 0 }, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6, minWidth: 0 }, children: [
+                /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("span", { style: { fontSize: 12, color: "var(--dsw-alias-label-primary,#e7e9ee)", flex: "0 1 auto", minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }, children: [
                   d.name || d.dev || t("sigUnnamed"),
                   d.online ? " " + t("sigOnlineTag") : ""
                 ] }),
-                (d._dupN || 1) > 1 && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "dshBrowserCtlDupBadge", children: t("dupBadge").replace("{n}", String(d._dupN)) })
+                (d._dupN || 1) > 1 && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "dshBrowserCtlDupBadge", children: t("dupBadge").replace("{n}", String(d._dupN)) })
               ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { fontSize: 11, color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { style: { fontSize: 11, color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: [
                 d.kind || "?",
                 " \xB7 ",
                 d.ip || "?",
@@ -6128,26 +6570,26 @@ function SigEnforceCard({ t, reloadToken }) {
                 d.last_seen ? new Date(d.last_seen * 1e3).toLocaleString() : "\u2014"
               ] })
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { style: { fontSize: 10, padding: "1px 6px", borderRadius: 999, flexShrink: 0, background: d.has_pubkey ? "rgba(52,179,113,.16)" : d.has_key ? "rgba(61,126,255,.14)" : "rgba(229,101,92,.14)", color: d.has_pubkey ? "#34b371" : d.has_key ? "#3d7eff" : "#e5655c" }, children: d.has_pubkey ? t("sigHasPub") : d.has_key ? t("sigHasKeyB") : t("sigRevokedBadge") }),
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Button, { variant: "ghost", size: "sm", className: "dshBrowserCtlBtnDangerSoft", disabled: !!acting, onClick: () => revoke(d.dev), children: acting === d.dev ? t("sigRevoking") : t("sigRevoke") })
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { style: { fontSize: 10, padding: "1px 6px", borderRadius: 999, flexShrink: 0, background: d.has_pubkey ? "rgba(52,179,113,.16)" : d.has_key ? "rgba(61,126,255,.14)" : "rgba(229,101,92,.14)", color: d.has_pubkey ? "#34b371" : d.has_key ? "#3d7eff" : "#e5655c" }, children: d.has_pubkey ? t("sigHasPub") : d.has_key ? t("sigHasKeyB") : t("sigRevokedBadge") }),
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Button, { variant: "ghost", size: "sm", className: "dshBrowserCtlBtnDangerSoft", disabled: !!acting, onClick: () => revoke(d.dev), children: acting === d.dev ? t("sigRevoking") : t("sigRevoke") })
           ] }, d.dev)),
-          dedupePlan.purgeDevs.length > 0 && (dedupeConfirm ? /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "dshBrowserCtlActions", role: "alertdialog", "aria-label": t("sigDedupeYes"), children: [
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-state-warning-primary,#c78d33)" }, children: t("sigDedupeHint").replace("{n}", String(dedupePlan.purgeDevs.length)) }),
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Button, { variant: "primary", size: "sm", disabled: !!acting, onClick: dedupe, children: t("sigDedupeYes") }),
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Button, { variant: "secondary", size: "sm", disabled: !!acting, onClick: () => setDedupeConfirm(false), children: t("sigCancel") })
-          ] }) : /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { style: { display: "flex", justifyContent: "center", paddingTop: 2 }, children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Button, { variant: "secondary", size: "sm", disabled: !!acting, onClick: () => setDedupeConfirm(true), children: t("sigDedupe").replace("{n}", String(dedupePlan.purgeDevs.length)) }) })),
-          msg && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { style: { margin: 0, fontSize: 12, textAlign: "center", color: "var(--dsw-alias-state-success-primary,#34b371)" }, children: msg })
+          dedupePlan.purgeDevs.length > 0 && (dedupeConfirm ? /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "dshBrowserCtlActions", role: "alertdialog", "aria-label": t("sigDedupeYes"), children: [
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-state-warning-primary,#c78d33)" }, children: t("sigDedupeHint").replace("{n}", String(dedupePlan.purgeDevs.length)) }),
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Button, { variant: "primary", size: "sm", disabled: !!acting, onClick: dedupe, children: t("sigDedupeYes") }),
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Button, { variant: "secondary", size: "sm", disabled: !!acting, onClick: () => setDedupeConfirm(false), children: t("sigCancel") })
+          ] }) : /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { style: { display: "flex", justifyContent: "center", paddingTop: 2 }, children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Button, { variant: "secondary", size: "sm", disabled: !!acting, onClick: () => setDedupeConfirm(true), children: t("sigDedupe").replace("{n}", String(dedupePlan.purgeDevs.length)) }) })),
+          msg && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("p", { style: { margin: 0, fontSize: 12, textAlign: "center", color: "var(--dsw-alias-state-success-primary,#34b371)" }, children: msg })
         ] })
       ] }),
-      err && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-state-error-primary,#e5655c)" }, children: err }),
-      err && forceOpen && /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "dshBrowserCtlActions", role: "alertdialog", "aria-label": t("sigForceYes"), children: [
-        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Button, { variant: "primary", size: "sm", disabled: busy, onClick: () => toggle(true, true), children: t("sigForceYes") }),
-        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Button, { variant: "secondary", size: "sm", disabled: busy, onClick: () => {
+      err && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-state-error-primary,#e5655c)" }, children: err }),
+      err && forceOpen && /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "dshBrowserCtlActions", role: "alertdialog", "aria-label": t("sigForceYes"), children: [
+        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Button, { variant: "primary", size: "sm", disabled: busy, onClick: () => toggle(true, true), children: t("sigForceYes") }),
+        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Button, { variant: "secondary", size: "sm", disabled: busy, onClick: () => {
           setErr("");
           setForceOpen(false);
         }, children: t("sigCancel") })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(
         "button",
         {
           type: "button",
@@ -6156,182 +6598,32 @@ function SigEnforceCard({ t, reloadToken }) {
           onClick: () => setAdvOpen((o) => !o),
           style: { marginTop: 4 },
           children: [
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { "aria-hidden": "true", style: { display: "inline-flex", flex: "none", color: "var(--dsw-alias-label-tertiary,#8b8f98)", transform: advOpen ? "rotate(90deg)" : "none", transition: "transform .15s ease" }, children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("svg", { width: "12", height: "12", viewBox: "0 0 12 12", fill: "none", children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("path", { d: "M4 2.5 7.5 6 4 9.5", stroke: "currentColor", strokeWidth: "1.4", strokeLinecap: "round", strokeLinejoin: "round" }) }) }),
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { style: { fontSize: 13, fontWeight: 500 }, children: t("sigAdvanced") }),
-            /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { className: "dshBrowserCtlCardStat", style: { fontWeight: 400, color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("sigAdvancedHint") })
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { "aria-hidden": "true", style: { display: "inline-flex", flex: "none", color: "var(--dsw-alias-label-tertiary,#8b8f98)", transform: advOpen ? "rotate(90deg)" : "none", transition: "transform .15s ease" }, children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("svg", { width: "12", height: "12", viewBox: "0 0 12 12", fill: "none", children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("path", { d: "M4 2.5 7.5 6 4 9.5", stroke: "currentColor", strokeWidth: "1.4", strokeLinecap: "round", strokeLinejoin: "round" }) }) }),
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { style: { fontSize: 13, fontWeight: 500 }, children: t("sigAdvanced") }),
+            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "dshBrowserCtlCardStat", style: { fontWeight: 400, color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("sigAdvancedHint") })
           ]
         }
       ),
-      advOpen && /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)(import_jsx_runtime10.Fragment, { children: [
-        health && /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { "aria-hidden": "true", style: { width: 7, height: 7, borderRadius: 999, flexShrink: 0, background: health.ok ? "#34b371" : "#e5655c" } }),
-          health.ok ? /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { children: t("sigHealthOk").replace("{e}", health.enforce ? t("sigHealthOn") : t("sigHealthOff")).replace("{n}", String(health.devices_with_pubkey)).replace("{s}", String(health.sessions)) }) : /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { style: { color: "#e5655c" }, children: t("sigHealthBad") }),
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { style: { flex: 1 } }),
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { type: "button", className: "dshBrowserCtlMiniBtn", onClick: loadHealth, children: t("pushRefresh") }),
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("button", { type: "button", className: "dshBrowserCtlMiniBtn dshBrowserCtlMiniBtnDanger", onClick: restartGate, children: restarting ? t("sigRestarting") : t("sigRestart") })
+      advOpen && /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(import_jsx_runtime11.Fragment, { children: [
+        health && /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { "aria-hidden": "true", style: { width: 7, height: 7, borderRadius: 999, flexShrink: 0, background: health.ok ? "#34b371" : "#e5655c" } }),
+          health.ok ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { children: t("sigHealthOk").replace("{e}", health.enforce ? t("sigHealthOn") : t("sigHealthOff")).replace("{n}", String(health.devices_with_pubkey)).replace("{s}", String(health.sessions)) }) : /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { style: { color: "#e5655c" }, children: t("sigHealthBad") }),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { style: { flex: 1 } }),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("button", { type: "button", className: "dshBrowserCtlMiniBtn", onClick: loadHealth, children: t("pushRefresh") }),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("button", { type: "button", className: "dshBrowserCtlMiniBtn dshBrowserCtlMiniBtnDanger", onClick: restartGate, children: restarting ? t("sigRestarting") : t("sigRestart") })
         ] }),
-        allConfirm ? /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "dshBrowserCtlActions", role: "alertdialog", "aria-label": t("sigRevokeAll"), children: [
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-state-error-primary,#e5655c)" }, children: t("sigRevokeAllText") }),
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Button, { variant: "primary", size: "sm", disabled: !!acting, onClick: revokeAll, children: acting === "all" ? t("sigClearing") : t("sigRevokeAllDo") }),
-          /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Button, { variant: "secondary", size: "sm", disabled: !!acting, onClick: () => setAllConfirm(false), children: t("sigCancel") })
-        ] }) : /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { style: { display: "flex", justifyContent: "flex-end" }, children: /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Button, { variant: "ghost", size: "sm", className: "dshBrowserCtlBtnDangerSoft", disabled: !!acting, onClick: () => {
+        allConfirm ? /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "dshBrowserCtlActions", role: "alertdialog", "aria-label": t("sigRevokeAll"), children: [
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-state-error-primary,#e5655c)" }, children: t("sigRevokeAllText") }),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Button, { variant: "primary", size: "sm", disabled: !!acting, onClick: revokeAll, children: acting === "all" ? t("sigClearing") : t("sigRevokeAllDo") }),
+          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Button, { variant: "secondary", size: "sm", disabled: !!acting, onClick: () => setAllConfirm(false), children: t("sigCancel") })
+        ] }) : /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { style: { display: "flex", justifyContent: "flex-end" }, children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Button, { variant: "ghost", size: "sm", className: "dshBrowserCtlBtnDangerSoft", disabled: !!acting, onClick: () => {
           setAllConfirm(true);
           setAllMsg("");
         }, children: t("sigRevokeAll") }) }),
-        allMsg && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-label-secondary,#c9ccd4)" }, children: allMsg }),
-        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("sigHint") })
+        allMsg && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-label-secondary,#c9ccd4)" }, children: allMsg }),
+        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("sigHint") })
       ] })
     ] })
-  ] });
-}
-
-// src/client/cards/webpair.jsx
-var import_react11 = require("react");
-var import_jsx_runtime11 = require("react/jsx-runtime");
-function WebpairBody({ t, data, busy, err, disabled, onAct }) {
-  const [confirmUid, setConfirmUid] = (0, import_react11.useState)("");
-  const enabled = !!(data && data.enabled);
-  const pending = data && Array.isArray(data.pending) ? data.pending : [];
-  const bindings = data && Array.isArray(data.bindings) ? data.bindings : [];
-  const act = (body, tag) => Promise.resolve(onAct(body, tag)).then((ok) => {
-    if (ok !== false) setConfirmUid("");
-    return ok;
-  });
-  return /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { children: [
-    /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", marginBottom: 8 }, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { style: { display: "inline-flex", color: "var(--dsw-alias-label-secondary,#b6bac2)" }, "aria-hidden": "true", children: Svg.lock }),
-      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { style: { fontSize: 12.5, fontWeight: 600, color: "var(--dsw-alias-label-primary,#e7e9ee)" }, children: t("wpTitle") }),
-      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { style: {
-        fontWeight: 500,
-        fontSize: 12,
-        color: enabled ? "var(--dsw-alias-label-secondary,#b6bac2)" : "var(--dsw-alias-label-tertiary,#8b8f98)"
-      }, children: data === null ? t("wpLoading") : enabled ? t("wpOn") : t("wpOff") }),
-      pending.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { style: {
-        marginLeft: "auto",
-        fontSize: 11,
-        fontWeight: 600,
-        lineHeight: "16px",
-        padding: "1px 7px",
-        borderRadius: 8,
-        background: "var(--dsw-alias-state-warning-primary,#e0a33e)",
-        color: "#1b1d22"
-      }, children: t("wpPendingTag").replace("{n}", pending.length) })
-    ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "dshBrowserCtlActions", children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
-      Button,
-      {
-        variant: enabled ? "secondary" : "primary",
-        size: "sm",
-        disabled: disabled || busy === "toggle",
-        onClick: () => act({ action: "toggle", enabled: !enabled }, "toggle"),
-        children: busy === "toggle" ? /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(import_jsx_runtime11.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
-          " ",
-          t("wpSaving")
-        ] }) : enabled ? t("wpDisable") : t("wpEnable")
-      }
-    ) }),
-    pending.map((p) => /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { style: {
-      display: "flex",
-      alignItems: "center",
-      gap: 8,
-      flexWrap: "wrap",
-      padding: "8px 0",
-      borderTop: "1px solid var(--dsw-alias-border-l2,#2a2c33)"
-    }, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { style: {
-        flex: "1 1 140px",
-        minWidth: 0,
-        fontSize: 12,
-        lineHeight: "17px",
-        color: "var(--dsw-alias-label-primary,#e7e9ee)",
-        wordBreak: "break-all"
-      }, children: p.email || p.uid.slice(0, 12) }),
-      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
-        Button,
-        {
-          variant: "primary",
-          size: "sm",
-          disabled: disabled || !!busy,
-          onClick: () => act({ action: "approve", uid: p.uid }, p.uid),
-          children: busy === p.uid ? /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(import_jsx_runtime11.Fragment, { children: [
-            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
-            " ",
-            t("wpWorking")
-          ] }) : t("wpApprove")
-        }
-      ),
-      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
-        Button,
-        {
-          variant: "secondary",
-          size: "sm",
-          disabled: disabled || !!busy,
-          onClick: () => act({ action: "deny", uid: p.uid }, p.uid),
-          children: busy === p.uid ? /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(import_jsx_runtime11.Fragment, { children: [
-            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
-            " ",
-            t("wpWorking")
-          ] }) : t("wpDeny")
-        }
-      )
-    ] }, p.uid)),
-    data && pending.length === 0 && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("p", { style: {
-      margin: "6px 0 0",
-      fontSize: 12,
-      lineHeight: "17px",
-      color: "var(--dsw-alias-label-tertiary,#8b8f98)"
-    }, children: t("wpNone") }),
-    bindings.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { style: { borderTop: "1px solid var(--dsw-alias-border-l2,#2a2c33)", paddingTop: 8 }, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("p", { style: {
-        margin: "0 0 4px",
-        fontSize: 11,
-        lineHeight: "16px",
-        color: "var(--dsw-alias-label-tertiary,#8b8f98)"
-      }, children: t("wpBoundHint").replace("{n}", bindings.length) }),
-      bindings.map((b) => /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, padding: "4px 0" }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { style: {
-          flex: 1,
-          minWidth: 0,
-          fontSize: 12,
-          lineHeight: "17px",
-          color: "var(--dsw-alias-label-secondary,#b6bac2)",
-          wordBreak: "break-all"
-        }, children: b.email || b.uid.slice(0, 12) }),
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
-          Button,
-          {
-            variant: "secondary",
-            size: "sm",
-            disabled: disabled || !!busy,
-            onClick: () => {
-              if (confirmUid !== b.uid) {
-                setConfirmUid(b.uid);
-                return;
-              }
-              act({ action: "revoke", uid: b.uid }, b.uid);
-            },
-            children: busy === b.uid ? /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(import_jsx_runtime11.Fragment, { children: [
-              /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
-              " ",
-              t("wpWorking")
-            ] }) : confirmUid === b.uid ? t("wpRevokeConfirm") : t("wpRevoke")
-          }
-        )
-      ] }, b.uid))
-    ] }),
-    err && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("p", { style: {
-      margin: "6px 0 0",
-      fontSize: 12,
-      lineHeight: "17px",
-      color: "var(--dsw-alias-state-error-primary,#e5655c)"
-    }, children: err }),
-    /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("p", { style: {
-      margin: "6px 0 0",
-      fontSize: 12,
-      lineHeight: "17px",
-      color: "var(--dsw-alias-label-tertiary,#8b8f98)"
-    }, children: t("wpHint") })
   ] });
 }
 
@@ -7295,12 +7587,47 @@ function OfficialAccountCard({ t, onSaved }) {
     pendingRef.current = null;
   };
   (0, import_react17.useEffect)(() => () => clearPoll(), []);
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const readStatus = async () => {
+    const r = await fetch(API_P + "/browserctl/api/status", { cache: "no-store" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const j = await r.json().catch(() => ({}));
+    if (!j || typeof j.forwarder !== "boolean") throw new Error("bad status payload");
+    return j;
+  };
+  const waitStatus = async (predicate, timeoutMs, failOnStartError) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      try {
+        const j = await readStatus();
+        if (predicate(j)) return true;
+        if (failOnStartError && j.startError) return false;
+      } catch (e) {
+      }
+      await sleep(400);
+    }
+    return false;
+  };
+  const postJson = async (path) => {
+    const r = await fetch(API_P + "/browserctl/api" + path, { method: "POST", cache: "no-store" });
+    let j = {};
+    try {
+      j = await r.json();
+    } catch {
+      j = {};
+    }
+    return { r, j };
+  };
   const restartTunnel = async () => {
     try {
-      await fetch(API_P + "/browserctl/api/stop", { method: "POST", cache: "no-store" });
-      await new Promise((r) => setTimeout(r, 1500));
-      await fetch(API_P + "/browserctl/api/ensure", { method: "POST", cache: "no-store" });
-      return true;
+      const stop = await postJson("/stop");
+      if (!stop.r.ok || !stop.j || stop.j.ok === false) return false;
+      if (!await waitStatus((j) => j.forwarder === false, 15e3)) return false;
+      const ens = await postJson("/ensure");
+      const pending2 = !!(ens.j && (ens.j.pending || ens.j.tunnel && ens.j.tunnel.pending));
+      if (!ens.r.ok && !pending2) return false;
+      if (ens.j && ens.j.ok === false && !pending2) return false;
+      return await waitStatus((j) => j.forwarder === true && !(j.tunnel && j.tunnel.ok === false), 9e4, true);
     } catch (e) {
       return false;
     }
@@ -7323,7 +7650,8 @@ function OfficialAccountCard({ t, onSaved }) {
   };
   const copyOauthUrl = (url) => {
     if (!url) return;
-    navigator.clipboard?.writeText(url).then(() => setCopiedOauth(true)).catch(() => {
+    copyText(url).then((ok) => {
+      if (ok) setCopiedOauth(true);
     });
   };
   const poll = async () => {
@@ -7403,7 +7731,13 @@ function OfficialAccountCard({ t, onSaved }) {
     setMsg("");
     setBusy("logout");
     try {
-      await fetch(API_P + "/browserctl/api/server/logout", { method: "POST", cache: "no-store" });
+      const r = await fetch(API_P + "/browserctl/api/server/logout", { method: "POST", cache: "no-store" });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j || j.ok === false) {
+        setErr(j && j.error || "HTTP " + r.status);
+        setBusy("");
+        return;
+      }
       setAcct(null);
       setMsg(t("configAcctLoggedOut"));
       onSaved();
@@ -7534,7 +7868,9 @@ function MsgCenter({ t, loggedInHint, onClose, anchorRef }) {
       } catch (e) {
       }
       const w = Math.min(340, vw - 16) / z;
-      const right = Math.max(8, vw - r.right) / z;
+      const desiredRight = Math.max(8, vw - r.right) / z;
+      const maxRight = Math.max(8, (vw - 8) / z - w);
+      const right = Math.min(desiredRight, maxRight);
       const below = (vh - r.bottom - 12) / z;
       const above = (r.top - 12) / z;
       const up = below < 220 && above > below;
@@ -7902,8 +8238,11 @@ var import_jsx_runtime21 = require("react/jsx-runtime");
 function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   const open = useStore((state) => state.open);
   const [reloadToken, setReloadToken] = (0, import_react21.useState)(0);
+  const [deviceToken, setDeviceToken] = (0, import_react21.useState)(0);
   const [copied, setCopied] = (0, import_react21.useState)(false);
   const [busy, setBusy] = (0, import_react21.useState)("");
+  const busyRef = (0, import_react21.useRef)(false);
+  const startPendingRef = (0, import_react21.useRef)(false);
   const [tab, setTab] = (0, import_react21.useState)(initialTab || "connect");
   const [uses, setUses] = (0, import_react21.useState)(1);
   const [aboutOpen, setAboutOpen] = (0, import_react21.useState)(false);
@@ -7951,11 +8290,13 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   const { data, error, expiresAt, status, retrying } = useQr(open, reloadToken, uses, t);
   const left = useCountdown(expiresAt);
   const run = async (label, fn) => {
-    if (busy) return;
+    if (busyRef.current) return false;
+    busyRef.current = true;
     setBusy(label);
     try {
-      await fn();
+      return await fn();
     } finally {
+      busyRef.current = false;
       setBusy("");
     }
   };
@@ -8049,37 +8390,49 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
     });
   }, [open]);
   const startChain = async () => {
+    if (startPendingRef.current || busyRef.current) return false;
+    startPendingRef.current = true;
     try {
-      const c = await fetch(API_P + "/browserctl/api/config", { cache: "no-store" }).then((r) => r.json()).catch(() => ({}));
-      if (c && c.mode === "official") {
-        const m = await fetch(API_P + "/browserctl/api/server/me", { cache: "no-store" }).then((r) => r.json()).catch(() => ({}));
-        if (!(m && m.loggedIn)) {
-          setLoginPrompt(true);
+      try {
+        const c = await fetch(API_P + "/browserctl/api/config", { cache: "no-store" }).then((r) => r.json()).catch(() => ({}));
+        if (c && c.mode === "official") {
+          const m = await fetch(API_P + "/browserctl/api/server/me", { cache: "no-store" }).then((r) => r.json()).catch(() => ({}));
+          if (!(m && m.loggedIn)) {
+            setLoginPrompt(true);
+            return false;
+          }
+        }
+      } catch {
+      }
+      setStartErr("");
+      return run("start", async () => {
+        if (await repairTunnelOnce()) {
+          await new Promise((r) => setTimeout(r, 400));
+          setReloadToken((x) => x + 1);
           return;
         }
-      }
-    } catch {
-    }
-    setStartErr("");
-    run("start", async () => {
-      if (await repairTunnelOnce()) {
-        await new Promise((r) => setTimeout(r, 400));
+        const lastErr = await fullRebuildTunnel();
+        setStartErr(lastErr);
+        setElevNeed(lastErr ? "start" : "");
+        await new Promise((r) => setTimeout(r, 600));
         setReloadToken((x) => x + 1);
-        return;
-      }
-      const lastErr = await fullRebuildTunnel();
-      setStartErr(lastErr);
-      setElevNeed(lastErr ? "start" : "");
-      await new Promise((r) => setTimeout(r, 600));
-      setReloadToken((x) => x + 1);
-    });
+      });
+    } finally {
+      startPendingRef.current = false;
+    }
   };
   const stopChain = () => run("stop", async () => {
+    let stopErr = "";
     try {
-      await fetch(API_P + "/browserctl/api/stop", { cache: "no-store" });
-    } catch {
+      const sr = await fetch(API_P + "/browserctl/api/stop", { cache: "no-store" });
+      const sj = await sr.json().catch(() => ({}));
+      if (!sr.ok || !sj || sj.ok === false) {
+        stopErr = String(sj && sj.error || "HTTP " + sr.status);
+      }
+    } catch (e) {
+      stopErr = String(e && e.message || e);
     }
-    const deadline = Date.now() + 12e3;
+    const deadline = Date.now() + 65e3;
     let still = false;
     for (; ; ) {
       let fwd = true;
@@ -8097,8 +8450,10 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
       }
       await new Promise((r) => setTimeout(r, 300));
     }
-    setElevNeed(still ? "stop" : "");
-    if (still) setStartErr(t("elevateStopHint"));
+    const lockLike = !!(stopErr && /(锁|启动|停止|lock|busy|正在)/i.test(stopErr));
+    setElevNeed(still && !lockLike ? "stop" : "");
+    if (stopErr) setStartErr(stopErr);
+    else if (still) setStartErr(t("elevateStopHint"));
     await new Promise((r) => setTimeout(r, 200));
     setReloadToken((x) => x + 1);
   });
@@ -8167,6 +8522,7 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   const rebuildTunnel = async () => {
     healTriedRef.current += 1;
     setStartErr("");
+    setElevNeed("");
     if (await repairTunnelOnce()) {
       await new Promise((r) => setTimeout(r, 400));
       setReloadToken((x) => x + 1);
@@ -8197,10 +8553,9 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
     setStartErr("");
     return true;
   });
-  const fixAvThenRebuild = () => {
-    fixAvChain().then((fixed) => {
-      if (fixed) rebuildChain();
-    });
+  const fixAvThenRebuild = async () => {
+    const fixed = await fixAvChain();
+    if (fixed) await rebuildChain();
   };
   const openPanelChain = () => run("open", async () => {
     const w = window.open("", "_blank");
@@ -8487,12 +8842,13 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   const ctlBuilding = !!(ctl && ctl.forwarder && !ctl.tunnelOk);
   const ctlDown = !!(ctl && !ctl.forwarder);
   const qrLive = !ctl || ctlFwd && ctl.tunnelOk;
-  const showStart = ctl ? !ctlReady && !ctlBuilding : !data;
+  const showStart = !startErr && !(error && !ctl) && (ctl ? !ctlReady && !ctlBuilding : !data);
   const showStop = ctl ? ctlFwd : !!data;
   const showRebuild = !!(ctl && ctlFwd && !ctlReady || startErr && !busy || error && (!ctl || ctlFwd));
   const lastErrText = String(ctl && ctl.tunnelError || startErr || error || "");
   const avLikely = !!(canFixAv && /杀软|杀毒|Defender|PUA|WinError\s*5|拒绝访问|Access is denied|受保护|权限/i.test(lastErrText));
   const uiErr = ctl && ctlBuilding && ctl.tunnelError ? ctl.tunnelError : startErr || error || "";
+  const actionErr = startErr || "";
   (0, import_react21.useEffect)(() => {
     if (ctlReady && startErr) setStartErr("");
   }, [ctlReady, startErr]);
@@ -8513,15 +8869,21 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
       fetch(API_P + "/browserctl/api/webpair", { cache: "no-store" }).then((r) => {
         if (r && r.status === 403) {
           stop();
+          if (alive) {
+            setWpErr(localOnlyNotice(t));
+            setWpData({ remoteDenied: true, enabled: false, pending: [], bindings: [] });
+          }
           return null;
         }
         return r.json().catch(() => ({}));
       }).then((j) => {
-        if (alive && j && j.ok) {
+        if (!alive || !j) return;
+        if (j.ok) {
           setWpData(j);
           setWpErr("");
-        }
+        } else if (j.error) setWpErr(String(j.error));
       }).catch(() => {
+        if (alive) setWpErr(t("wpLoadFail"));
       });
     };
     h = setInterval(tick, 3e3);
@@ -8561,6 +8923,11 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
         cache: "no-store"
       });
       const j = await r.json().catch(() => ({}));
+      if (r.status === 403) {
+        setWpData({ remoteDenied: true, enabled: false, pending: [], bindings: [] });
+        setWpErr(localOnlyNotice(t));
+        return false;
+      }
       if (!j || !j.ok) {
         setWpErr(j && j.error || t("wpActionFail"));
         return false;
@@ -8719,13 +9086,17 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
           ]
         }
       ),
-      /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { className: "dshBrowserCtlTabs", children: TABS.map((tb) => /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(
+      /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { className: "dshBrowserCtlTabs", role: "tablist", "aria-label": t("tab"), children: TABS.map((tb) => /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(
         "button",
         {
           type: "button",
+          id: "dshbc-tab-" + NS + "-" + tb.id,
+          role: "tab",
+          "aria-selected": tab === tb.id,
+          "aria-controls": "dshbc-tabpanel-" + NS,
+          tabIndex: tab === tb.id ? 0 : -1,
           className: "dshBrowserCtlTab",
           "data-active": tab === tb.id ? "true" : "false",
-          disabled: gating,
           onClick: () => setTab(tb.id),
           children: [
             /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { "aria-hidden": "true", children: Svg[tb.icon] }),
@@ -8748,292 +9119,317 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
         },
         tb.id
       )) }),
-      /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "dshBrowserCtlTabBody", children: [
-        tab === "connect" && /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { className: "dshBrowserCtlCard", children: /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "dshBrowserCtlCardBody dshBrowserCtlCardBodyTall", "data-open": "true", style: { paddingTop: 12 }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { style: { display: "flex", background: "var(--dsw-alias-bg-layer-1,rgba(255,255,255,0.05))", borderRadius: 9, padding: 3, gap: 3 }, children: [
-              ["temp", t("pairSegTemp"), 0],
-              ["long", t("pairSegLong"), 0],
-              ["web", t("pairSegWeb"), wpPending.length]
-            ].map(([id, label, n]) => /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(
-              "button",
-              {
-                type: "button",
-                onClick: () => setPairSeg(id),
-                style: {
-                  flex: 1,
-                  border: "none",
-                  /* 选中态圆角 = 容器 radius 9 − padding 3 = 6px(styles.js .dshBrowserCtlTab 同口径) */
-                  borderRadius: 6,
-                  padding: "6px 0",
-                  fontSize: 12,
-                  fontWeight: pairSeg === id ? 600 : 500,
-                  cursor: "pointer",
-                  background: pairSeg === id ? "var(--dsw-alias-bg-layer-3,#333947)" : "transparent",
-                  color: pairSeg === id ? "var(--dsw-alias-label-primary,inherit)" : "var(--dsw-alias-label-tertiary,#8b8f98)",
-                  display: "inline-flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  gap: 5
-                },
-                children: [
-                  label,
-                  n > 0 && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { style: {
-                    minWidth: 14,
-                    height: 14,
-                    padding: "0 4px",
-                    borderRadius: 7,
-                    background: "var(--dsw-alias-state-warning-primary,#e0a33e)",
-                    color: "#1b1d22",
-                    fontSize: 10,
-                    fontWeight: 700,
-                    lineHeight: "14px",
-                    display: "inline-flex",
-                    alignItems: "center",
-                    justifyContent: "center"
-                  }, children: n })
-                ]
-              },
-              id
-            )) }),
-            /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { style: { display: "flex", alignItems: "flex-start", justifyContent: "center", gap: 4, flexWrap: "wrap", margin: "8px 0 0", fontSize: 11, lineHeight: "16px", color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: [
-              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { style: { textAlign: "center" }, children: t("officialAppNotice") }),
-              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
-                "button",
-                {
-                  type: "button",
-                  onClick: () => window.open(ABOUT_LINKS.website + "#download", "_blank", "noopener"),
-                  style: {
-                    border: "none",
-                    background: "transparent",
-                    padding: 0,
-                    cursor: "pointer",
-                    fontSize: 11,
-                    lineHeight: "16px",
-                    whiteSpace: "nowrap",
-                    flex: "none",
-                    color: "var(--dsw-alias-accent-primary,var(--dshb-accent))",
-                    textDecoration: "underline"
+      /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(
+        "div",
+        {
+          className: "dshBrowserCtlTabBody",
+          id: "dshbc-tabpanel-" + NS,
+          role: "tabpanel",
+          "aria-labelledby": "dshbc-tab-" + NS + "-" + tab,
+          children: [
+            tab === "connect" && /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
+              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { className: "dshBrowserCtlCard", children: /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "dshBrowserCtlCardBody dshBrowserCtlCardBodyTall", "data-open": "true", style: { paddingTop: 12 }, children: [
+                /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { style: { display: "flex", background: "var(--dsw-alias-bg-layer-1,rgba(255,255,255,0.05))", borderRadius: 9, padding: 3, gap: 3 }, children: [
+                  ["temp", t("pairSegTemp"), 0],
+                  ["long", t("pairSegLong"), 0],
+                  ["web", t("pairSegWeb"), wpPending.length]
+                ].map(([id, label, n]) => /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(
+                  "button",
+                  {
+                    type: "button",
+                    onClick: () => setPairSeg(id),
+                    style: {
+                      flex: 1,
+                      border: "none",
+                      /* 选中态圆角 = 容器 radius 9 − padding 3 = 6px(styles.js .dshBrowserCtlTab 同口径) */
+                      borderRadius: 6,
+                      padding: "6px 0",
+                      fontSize: 12,
+                      minHeight: 36,
+                      fontWeight: pairSeg === id ? 600 : 500,
+                      cursor: "pointer",
+                      background: pairSeg === id ? "var(--dsw-alias-bg-layer-3,#333947)" : "transparent",
+                      color: pairSeg === id ? "var(--dsw-alias-label-primary,inherit)" : "var(--dsw-alias-label-tertiary,#8b8f98)",
+                      display: "inline-flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      gap: 5
+                    },
+                    children: [
+                      label,
+                      n > 0 && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { style: {
+                        minWidth: 14,
+                        height: 14,
+                        padding: "0 4px",
+                        borderRadius: 7,
+                        background: "var(--dsw-alias-state-warning-primary,#e0a33e)",
+                        color: "#1b1d22",
+                        fontSize: 10,
+                        fontWeight: 700,
+                        lineHeight: "14px",
+                        display: "inline-flex",
+                        alignItems: "center",
+                        justifyContent: "center"
+                      }, children: n })
+                    ]
                   },
-                  children: t("officialAppDownload")
-                }
-              )
-            ] }),
-            pairSeg !== "web" && guideVisible ? (
-              /* A2:零配对设备先给三步引导(含官方下载码),点按钮或配对成功后出码 */
-              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { style: { paddingTop: 12 }, children: /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(FirstRunGuide, { t, onSkip: () => setGuideHidden(true) }) })
-            ) : pairSeg === "temp" ? data && data.svg && qrLive ? cfgMode === "official" && !acctMe ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "dshBrowserCtlQrBox", style: { height: 128, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 10 }, children: [
-              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { style: { color: "#666", fontSize: 12, padding: "0 14px", textAlign: "center" }, children: t("loginRequiredDesc") }),
-              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "primary", size: "sm", onClick: () => setAccountOpen(true), children: t("loginOfficialAccount") })
-            ] }) : /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { children: [
-              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { className: "dshBrowserCtlQrBox", children: /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("img", { alt: t("qrAlt"), src: "data:image/svg+xml;charset=utf-8," + encodeURIComponent(data.svg) }) }),
-              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { style: {
-                margin: "4px 0 0",
-                fontSize: 12,
-                textAlign: "center",
-                color: left > 0 ? "var(--dsw-alias-label-tertiary,#8b8f98)" : "var(--dsw-alias-state-error-primary,#e5655c)"
-              }, children: left > 0 ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("span", { children: [
-                status && status.uses > 1 ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("span", { style: { color: "var(--dsw-alias-label-secondary,#666)" }, children: [
-                  t("pairUses"),
-                  " ",
-                  status.remaining,
-                  "/",
-                  status.uses,
-                  " \xB7 "
-                ] }) : /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("span", { children: [
-                  t("pairOnce"),
-                  " \xB7 "
+                  id
+                )) }),
+                /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { style: { display: "flex", alignItems: "flex-start", justifyContent: "center", gap: 4, flexWrap: "wrap", margin: "8px 0 0", fontSize: 11, lineHeight: "16px", color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { style: { textAlign: "center" }, children: t("officialAppNotice") }),
+                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
+                    "button",
+                    {
+                      type: "button",
+                      onClick: () => window.open(ABOUT_LINKS.website + "#download", "_blank", "noopener"),
+                      style: {
+                        border: "none",
+                        background: "transparent",
+                        padding: 0,
+                        cursor: "pointer",
+                        fontSize: 11,
+                        lineHeight: "16px",
+                        whiteSpace: "nowrap",
+                        flex: "none",
+                        color: "var(--dsw-alias-accent-primary,var(--dshb-accent))",
+                        textDecoration: "underline"
+                      },
+                      children: t("officialAppDownload")
+                    }
+                  )
                 ] }),
-                /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("span", { style: { color: left <= 10 ? "var(--dsw-alias-state-error-primary,#e5655c)" : "inherit" }, children: [
-                  t("pairLeft"),
-                  " ",
-                  left,
-                  "s"
-                ] })
-              ] }) : data.once ? /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { children: t("pairExpired") }) : /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { style: { color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("pairStatic") }) }),
-              data.once ? /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { style: { margin: "4px 0 0", fontSize: 11, textAlign: "center", color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("pairAppTempNote") }) : null
-            ] }) : /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { className: "dshBrowserCtlQrBox", style: { height: 128 }, children: busy === "start" || busy === "rebuild" ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("span", { className: "dshBrowserCtlQrLoading", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
-              busy === "rebuild" ? t("tunnelRebuilding") : t("starting")
-            ] }) : retrying ? (
-              // 隧道正在自愈:自动轮询中,二维码一就绪就会出现,不需要用户再点一次
-              /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("span", { className: "dshBrowserCtlQrLoading", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
-                t("statusTunnelStartingNow")
-              ] })
-            ) : ctl && !qrLive ? (
-              // 实时状态说闸机不在/隧道断:如实说原因,不再「加载中…」装没事
-              ctl.tunnelPending ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("span", { className: "dshBrowserCtlQrLoading", children: [
-                /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
-                t("statusTunnelStartingNow")
-              ] }) : /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { style: {
-                color: "var(--dsw-alias-state-error-primary,#e5655c)",
-                fontSize: 11,
-                padding: "0 12px",
-                textAlign: "left",
-                whiteSpace: "pre-wrap",
-                overflowY: "auto",
-                maxHeight: 120,
-                lineHeight: 1.5,
-                display: "block"
-              }, children: ctl.tunnelError || t("qrGateDown") })
-            ) : startErr ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("span", { style: {
-              color: "var(--dsw-alias-state-error-primary,#e5655c)",
-              fontSize: 11,
-              padding: "0 12px",
-              textAlign: "left",
-              whiteSpace: "pre-wrap",
-              overflowY: "auto",
-              maxHeight: 120,
-              lineHeight: 1.5,
-              display: "block"
-            }, children: [
-              t("startFailed"),
-              "\n",
-              startErr
-            ] }) : error ? (
-              // 二维码/配对接口失败(最常见:frp 隧道未连通,host 半直接回 503)时
-              // 把原因原文显示在二维码位置,而不是只显示一句"没有可用链接"让用户猜。
-              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { style: {
-                color: "var(--dsw-alias-state-error-primary,#e5655c)",
-                fontSize: 11,
-                padding: "0 12px",
-                textAlign: "left",
-                whiteSpace: "pre-wrap",
-                overflowY: "auto",
-                maxHeight: 120,
-                lineHeight: 1.5,
-                display: "block"
-              }, children: error })
-            ) : /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { style: { color: "#666", fontSize: 12, padding: "0 14px", textAlign: "center" }, children: t("statusLoading") }) }) : pairSeg === "long" ? /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(PairLongSegment, { t, reloadToken }) : (
-              /* 第三分段「网页配对」：审批入口（总开关 + 待同意申请 + 已授权账号）。
-                 数据/动作在 overlay（wpData/webpairAct），这里只呈现。 */
-              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { style: { paddingTop: 12 }, children: /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
-                WebpairBody,
-                {
-                  t,
-                  data: wpData,
-                  busy: wpBusy,
-                  err: wpErr,
-                  disabled: gating,
-                  onAct: webpairAct
-                }
-              ) })
-            ),
-            pairSeg === "temp" && data && qrLive && !guideVisible && !(cfgMode === "official" && !acctMe) && /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "dshBrowserCtlUrlRow", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { className: "dshBrowserCtlUrl", title: data.url, children: data.url }),
-              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "ghost", size: "sm", onClick: () => {
-                navigator.clipboard?.writeText(data.url).then(() => setCopied(true)).catch(() => {
-                });
-              }, children: copied ? t("copied") : t("copyLink") })
-            ] })
-          ] }) }),
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { className: "dshBrowserCtlCard", style: { padding: 12 }, children: /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "dshBrowserCtlActions", children: [
-            ctlBuilding && /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("span", { className: "dshBrowserCtlActionWait", role: "status", children: [
-              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
-              t("starting")
-            ] }),
-            showStart && !avLikely && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "primary", size: "sm", disabled: gating, onClick: startChain, children: busy === "start" ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
-              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
-              " ",
-              t("starting")
-            ] }) : t("startCtl") }),
-            showRebuild && (!ctlBuilding || !ctl.tunnelPending) && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: avLikely ? "secondary" : "primary", size: "sm", disabled: gating, onClick: rebuildChain, children: busy === "rebuild" ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
-              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
-              " ",
-              t("tunnelRebuilding")
-            ] }) : t("tunnelRebuild") }),
-            avLikely && !ctlBuilding && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "primary", size: "sm", disabled: gating, onClick: fixAvThenRebuild, children: busy === "avfix" ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
-              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
-              " ",
-              t("avFixing")
-            ] }) : t("avFix") }),
-            avLikely && !canFixAv && canElevate && !ctlBuilding && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "secondary", size: "sm", disabled: gating, onClick: () => elevateChain("start"), children: busy === "elevate" ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
-              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
-              " ",
-              t("elevating")
-            ] }) : t("elevateStart") }),
-            elevNeed === "stop" && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "secondary", size: "sm", disabled: gating, onClick: () => elevateChain("stop"), children: busy === "elevate" ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
-              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
-              " ",
-              t("elevating")
-            ] }) : t("elevateStop") }),
-            /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "secondary", size: "sm", disabled: gating, onClick: refreshAll, children: busy === "refresh" ? t("refresh") + "\u2026" : t("refresh") }),
-            data && data.grant && !(cfgMode === "official" && !acctMe) && /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
-              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { style: { fontSize: 12, color: "var(--dsw-alias-label-tertiary,#8b8f98)", whiteSpace: "nowrap", alignSelf: "center" }, children: t("pairUsesLabel") }),
-              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
-                "select",
-                {
-                  value: uses,
-                  disabled: gating,
-                  onChange: (e) => setUses(parseInt(e.target.value, 10) || 1),
-                  style: {
+                pairSeg !== "web" && guideVisible ? (
+                  /* A2:零配对设备先给三步引导(含官方下载码),点按钮或配对成功后出码 */
+                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { style: { paddingTop: 12 }, children: /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(FirstRunGuide, { t, onSkip: () => setGuideHidden(true) }) })
+                ) : pairSeg === "temp" ? data && data.svg && qrLive ? cfgMode === "official" && !acctMe ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "dshBrowserCtlQrBox", style: { height: 128, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 10 }, children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { style: { color: "#666", fontSize: 12, padding: "0 14px", textAlign: "center" }, children: t("loginRequiredDesc") }),
+                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "primary", size: "sm", onClick: () => setAccountOpen(true), children: t("loginOfficialAccount") })
+                ] }) : /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { className: "dshBrowserCtlQrBox", children: /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("img", { alt: t("qrAlt"), src: "data:image/svg+xml;charset=utf-8," + encodeURIComponent(data.svg) }) }),
+                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { style: {
+                    margin: "4px 0 0",
                     fontSize: 12,
-                    padding: "2px 4px",
-                    borderRadius: 6,
-                    border: "1px solid rgba(128,128,128,.35)",
-                    background: "transparent",
-                    color: "inherit",
-                    flex: "none",
-                    alignSelf: "center"
-                  },
-                  children: [1, 2, 3, 5, 10].map((n) => /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("option", { value: n, children: n === 1 ? t("pairUsesOne") : n + " " + t("pairUsesTimes") }, n))
-                }
-              )
-            ] }),
-            data && data.panel && !(cfgMode === "official" && !acctMe) && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "primary", size: "sm", disabled: gating, onClick: openPanelChain, children: busy === "open" ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
-              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
-              " ",
-              t("opening")
-            ] }) : t("openPanel") }),
-            data && !data.panel && !(cfgMode === "official" && !acctMe) && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { style: { fontSize: 12, color: "var(--dsw-alias-label-tertiary,#8b8f98)", display: "inline-flex", alignItems: "center" }, children: t("loginRequired") }),
-            showStop && stopConfirm && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlConfirmHint", role: "alert", style: { textAlign: "center" }, children: t("stopCtlWarn") }),
-            showStop && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
-              Button,
-              {
-                variant: "secondary",
-                size: "sm",
-                className: "dshBrowserCtlBtnDanger",
-                disabled: gating,
-                onClick: () => {
-                  if (!stopConfirm) {
-                    setStopConfirm(true);
-                    return;
-                  }
-                  setStopConfirm(false);
-                  stopChain();
-                },
-                children: busy === "stop" ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
+                    textAlign: "center",
+                    color: left > 0 ? "var(--dsw-alias-label-tertiary,#8b8f98)" : "var(--dsw-alias-state-error-primary,#e5655c)"
+                  }, children: left > 0 ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("span", { children: [
+                    status && status.uses > 1 ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("span", { style: { color: "var(--dsw-alias-label-secondary,#666)" }, children: [
+                      t("pairUses"),
+                      " ",
+                      status.remaining,
+                      "/",
+                      status.uses,
+                      " \xB7 "
+                    ] }) : /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("span", { children: [
+                      t("pairOnce"),
+                      " \xB7 "
+                    ] }),
+                    /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("span", { style: { color: left <= 10 ? "var(--dsw-alias-state-error-primary,#e5655c)" : "inherit" }, children: [
+                      t("pairLeft"),
+                      " ",
+                      left,
+                      "s"
+                    ] })
+                  ] }) : data.once ? /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { children: t("pairExpired") }) : /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { style: { color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("pairStatic") }) }),
+                  data.once ? /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { style: { margin: "4px 0 0", fontSize: 11, textAlign: "center", color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("pairAppTempNote") }) : null
+                ] }) : /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { className: "dshBrowserCtlQrBox", style: { height: 128 }, children: busy === "start" || busy === "rebuild" ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("span", { className: "dshBrowserCtlQrLoading", children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+                  busy === "rebuild" ? t("tunnelRebuilding") : t("starting")
+                ] }) : retrying ? (
+                  // 隧道正在自愈:自动轮询中,二维码一就绪就会出现,不需要用户再点一次
+                  /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("span", { className: "dshBrowserCtlQrLoading", children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+                    t("statusTunnelStartingNow")
+                  ] })
+                ) : ctl && !qrLive ? (
+                  // 实时状态说闸机不在/隧道断:如实说原因,不再「加载中…」装没事
+                  ctl.tunnelPending ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("span", { className: "dshBrowserCtlQrLoading", children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+                    t("statusTunnelStartingNow")
+                  ] }) : /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { style: {
+                    color: "var(--dsw-alias-state-error-primary,#e5655c)",
+                    fontSize: 11,
+                    padding: "0 12px",
+                    textAlign: "left",
+                    whiteSpace: "pre-wrap",
+                    overflowY: "auto",
+                    maxHeight: 120,
+                    lineHeight: 1.5,
+                    display: "block"
+                  }, children: ctl.tunnelError || t("qrGateDown") })
+                ) : startErr ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("span", { style: {
+                  color: "var(--dsw-alias-state-error-primary,#e5655c)",
+                  fontSize: 11,
+                  padding: "0 12px",
+                  textAlign: "left",
+                  whiteSpace: "pre-wrap",
+                  overflowY: "auto",
+                  maxHeight: 120,
+                  lineHeight: 1.5,
+                  display: "block"
+                }, children: [
+                  t("startFailed"),
+                  "\n",
+                  startErr
+                ] }) : error ? (
+                  // 二维码/配对接口失败(最常见:frp 隧道未连通,host 半直接回 503)时
+                  // 把原因原文显示在二维码位置,而不是只显示一句"没有可用链接"让用户猜。
+                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { style: {
+                    color: "var(--dsw-alias-state-error-primary,#e5655c)",
+                    fontSize: 11,
+                    padding: "0 12px",
+                    textAlign: "left",
+                    whiteSpace: "pre-wrap",
+                    overflowY: "auto",
+                    maxHeight: 120,
+                    lineHeight: 1.5,
+                    display: "block"
+                  }, children: error })
+                ) : /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { style: { color: "#666", fontSize: 12, padding: "0 14px", textAlign: "center" }, children: t("statusLoading") }) }) : pairSeg === "long" ? /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(PairLongSegment, { t, reloadToken }) : (
+                  /* 第三分段「网页配对」：审批入口（总开关 + 待同意申请 + 已授权账号）。
+                     数据/动作在 overlay（wpData/webpairAct），这里只呈现。 */
+                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { style: { paddingTop: 12 }, children: /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
+                    WebpairBody,
+                    {
+                      t,
+                      data: wpData,
+                      busy: wpBusy,
+                      err: wpErr,
+                      disabled: gating,
+                      onAct: webpairAct
+                    }
+                  ) })
+                ),
+                pairSeg === "temp" && data && qrLive && !guideVisible && !(cfgMode === "official" && !acctMe) && /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "dshBrowserCtlUrlRow", children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { className: "dshBrowserCtlUrl", title: data.url, children: data.url }),
+                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "ghost", size: "sm", onClick: () => {
+                    copyText(data.url).then((ok) => {
+                      if (ok) setCopied(true);
+                    });
+                  }, children: copied ? t("copied") : t("copyLink") })
+                ] })
+              ] }) }),
+              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { className: "dshBrowserCtlCard", style: { padding: 12 }, children: /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "dshBrowserCtlActions", children: [
+                ctlBuilding && /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("span", { className: "dshBrowserCtlActionWait", role: "status", children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+                  t("starting")
+                ] }),
+                showStart && !avLikely && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "primary", size: "sm", disabled: gating, onClick: startChain, children: busy === "start" ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
                   /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
                   " ",
-                  t("stopping")
-                ] }) : stopConfirm ? t("stopCtlConfirm") : t("stopCtl")
-              }
-            ),
-            (avLikely || elevNeed === "stop" || !avLikely && elevNeed === "start" && !canFixAv) && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { style: {
-              flexBasis: "100%",
-              fontSize: 11,
-              lineHeight: 1.5,
-              textAlign: "center",
-              color: "var(--dsw-alias-state-error-primary,#e5655c)"
-            }, children: avLikely ? t("avFixHint") : elevNeed === "stop" ? t("elevateStopHint") : t("elevateHint") })
-          ] }) }),
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(IosGuideCard, { t })
-        ] }),
-        tab === "devices" && // B2 单卡分区版:在线/历史/已封禁 IP(+添加)/已配对手机 全并入 DevicesSection
-        /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(DevicesSection, { t, reloadToken, onRefresh: () => setReloadToken((x) => x + 1), disabled: gating }),
-        tab === "security" && /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(TotpCard, { t, reloadToken, onRefresh: () => setReloadToken((x) => x + 1), disabled: gating }),
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(SessionDaysCard, { t, disabled: gating }),
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(ComputerNameCard, { t, disabled: gating }),
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(SigEnforceCard, { t, reloadToken })
-        ] }),
-        tab === "push" && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(PushCard, { t, reloadToken }),
-        tab === "log" && /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(SysinfoCard, { t }),
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(LogCard, { t, reloadToken })
-        ] })
-      ] }),
+                  t("starting")
+                ] }) : t("startCtl") }),
+                showRebuild && (!ctlBuilding || !ctl.tunnelPending) && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: avLikely ? "secondary" : "primary", size: "sm", disabled: gating, onClick: rebuildChain, children: busy === "rebuild" ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+                  " ",
+                  t("tunnelRebuilding")
+                ] }) : t("tunnelRebuild") }),
+                avLikely && !ctlBuilding && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "primary", size: "sm", disabled: gating, onClick: fixAvThenRebuild, children: busy === "avfix" ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+                  " ",
+                  t("avFixing")
+                ] }) : t("avFix") }),
+                elevNeed === "start" && canElevate && !(avLikely && canFixAv) && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "secondary", size: "sm", disabled: gating, onClick: () => elevateChain("start"), children: busy === "elevate" ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+                  " ",
+                  t("elevating")
+                ] }) : t("elevateStart") }),
+                elevNeed === "stop" && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "secondary", size: "sm", disabled: gating, onClick: () => elevateChain("stop"), children: busy === "elevate" ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+                  " ",
+                  t("elevating")
+                ] }) : t("elevateStop") }),
+                /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "secondary", size: "sm", disabled: gating, onClick: refreshAll, children: busy === "refresh" ? t("refresh") + "\u2026" : t("refresh") }),
+                data && data.grant && !(cfgMode === "official" && !acctMe) && /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { style: { fontSize: 12, color: "var(--dsw-alias-label-tertiary,#8b8f98)", whiteSpace: "nowrap", alignSelf: "center" }, children: t("pairUsesLabel") }),
+                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
+                    "select",
+                    {
+                      value: uses,
+                      disabled: gating,
+                      onChange: (e) => setUses(parseInt(e.target.value, 10) || 1),
+                      style: {
+                        fontSize: 12,
+                        padding: "2px 4px",
+                        borderRadius: 6,
+                        border: "1px solid rgba(128,128,128,.35)",
+                        background: "transparent",
+                        color: "inherit",
+                        flex: "none",
+                        alignSelf: "center"
+                      },
+                      children: [1, 2, 3, 5, 10].map((n) => /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("option", { value: n, children: n === 1 ? t("pairUsesOne") : n + " " + t("pairUsesTimes") }, n))
+                    }
+                  )
+                ] }),
+                data && data.panel && !(cfgMode === "official" && !acctMe) && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
+                  Button,
+                  {
+                    variant: startErr || ctl && !ctlReady || avLikely ? "secondary" : "primary",
+                    size: "sm",
+                    disabled: gating,
+                    onClick: openPanelChain,
+                    children: busy === "open" ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
+                      /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+                      " ",
+                      t("opening")
+                    ] }) : t("openPanel")
+                  }
+                ),
+                data && !data.panel && !(cfgMode === "official" && !acctMe) && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { style: { fontSize: 12, color: "var(--dsw-alias-label-tertiary,#8b8f98)", display: "inline-flex", alignItems: "center" }, children: t("loginRequired") }),
+                showStop && stopConfirm && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlConfirmHint", role: "alert", style: { textAlign: "center" }, children: t("stopCtlWarn") }),
+                showStop && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
+                  Button,
+                  {
+                    variant: "secondary",
+                    size: "sm",
+                    className: "dshBrowserCtlBtnDanger",
+                    disabled: gating,
+                    onClick: () => {
+                      if (!stopConfirm) {
+                        setStopConfirm(true);
+                        return;
+                      }
+                      setStopConfirm(false);
+                      stopChain();
+                    },
+                    children: busy === "stop" ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
+                      /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+                      " ",
+                      t("stopping")
+                    ] }) : stopConfirm ? t("stopCtlConfirm") : t("stopCtl")
+                  }
+                ),
+                (avLikely && canFixAv || elevNeed === "stop" || elevNeed === "start" && canElevate && !(avLikely && canFixAv)) && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { style: {
+                  flexBasis: "100%",
+                  fontSize: 11,
+                  lineHeight: 1.5,
+                  textAlign: "center",
+                  color: "var(--dsw-alias-state-error-primary,#e5655c)"
+                }, children: avLikely && canFixAv ? t("avFixHint") : elevNeed === "stop" ? t("elevateStopHint") : t("elevateHint") }),
+                actionErr && /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("span", { className: "dshBrowserCtlActionErr", role: "alert", title: actionErr, children: [
+                  t("startFailed"),
+                  " ",
+                  actionErr
+                ] })
+              ] }) }),
+              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(IosGuideCard, { t })
+            ] }),
+            tab === "devices" && // B2 单卡分区版:在线/历史/已封禁 IP(+添加)/已配对手机 全并入 DevicesSection
+            /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(DevicesSection, { t, reloadToken: deviceToken, onRefresh: () => setDeviceToken((x) => x + 1), disabled: gating }),
+            tab === "security" && /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
+              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(TotpCard, { t, reloadToken, onRefresh: () => setReloadToken((x) => x + 1), disabled: gating }),
+              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(SessionDaysCard, { t, disabled: gating }),
+              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(ComputerNameCard, { t, disabled: gating }),
+              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(SigEnforceCard, { t, reloadToken })
+            ] }),
+            tab === "push" && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(PushCard, { t, reloadToken }),
+            tab === "log" && /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
+              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(SysinfoCard, { t }),
+              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(LogCard, { t, reloadToken })
+            ] })
+          ]
+        }
+      ),
       !starAskClosed && /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "dshBrowserCtlStarAsk", role: "note", children: [
         /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(
           "button",
@@ -9145,14 +9541,14 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
               }
             ) }),
             updateInfo.install && updateInfo.install.form === "local" && !IS_TEST && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(UpdateApplyButton, { t, latest: String(updateInfo.latest), variant: "primary", onApplied: dismissPluginUpdate }),
-            /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(import_dsh_client_ui_primitives5.Tooltip, { label: t("updateDownloadTip"), children: /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
+            pluginUpdUrl && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(import_dsh_client_ui_primitives5.Tooltip, { label: t("updateDownloadTip"), children: /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
               Button,
               {
                 variant: "secondary",
                 size: "sm",
                 onClick: () => {
                   setUpdPromptClosed(String(updateInfo.latest));
-                  if (pluginUpdUrl) window.open(pluginUpdUrl, "_blank");
+                  window.open(pluginUpdUrl, "_blank");
                 },
                 children: t("updateDownload")
               }
@@ -9363,151 +9759,422 @@ function LocalPreviewTab({ useTabInfo }) {
 }
 
 // src/client/path-prefix.js
-var PANEL_PREFIX_RE = /^\/(?:p\/\d+|dsh-remote\/p\/[a-z0-9]{8,32})\/?/i;
+var ABSOLUTE_URL_RE = /^(?:https?|wss?):\/\//i;
+var SKIP_URL_RE = /^(?:data|blob|javascript|mailto|tel|about):/i;
+var SRC_TAGS = /* @__PURE__ */ new Set(["iframe", "frame", "img", "script", "source", "video", "audio", "input", "embed", "track"]);
+var HREF_TAGS = /* @__PURE__ */ new Set(["a", "link", "area"]);
+var POSTER_TAGS = /* @__PURE__ */ new Set(["video"]);
+var DATA_TAGS = /* @__PURE__ */ new Set(["object"]);
+var ACTION_TAGS = /* @__PURE__ */ new Set(["form"]);
+var FORMACTION_TAGS = /* @__PURE__ */ new Set(["button", "input"]);
+var ATTR_TAGS = {
+  src: SRC_TAGS,
+  href: HREF_TAGS,
+  poster: POSTER_TAGS,
+  data: DATA_TAGS,
+  action: ACTION_TAGS,
+  formaction: FORMACTION_TAGS
+};
+var ELEMENT_URL_PROPS = {
+  HTMLIFrameElement: "src",
+  HTMLImageElement: "src",
+  HTMLScriptElement: "src",
+  HTMLSourceElement: "src",
+  HTMLLinkElement: "href",
+  HTMLAnchorElement: "href",
+  HTMLVideoElement: "poster",
+  HTMLObjectElement: "data",
+  HTMLInputElement: "src"
+};
+var SCAN_SELECTOR = '[src^="/"],[href^="/"],[poster^="/"],[data^="/"],[action^="/"],[formaction^="/"]';
 var installed = false;
 var prefix = "";
-function panelPrefix() {
+var activeCleanup = null;
+var OWNER_KEY = "__bcPathPrefixOwner";
+function noop() {
+}
+function tagNameOf(el) {
   try {
-    const m = PANEL_PREFIX_RE.exec(location.pathname);
-    if (!m) return "";
-    return m[0].endsWith("/") ? m[0] : m[0] + "/";
+    return el && el.tagName ? String(el.tagName).toLowerCase() : "";
   } catch {
     return "";
   }
 }
+function shouldRewriteAttribute(el, name) {
+  const tags = ATTR_TAGS[name];
+  if (!tags) return false;
+  return tags.has(tagNameOf(el));
+}
 function rewritePanelUrl(value) {
-  if (!prefix || typeof value !== "string") return value;
-  if (!value.startsWith("/") || value.startsWith("//")) return value;
-  if (value.startsWith(prefix)) return value;
-  if (value.startsWith("/dsh-remote/")) return value;
-  return prefix + value.slice(1);
+  const base = prefix || panelPathPrefix();
+  if (!base) return value;
+  if (typeof value === "string") return rewriteString(value, base);
+  if (typeof URL !== "undefined" && value instanceof URL) return rewriteUrlValue(value, base);
+  if (typeof Request !== "undefined" && value instanceof Request) return rewriteRequestValue(value, base);
+  return value;
 }
-function rewriteRequestInput(input) {
-  if (!prefix) return input;
-  if (typeof input === "string") return rewritePanelUrl(input);
-  if (typeof URL !== "undefined" && input instanceof URL) {
-    if (input.origin !== location.origin) return input;
-    const next = rewritePanelUrl(input.pathname);
-    if (next === input.pathname) return input;
-    try {
-      const u = new URL(input.href);
-      u.pathname = next;
-      return u;
-    } catch {
-      return input;
-    }
-  }
-  if (typeof Request !== "undefined" && input instanceof Request) {
-    try {
-      const u = new URL(input.url);
-      if (u.origin !== location.origin) return input;
-      const next = rewritePanelUrl(u.pathname);
-      if (next === u.pathname) return input;
-      u.pathname = next;
-      return new Request(u.href, input);
-    } catch {
-      return input;
-    }
-  }
-  return input;
-}
-function installPathPrefixAdapter() {
-  if (typeof window === "undefined") return false;
-  if (installed) return prefix !== "";
-  installed = true;
-  prefix = panelPrefix();
-  if (!prefix) return false;
+function sameOrigin(url) {
   try {
-    const proto = window.HTMLIFrameElement && HTMLIFrameElement.prototype;
-    if (proto) {
-      const desc = Object.getOwnPropertyDescriptor(proto, "src");
-      if (desc && typeof desc.set === "function" && !desc.set.__bcPathPrefix) {
-        const setter = desc.set;
-        const wrapped = function(value) {
-          return setter.call(this, rewritePanelUrl(value));
-        };
-        wrapped.__bcPathPrefix = true;
-        Object.defineProperty(proto, "src", { ...desc, set: wrapped });
-      }
-      const origSetAttribute = proto.setAttribute;
-      if (typeof origSetAttribute === "function" && !origSetAttribute.__bcPathPrefix) {
-        const wrappedAttr = function(name, value) {
-          const n = String(name || "").toLowerCase();
-          if (n === "src") value = rewritePanelUrl(value);
-          return origSetAttribute.call(this, name, value);
-        };
-        wrappedAttr.__bcPathPrefix = true;
-        proto.setAttribute = wrappedAttr;
-      }
-    }
-    if (typeof window.fetch === "function" && !window.fetch.__bcPathPrefix) {
-      const origFetch = window.fetch;
-      const wrappedFetch = function(input, init) {
-        return origFetch.call(this, rewriteRequestInput(input), init);
-      };
-      wrappedFetch.__bcPathPrefix = true;
-      window.fetch = wrappedFetch;
-    }
-    if (window.XMLHttpRequest && XMLHttpRequest.prototype.open && !XMLHttpRequest.prototype.open.__bcPathPrefix) {
-      const origOpen = XMLHttpRequest.prototype.open;
-      const wrappedOpen = function(method, url, ...rest) {
-        return origOpen.call(this, method, rewritePanelUrl(String(url)), ...rest);
-      };
-      wrappedOpen.__bcPathPrefix = true;
-      XMLHttpRequest.prototype.open = wrappedOpen;
-    }
-    if (window.EventSource && !window.EventSource.__bcPathPrefix) {
-      const OrigES = window.EventSource;
-      const WrappedES = function(url, cfg) {
-        return new OrigES(rewritePanelUrl(String(url)), cfg);
-      };
-      WrappedES.prototype = OrigES.prototype;
-      WrappedES.__bcPathPrefix = true;
-      WrappedES.CONNECTING = 0;
-      WrappedES.OPEN = 1;
-      WrappedES.CLOSED = 2;
-      window.EventSource = WrappedES;
-    }
-    if (window.WebSocket && !window.WebSocket.__bcPathPrefix) {
-      const OrigWS = window.WebSocket;
-      const WrappedWS = function(url, protocols) {
-        const u = typeof url === "string" ? rewritePanelUrl(url) : url;
-        return protocols === void 0 ? new OrigWS(u) : new OrigWS(u, protocols);
-      };
-      WrappedWS.prototype = OrigWS.prototype;
-      WrappedWS.__bcPathPrefix = true;
-      WrappedWS.CONNECTING = 0;
-      WrappedWS.OPEN = 1;
-      WrappedWS.CLOSING = 2;
-      WrappedWS.CLOSED = 3;
-      window.WebSocket = WrappedWS;
-    }
-    if (typeof navigator !== "undefined" && navigator.sendBeacon && !navigator.sendBeacon.__bcPathPrefix) {
-      const origBeacon = navigator.sendBeacon.bind(navigator);
-      const wrappedBeacon = function(url, data) {
-        return origBeacon(rewritePanelUrl(String(url)), data);
-      };
-      wrappedBeacon.__bcPathPrefix = true;
-      navigator.sendBeacon = wrappedBeacon;
-    }
-    const sweep = () => {
+    if (url.protocol === "http:" || url.protocol === "https:") return url.origin === location.origin;
+    if (url.protocol === "ws:" || url.protocol === "wss:") return url.host === location.host;
+  } catch {
+  }
+  return false;
+}
+function prefixPath(pathname, base) {
+  if (!pathname || pathname.charAt(0) !== "/" || pathname.charAt(1) === "/") return pathname;
+  if (pathname === base || pathname === base.slice(0, -1)) return pathname;
+  if (pathname.indexOf(base) === 0) return pathname;
+  if (pathname === "/dsh-remote" || pathname.indexOf("/dsh-remote/") === 0) return pathname;
+  if (panelPathPrefix(pathname)) return pathname;
+  return base + pathname.slice(1);
+}
+function rewriteUrlInPlace(url, base) {
+  if (!sameOrigin(url)) return false;
+  const next = prefixPath(url.pathname, base);
+  if (next === url.pathname) return false;
+  url.pathname = next;
+  return true;
+}
+function rewriteString(raw, base) {
+  if (!raw || SKIP_URL_RE.test(raw)) return raw;
+  if (raw.charAt(0) === "/") {
+    if (raw.charAt(1) === "/") return raw;
+    const cut = raw.search(/[?#]/);
+    const path = cut === -1 ? raw : raw.slice(0, cut);
+    const tail = cut === -1 ? "" : raw.slice(cut);
+    const next = prefixPath(path, base);
+    return next === path ? raw : next + tail;
+  }
+  if (!ABSOLUTE_URL_RE.test(raw)) return raw;
+  let url;
+  try {
+    url = new URL(raw);
+  } catch {
+    return raw;
+  }
+  return rewriteUrlInPlace(url, base) ? url.href : raw;
+}
+function rewriteUrlValue(input, base) {
+  try {
+    const copy = new URL(input.href);
+    return rewriteUrlInPlace(copy, base) ? copy : input;
+  } catch {
+    return input;
+  }
+}
+function rewriteRequestValue(input, base) {
+  try {
+    const next = rewriteString(input.url, base);
+    if (next === input.url) return input;
+    return new Request(next, input);
+  } catch {
+    return input;
+  }
+}
+function patchSetAttribute(restores) {
+  const proto = window.Element && window.Element.prototype;
+  if (!proto || typeof proto.setAttribute !== "function") return;
+  const nativeSet = proto.setAttribute;
+  if (nativeSet.__bcPathPrefix) return;
+  const wrapped = function(name, value) {
+    const key = String(name || "").toLowerCase();
+    if (ATTR_TAGS[key] && shouldRewriteAttribute(this, key)) value = rewritePanelUrl(value);
+    return nativeSet.call(this, name, value);
+  };
+  wrapped.__bcPathPrefix = true;
+  proto.setAttribute = wrapped;
+  restores.push(() => {
+    if (proto.setAttribute !== wrapped) return;
+    try {
+      proto.setAttribute = nativeSet;
+    } catch {
       try {
-        document.querySelectorAll('iframe[src^="/"]').forEach((f) => {
-          const raw = f.getAttribute("src");
-          const next = rewritePanelUrl(raw);
-          if (next !== raw) f.setAttribute("src", next);
-        });
+        Object.defineProperty(proto, "setAttribute", { value: nativeSet, writable: true, configurable: true });
       } catch {
       }
-    };
-    sweep();
-    if (document.readyState !== "complete") {
-      document.addEventListener("DOMContentLoaded", sweep, { once: true });
     }
-    return true;
-  } catch {
-    return false;
+  });
+  const nativeSetNS = proto.setAttributeNS;
+  if (typeof nativeSetNS !== "function" || nativeSetNS.__bcPathPrefix) return;
+  const wrappedNS = function(ns, name, value) {
+    const key = String(name || "").toLowerCase();
+    if (ATTR_TAGS[key] && shouldRewriteAttribute(this, key)) value = rewritePanelUrl(value);
+    return nativeSetNS.call(this, ns, name, value);
+  };
+  wrappedNS.__bcPathPrefix = true;
+  proto.setAttributeNS = wrappedNS;
+  restores.push(() => {
+    if (proto.setAttributeNS !== wrappedNS) return;
+    try {
+      proto.setAttributeNS = nativeSetNS;
+    } catch {
+      try {
+        Object.defineProperty(proto, "setAttributeNS", { value: nativeSetNS, writable: true, configurable: true });
+      } catch {
+      }
+    }
+  });
+}
+function patchAccessor(Ctor, prop, restores) {
+  if (!Ctor || !Ctor.prototype) return;
+  let owner = Ctor.prototype;
+  let desc = null;
+  while (owner && owner !== Object.prototype) {
+    const d = Object.getOwnPropertyDescriptor(owner, prop);
+    if (d) {
+      desc = d;
+      break;
+    }
+    owner = Object.getPrototypeOf(owner);
   }
+  if (!desc || typeof desc.set !== "function" || desc.set.__bcPathPrefix || desc.configurable === false) return;
+  const setter = desc.set;
+  const wrapped = function(value) {
+    return setter.call(this, rewritePanelUrl(value));
+  };
+  wrapped.__bcPathPrefix = true;
+  Object.defineProperty(owner, prop, Object.assign({}, desc, { set: wrapped }));
+  restores.push(() => {
+    const cur = Object.getOwnPropertyDescriptor(owner, prop);
+    if (cur && cur.set === wrapped) {
+      try {
+        Object.defineProperty(owner, prop, desc);
+      } catch {
+      }
+    }
+  });
+}
+function patchMethod(target, key, makeWrapper, restores) {
+  if (!target) return;
+  const original = target[key];
+  if (typeof original !== "function" || original.__bcPathPrefix) return;
+  const wrapper = makeWrapper(original);
+  wrapper.__bcPathPrefix = true;
+  target[key] = wrapper;
+  restores.push(() => {
+    if (target[key] !== wrapper) return;
+    try {
+      target[key] = original;
+    } catch {
+      try {
+        Object.defineProperty(target, key, { value: original, writable: true, configurable: true });
+      } catch {
+      }
+    }
+  });
+}
+function patchConstructor(name, restores) {
+  const Native = window[name];
+  if (typeof Native !== "function" || Native.__bcPathPrefix) return;
+  const Wrapped = function(url) {
+    const args = Array.prototype.slice.call(arguments);
+    if (args.length > 0) args[0] = rewritePanelUrl(args[0]);
+    return new (Function.prototype.bind.apply(Native, [null].concat(args)))();
+  };
+  Wrapped.prototype = Native.prototype;
+  for (const key of Object.getOwnPropertyNames(Native)) {
+    if (key === "prototype" || key === "length" || key === "name" || key === "arguments" || key === "caller") continue;
+    try {
+      Object.defineProperty(Wrapped, key, Object.getOwnPropertyDescriptor(Native, key));
+    } catch {
+    }
+  }
+  Wrapped.__bcPathPrefix = true;
+  window[name] = Wrapped;
+  restores.push(() => {
+    if (window[name] === Wrapped) window[name] = Native;
+  });
+}
+function patchSendBeacon(restores) {
+  const nav = typeof navigator !== "undefined" ? navigator : null;
+  if (!nav || typeof nav.sendBeacon !== "function" || nav.sendBeacon.__bcPathPrefix) return;
+  const nativeBeacon = nav.sendBeacon;
+  const wrapped = function(url, data) {
+    return nativeBeacon.call(nav, rewritePanelUrl(url), data);
+  };
+  wrapped.__bcPathPrefix = true;
+  nav.sendBeacon = wrapped;
+  restores.push(() => {
+    if (nav.sendBeacon === wrapped) nav.sendBeacon = nativeBeacon;
+  });
+}
+function scanElement(el) {
+  try {
+    const attrs = el && el.attributes;
+    if (!attrs) return;
+    const names = [];
+    for (let i = 0; i < attrs.length; i += 1) {
+      const name = String(attrs[i] && attrs[i].name || "").toLowerCase();
+      if (ATTR_TAGS[name] && names.indexOf(name) === -1) names.push(name);
+    }
+    for (const name of names) {
+      if (!shouldRewriteAttribute(el, name)) continue;
+      const before = el.getAttribute(name);
+      if (before == null) continue;
+      const after = rewritePanelUrl(before);
+      if (after !== before) el.setAttribute(name, after);
+    }
+  } catch {
+  }
+}
+function scanRoot(root) {
+  if (!root) return;
+  if (root.nodeType === 1) scanElement(root);
+  if (typeof root.querySelectorAll !== "function") return;
+  try {
+    const list = root.querySelectorAll(SCAN_SELECTOR);
+    for (let i = 0; i < list.length; i += 1) scanElement(list[i]);
+  } catch {
+  }
+}
+function scanDocument() {
+  if (typeof document === "undefined" || !document) return;
+  scanRoot(document.documentElement || document);
+}
+function onMutations(records) {
+  for (const record of records) {
+    const nodes = record && record.addedNodes;
+    if (!nodes) continue;
+    for (let i = 0; i < nodes.length; i += 1) scanRoot(nodes[i]);
+  }
+}
+function observeRoot(root, observers) {
+  if (!root || typeof MutationObserver !== "function") return;
+  const observer = new MutationObserver(onMutations);
+  observer.observe(root, { childList: true, subtree: true });
+  observers.push(observer);
+}
+function installPathPrefixAdapter() {
+  if (typeof window === "undefined") return noop;
+  if (installed) return activeCleanup || noop;
+  if (window.__bcRemoteUrlV1) {
+    try {
+      if (window[OWNER_KEY] && window[OWNER_KEY].cleanup) window[OWNER_KEY].cleanup();
+    } catch {
+    }
+    return noop;
+  }
+  try {
+    if (window[OWNER_KEY] && window[OWNER_KEY].cleanup) window[OWNER_KEY].cleanup();
+  } catch {
+  }
+  const base = panelPathPrefix();
+  if (!base) return noop;
+  const restores = [];
+  const observers = [];
+  prefix = base;
+  try {
+    patchSetAttribute(restores);
+    for (const name of Object.keys(ELEMENT_URL_PROPS)) {
+      const Ctor = window[name];
+      if (Ctor) patchAccessor(Ctor, ELEMENT_URL_PROPS[name], restores);
+    }
+    patchMethod(window, "fetch", (orig) => function(input, init) {
+      return orig.call(this, rewritePanelUrl(input), init);
+    }, restores);
+    patchMethod(
+      window.XMLHttpRequest && window.XMLHttpRequest.prototype,
+      "open",
+      (orig) => function(method, url) {
+        const args = Array.prototype.slice.call(arguments);
+        if (args.length > 1) args[1] = rewritePanelUrl(args[1]);
+        return orig.apply(this, args);
+      },
+      restores
+    );
+    patchConstructor("EventSource", restores);
+    patchConstructor("WebSocket", restores);
+    patchConstructor("Worker", restores);
+    patchConstructor("SharedWorker", restores);
+    patchSendBeacon(restores);
+    patchMethod(window, "open", (orig) => function(url) {
+      const args = Array.prototype.slice.call(arguments);
+      if (args.length > 0 && (typeof args[0] === "string" || typeof URL !== "undefined" && args[0] instanceof URL)) {
+        args[0] = rewritePanelUrl(args[0]);
+      }
+      return orig.apply(this, args);
+    }, restores);
+    const elementProto = window.Element && window.Element.prototype;
+    if (elementProto && typeof elementProto.attachShadow === "function" && !elementProto.attachShadow.__bcPathPrefix) {
+      const nativeAttach = elementProto.attachShadow;
+      const wrappedAttach = function(init) {
+        const root = nativeAttach.call(this, init);
+        try {
+          observeRoot(root, observers);
+        } catch {
+        }
+        return root;
+      };
+      wrappedAttach.__bcPathPrefix = true;
+      elementProto.attachShadow = wrappedAttach;
+      restores.push(() => {
+        if (elementProto.attachShadow === wrappedAttach) elementProto.attachShadow = nativeAttach;
+      });
+    }
+    if (typeof document !== "undefined" && document) {
+      observeRoot(document.documentElement || document, observers);
+      scanDocument();
+      if (document.readyState !== "complete" && typeof document.addEventListener === "function") {
+        const onReady = () => {
+          scanDocument();
+        };
+        document.addEventListener("DOMContentLoaded", onReady, { once: true });
+        restores.push(() => {
+          if (typeof document.removeEventListener === "function") document.removeEventListener("DOMContentLoaded", onReady);
+        });
+      }
+    }
+  } catch {
+    for (let i = restores.length - 1; i >= 0; i -= 1) {
+      try {
+        restores[i]();
+      } catch {
+      }
+    }
+    for (const observer of observers) {
+      try {
+        observer.disconnect();
+      } catch {
+      }
+    }
+    prefix = "";
+    return noop;
+  }
+  installed = true;
+  const owner = { cleanup: null };
+  const cleanup = function() {
+    if (typeof window !== "undefined" && window[OWNER_KEY] && window[OWNER_KEY] !== owner) return;
+    if (!installed) return;
+    installed = false;
+    prefix = "";
+    for (let i = restores.length - 1; i >= 0; i -= 1) {
+      try {
+        restores[i]();
+      } catch {
+      }
+    }
+    for (const observer of observers) {
+      try {
+        observer.disconnect();
+      } catch {
+      }
+    }
+    restores.length = 0;
+    observers.length = 0;
+    if (activeCleanup === cleanup) activeCleanup = null;
+    try {
+      if (window[OWNER_KEY] === owner) delete window[OWNER_KEY];
+    } catch {
+    }
+  };
+  owner.cleanup = cleanup;
+  try {
+    window[OWNER_KEY] = owner;
+  } catch {
+  }
+  activeCleanup = cleanup;
+  return cleanup;
 }
 
 // locale/zh.json
@@ -10518,7 +11185,6 @@ var en_default = {
 
 // src/client.jsx
 var import_jsx_runtime23 = require("react/jsx-runtime");
-installPathPrefixAdapter();
 function BrowserCtlButton({ wide, useStore, actions, t }) {
   const open = useStore((state) => state.open);
   (0, import_react23.useEffect)(() => {
@@ -10554,6 +11220,7 @@ function BrowserCtlButton({ wide, useStore, actions, t }) {
 }
 var inject = ["slots", "locale", "uiWorkspace", "sidebarRight", "sidebarRightTabs"];
 function apply(ctx) {
+  ctx.effect(() => installPathPrefixAdapter(), "browserctl: panel path prefix adapter");
   ctx.effect(
     () => consumeOpenSessionHash((sid) => ctx.uiWorkspace.openSession(sid)),
     "browserctl: push deep-link open session"

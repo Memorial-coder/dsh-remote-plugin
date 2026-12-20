@@ -13,10 +13,21 @@ import { useState } from 'react'
 import { Svg } from '../icons.jsx'
 import { Button } from '../ui.jsx'
 
+// 远程面板本机限制的统一文案(2026-12-20):locale 文件不在本批改动范围,
+// 用一条已存在的翻译键探测当前语言,避免中文写死到 en 面板。
+export function localOnlyNotice(t) {
+  const zh = /[\u4e00-\u9fa5]/.test(String((t && t('wpLoadFail')) || ''))
+  return zh
+    ? '仅限本机操作:远程面板无法执行此操作'
+    : 'Local panel only: this action cannot be performed remotely'
+}
+
 export function WebpairBody({ t, data, busy, err, disabled, onAct }) {
   const [confirmUid, setConfirmUid] = useState('')   // 移除授权两段式确认
 
   const enabled = !!(data && data.enabled)
+  // 远程面板 403 / 数据尚未读到:都不能给「开启/同意」按钮——那只会制造新的 403。
+  const ready = !!data && !data.remoteDenied
   const pending = (data && Array.isArray(data.pending)) ? data.pending : []
   const bindings = (data && Array.isArray(data.bindings)) ? data.bindings : []
 
@@ -36,7 +47,9 @@ export function WebpairBody({ t, data, busy, err, disabled, onAct }) {
           color: enabled
             ? 'var(--dsw-alias-label-secondary,#b6bac2)'
             : 'var(--dsw-alias-label-tertiary,#8b8f98)',
-        }}>{data === null ? t('wpLoading') : (enabled ? t('wpOn') : t('wpOff'))}</span>
+        }}>{data === null
+          ? (err ? t('wpLoadFail') : t('wpLoading'))
+          : (data.remoteDenied ? t('wpLoadFail') : (enabled ? t('wpOn') : t('wpOff')))}</span>
         {pending.length > 0 && (
           <span style={{
             marginLeft: 'auto', fontSize: 11, fontWeight: 600, lineHeight: '16px',
@@ -47,18 +60,20 @@ export function WebpairBody({ t, data, busy, err, disabled, onAct }) {
         )}
       </div>
 
-      <div className="dshBrowserCtlActions">
-        <Button variant={enabled ? 'secondary' : 'primary'} size="sm"
-          disabled={disabled || busy === 'toggle'}
-          onClick={() => act({ action: 'toggle', enabled: !enabled }, 'toggle')}>
-          {busy === 'toggle'
-            ? (<><span className="dshBrowserCtlSpinner" aria-hidden="true" /> {t('wpSaving')}</>)
-            : (enabled ? t('wpDisable') : t('wpEnable'))}
-        </Button>
-      </div>
+      {ready && (
+        <div className="dshBrowserCtlActions">
+          <Button variant={enabled ? 'secondary' : 'primary'} size="sm"
+            disabled={disabled || busy === 'toggle'}
+            onClick={() => act({ action: 'toggle', enabled: !enabled }, 'toggle')}>
+            {busy === 'toggle'
+              ? (<><span className="dshBrowserCtlSpinner" aria-hidden="true" /> {t('wpSaving')}</>)
+              : (enabled ? t('wpDisable') : t('wpEnable'))}
+          </Button>
+        </div>
+      )}
 
       {/* 待同意申请：网页发起后这里几秒内冒出来，必须人工点同意 */}
-      {pending.map(p => (
+      {ready && pending.map(p => (
         <div key={p.uid} style={{
           display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap',
           padding: '8px 0', borderTop: '1px solid var(--dsw-alias-border-l2,#2a2c33)',
@@ -83,13 +98,13 @@ export function WebpairBody({ t, data, busy, err, disabled, onAct }) {
       ))}
 
       {/* 空态：已读到数据且没有待同意申请时给一句，不再是一块空白 */}
-      {data && pending.length === 0 && (
+      {ready && pending.length === 0 && (
         <p style={{ margin: '6px 0 0', fontSize: 12, lineHeight: '17px',
           color: 'var(--dsw-alias-label-tertiary,#8b8f98)' }}>{t('wpNone')}</p>
       )}
 
       {/* 已授权账号：可在此移除（服务端绑定表权威删除，下次心跳/轮询同步） */}
-      {bindings.length > 0 && (
+      {ready && bindings.length > 0 && (
         <div style={{ borderTop: '1px solid var(--dsw-alias-border-l2,#2a2c33)', paddingTop: 8 }}>
           <p style={{ margin: '0 0 4px', fontSize: 11, lineHeight: '16px',
             color: 'var(--dsw-alias-label-tertiary,#8b8f98)' }}>
@@ -116,7 +131,7 @@ export function WebpairBody({ t, data, busy, err, disabled, onAct }) {
       )}
 
       {err && (
-        <p style={{ margin: '6px 0 0', fontSize: 12, lineHeight: '17px',
+        <p role="alert" style={{ margin: '6px 0 0', fontSize: 12, lineHeight: '17px',
           color: 'var(--dsw-alias-state-error-primary,#e5655c)' }}>{err}</p>
       )}
       <p style={{ margin: '6px 0 0', fontSize: 12, lineHeight: '17px',

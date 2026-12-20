@@ -3,7 +3,7 @@
  * 逐字节纯搬运):pair / pair-status / pair-long / totp / totp-toggle / totp-kick。
  */
 import { adminHeaders, LOCAL_ONLY_DENY } from '../const.js'
-import { readState, writeStateFields } from '../state-io.js'
+import { readState, readStateForWrite, writeStateFields } from '../state-io.js'
 import { gatePort, tunnelGuard } from '../tunnel.js'
 import { isLocalCall, qrSvg, sendJson } from '../auth.js'
 import {
@@ -101,11 +101,38 @@ const pairLong = async (req, res, url) => {
           return
 }
 
+// 会话字段白名单:/api/totp 只需要展示用字段。未知字段(将来若往会话里加票据/
+// 密钥类数据)不随响应外泄;远程分支同样走这份投影。
+const SESSION_DISPLAY_FIELDS = ['dev', 'devid', 'name', 'kind', 'ip', 'ua', 'ts', 'since', 'loc']
+
+function projectSessions(rows) {
+  if (!Array.isArray(rows)) return []
+  return rows.map((row) => {
+    const out = {}
+    for (const field of SESSION_DISPLAY_FIELDS) {
+      if (row && row[field] !== undefined) out[field] = row[field]
+    }
+    return out
+  })
+}
+
 const totp = async (req, res, url) => {
+          // 审计 P1-5(2026-12-20):TOTP 种子 / otpauth URI / 二维码 = 可复制到
+          // 任意验证器永久生成动态码,只允许本机面板查看(本机 2FA 卡的绑定/重置
+          // /二维码展示能力保持不变)。远程已配对会话只拿开关状态与脱敏展示数据。
+          const local = isLocalCall(req)
+          // 这是只读接口:不能用写路径的严格读把设备页/2FA 卡一起拖死。写入
+          // (`totpWrite`)内部仍走 readStateForWrite 并 fail-closed。
           const st = readState()
           const enabled = !!st.totp_enabled
+          const sessions = projectSessions(readSessions())
+          const devices = readDevices() // readDevices 已做展示字段投影,不含 dev_key
+          if (!local) {
+            sendJson(res, 200, { enabled, local: false, sessions, devices })
+            return
+          }
           const secret = st.totp_secret || null
-          const base = { enabled, secret, sessions: readSessions(), devices: readDevices(), events: readEvents() }
+          const base = { enabled, local: true, secret, sessions, devices, events: readEvents() }
           if (enabled && secret) {
             base.uri = totpUri(secret)
             try {
@@ -168,7 +195,13 @@ const totpKick = async (req, res, url) => {
           }
           // 闸机未运行/不可达(非本机调用):退回老路径——写进 state 由闸机巡检消费
           // (M6:字段级写,只碰 kick 队列相关键,不回写整快照)
-          const st = readState()
+          let st
+          try {
+            st = readStateForWrite()
+          } catch (e) {
+            sendJson(res, 500, { ok: false, error: '状态文件不可读,已拒绝写入:' + String((e && e.message) || e) })
+            return
+          }
           const kickPatch = dev
             ? { gate_kick_devs: [...(st.gate_kick_devs || []), dev] }
             : { gate_kick_seq: (st.gate_kick_seq || 0) + 1 }

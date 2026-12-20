@@ -10,9 +10,16 @@ import { isLocalCall, sendJson } from '../auth.js'
 
 const blacklistRemove = async (req, res, url) => {
           const ip = (url.searchParams.get('ip') || '').trim()
-          if (!ip) { sendJson(res, 400, { ok: false, error: '缺少 ip 参数' }); return }
+          const dev = (url.searchParams.get('dev') || '').trim()
+          // P3-1(2026-12-20 审计):blacklistAdd 支持 dev-only 设备行,而 remove 只认 ip,
+          // 这类行从 UI 永远解不掉(传空 ip 恒 400)。ip / dev 至少给一个。
+          if (!ip && !dev) { sendJson(res, 400, { ok: false, error: '缺少 ip 或 dev 参数' }); return }
           const rows = readBlacklist()
-          const next = rows.filter(r => r.ip !== ip)
+          // 匹配语义与 blacklistAdd 对齐:带 ip 时按 ip 精确匹配(与 dev 无关);
+          // 仅 dev 时只删「dev-only 行」(ip 为空),绝不误删同时带 ip 的设备行。
+          const next = ip
+            ? rows.filter(r => r.ip !== ip)
+            : rows.filter(r => !(!(r.ip || '').trim() && (r.dev || '').trim() === dev))
           try { writeBlacklist(next) } catch (e) { sendJson(res, 500, { ok: false, error: String(e) }); return }
           sendJson(res, 200, { ok: true, blacklist: next })
           return
@@ -175,9 +182,25 @@ const gateRestart = async (req, res, url) => {
               method: 'POST', headers: adminHeaders(), signal: AbortSignal.timeout(4000),
             })
             const j = await r.json().catch(() => ({}))
-            sendJson(res, j && j.ok ? 200 : 502, j)
+            // P2-2(2026-12-20 审计):只有闸机明确应答「restarting:true」才算确认退出;
+            // HTTP 非 2xx / ok 缺失 / restarting 缺失都按失败回 502,绝不假报成功。
+            const confirmed = r.ok && j && j.ok === true && j.restarting === true
+            if (confirmed) {
+              sendJson(res, 200, j)
+            } else {
+              sendJson(res, 502, {
+                ok: false,
+                error: (j && j.error) || ('闸机未确认重启(HTTP ' + r.status + ')'),
+                gateStatus: r.status,
+              })
+            }
           } catch (e) {
-            sendJson(res, 200, { ok: true, restarting: true, hint: '闸机已退出,正在重启' })
+            // fetch 连接失败通常=闸机根本没在运行,不是「已退出、正在重启」——
+            // 旧实现这里回 200 ok:true 是明确的假成功(P2-2)。
+            sendJson(res, 503, {
+              ok: false,
+              error: '闸机未运行或不可达,无法重启: ' + String((e && e.message) || e),
+            })
           }
           return
 }

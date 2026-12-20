@@ -17,14 +17,15 @@ import {
   START_LOG,
   WATCH_LOG,
 } from './const.js'
-import { readSecrets, readState, writeSecrets, writeStateFields } from './state-io.js'
+import { readSecrets, readSecretsForWrite, readState, readStateForWrite, writeSecrets, writeStateFields } from './state-io.js'
 import { decodeLogBuffer } from './tunnel.js'
 
 // 官方登录/设备授权成功 → 落 per-user 密钥与分配端口(secrets/state)。
 // 闸机每次请求都现读 state,热切换立即生效;frp_remote_port 由 client 触发
 // stop+start 重建隧道后生效。绝不把 token 明文返回给前端。
 function applyOfficialSession(j) {
-  const sec = readSecrets()
+  // 写路径必须用严格读:secrets 损坏/不可读时不能拿空对象重建账号文件。
+  const sec = readSecretsForWrite()
   sec.server_mode = 'official'
   sec.server_uid = j.uid
   sec.server_email = j.email || ''
@@ -201,7 +202,12 @@ function exportDir() {
 function totpWrite(enabled, reset) {
   // M6:字段级写——2FA 开关只涉及 totp_enabled/totp_secret/gate_kick_seq/gate_kicked_devs,
   // 不回写整快照(避免盖掉闸机刚落的其它字段)。patch 值 undefined = 删除该键。
-  const cur = readState()
+  let cur
+  try {
+    cur = readStateForWrite()
+  } catch (e) {
+    return { ok: false, error: String((e && e.message) || e) }
+  }
   const patch = {
     totp_enabled: !!enabled,
     gate_kick_seq: (cur.gate_kick_seq || 0) + 1,
@@ -266,11 +272,31 @@ function readEvents() {
   }
 }
 
+// 设备档案字段白名单(审计 P1-5,2026-12-20):档案里可能留有 legacy 对称密钥
+// dev_key(HMAC,可伪造设备签名)与 dev_pubkey(设备公钥)等凭据字段。此前
+// readDevices() 原样返回整行并随 /api/totp 下发给面板(含远程已配对会话),
+// 等于把设备凭据复制给任何持有效 bc-gate Cookie 的客户端。这里只放行面板
+// 展示所需字段,未知/密钥字段一律丢弃;dev_key / dev_pubkey 永不出 host。
+const DEVICE_DISPLAY_FIELDS = [
+  'key', 'dev', 'name', 'kind', 'ip', 'loc', 'ua',
+  'online', 'online_since', 'last_seen', 'first_seen', 'times', 'total_online',
+]
+
+function projectDeviceRow(row) {
+  const out = {}
+  for (const field of DEVICE_DISPLAY_FIELDS) {
+    if (row[field] !== undefined) out[field] = row[field]
+  }
+  return out
+}
+
 function readDevices() {
   // 设备历史注册表:在册设备(含当前在线和历史上线),由闸机 housekeeping 维护。
+  // 返回值恒为展示字段投影(见 DEVICE_DISPLAY_FIELDS),不携带任何设备密钥。
   try {
     const rows = JSON.parse(readFileSync(DEVICES_PATH, 'utf8'))
-    return Array.isArray(rows) ? rows : []
+    if (!Array.isArray(rows)) return []
+    return rows.filter(r => r && typeof r === 'object' && !Array.isArray(r)).map(projectDeviceRow)
   } catch {
     return []
   }

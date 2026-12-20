@@ -12,6 +12,15 @@ import { useToast, fmtPlatform } from '../hooks.js'
 import { Svg } from '../icons.jsx'
 import { Button } from '../ui.jsx'
 
+// locale 文件不在本批改动范围:用已翻译键探测语言,补「重试」「设备级解禁」两条文案。
+function uiZh(t) {
+  return /[\u4e00-\u9fa5]/.test(String((t && t('cancel')) || ''))
+}
+function retryText(t) { return uiZh(t) ? '重试' : 'Retry' }
+function devBanOkText(t, name) {
+  return uiZh(t) ? '已解禁设备「' + name + '」' : 'Device "' + name + '" unbanned'
+}
+
 /* ---------- 内框分区骨架(mockup .inset:细描边+3% 底,间距/标题样式在 styles.js B3.6 收编) ---------- */
 function Inset({ title, meta, action, children }) {
   return (
@@ -58,17 +67,32 @@ export function DevicesSection({ t, reloadToken, onRefresh, disabled }) {
   const [blackData, setBlackData] = useState(null)
   const [banAddOpen, setBanAddOpen] = useState(false)
   const [banIp, setBanIp] = useState('')
+  // P2-6(2026-12-20 审计):data===null 时旧实现直接 return null,闸机未运行/接口失败
+  // 就是整页空白。现在区分加载中/读取失败/有数据三态,并给显式重试入口。
+  const [loadErr, setLoadErr] = useState('')
+  const [retryTick, setRetryTick] = useState(0)
   const anyBusy = disabled || busy
   // 设备/黑名单数据拉取(2026-12-04 抽函数:reloadToken 变化与下方 45s 轻轮询共用同一份 fetch)
   const loadTotp = () => fetch(API_P + '/browserctl/api/totp', { cache: 'no-store' })
-    .then(r => r.text().then(tx => { try { return JSON.parse(tx) } catch { return { error: 'HTTP ' + r.status } } }))
+    .then(r => r.text().then(tx => {
+      let j = null
+      try { j = JSON.parse(tx) } catch { j = { error: 'HTTP ' + r.status } }
+      if (!j || typeof j !== 'object') j = { error: 'HTTP ' + r.status }
+      if (!r.ok && !j.error) j.error = 'HTTP ' + r.status
+      return j
+    }))
   const loadBlacklist = () => fetch(API_P + '/browserctl-gate/blacklist', { cache: 'no-store' })
     .then(r => r.ok ? r.json() : Promise.reject())
   useEffect(() => {
     let alive = true
-    loadTotp().then(j => { if (alive) setData(j) }).catch(() => {})
+    setLoadErr('')
+    loadTotp().then(j => {
+      if (!alive) return
+      setData(j)
+      if (j && j.error) setLoadErr(String(j.error))
+    }).catch(() => { if (alive) setLoadErr(t('sdLoadFail')) })
     return () => { alive = false }
-  }, [reloadToken])
+  }, [reloadToken, retryTick])
   // 黑名单列表(闸机端点优先,失败回空列表——与原 BlacklistCard 一致)
   useEffect(() => {
     let alive = true
@@ -83,7 +107,9 @@ export function DevicesSection({ t, reloadToken, onRefresh, disabled }) {
   // 轮询整组重启,影响面远大于设备数据本身,所以选了设备卡自轮询这条修法。
   useEffect(() => {
     const h = setInterval(() => {
-      loadTotp().then(j => setData(j)).catch(() => {})
+      loadTotp()
+        .then(j => { setData(j); setLoadErr(j && j.error ? String(j.error) : '') })
+        .catch(() => setLoadErr(t('sdLoadFail')))
       loadBlacklist()
         .then(j => setBlackData(Array.isArray(j.blacklist) ? j.blacklist : []))
         .catch(() => setBlackData([]))
@@ -311,25 +337,44 @@ export function DevicesSection({ t, reloadToken, onRefresh, disabled }) {
   const banReasonDisplay = reason => (reason === '管理员封禁' ? t('banReasonAdmin') : (reason || ''))
 
   // 解禁(迁自 BlacklistCard:闸机端点失败回退插件本地端点,查询串参数)
-  async function unban(ip) {
+  // P3-1(2026-12-20 审计):dev-only 黑名单行(ip 为空、只有 dev)以前只传 r.ip="" →
+  // 两端都 400,用户永远删不掉。现在按行取 ip/dev:有 ip 优先按 ip 删;只有 dev 时
+  // 传 dev,闸机端点不支持就回退到 host 的 ?dev= 实现;两端都失败时明确报错,不假成功。
+  async function unban(row) {
+    const ip = String((row && row.ip) || '').trim()
+    const dev = String((row && row.dev) || '').trim()
+    const name = String((row && row.name) || dev || ip || '')
+    const devOnly = !ip && !!dev
+    if (!ip && !dev) {
+      setBanOk(false)
+      setBanMsg({ text: t('banUnbanFail'), ok: false })
+      return
+    }
     setBusy(true)
+    setBanMsg('')
     try {
       let r = await fetch(API_P + '/browserctl-gate/blacklist/remove', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ ip }),
+        body: JSON.stringify(devOnly ? { dev } : { ip, dev }),
       }).catch(() => null)
       if (!r || !r.ok) {
-        r = await fetch(API_P + '/browserctl/api/blacklist-remove?ip=' + encodeURIComponent(ip), { cache: 'no-store' })
+        const qs = (ip ? 'ip=' + encodeURIComponent(ip) : '')
+          + (dev ? (ip ? '&' : '') + 'dev=' + encodeURIComponent(dev) : '')
+        r = await fetch(API_P + '/browserctl/api/blacklist-remove?' + qs, { cache: 'no-store' })
           .catch(() => null)
       }
-      if (r && r.ok) {
-        setBlackData(d => (d || []).filter(x => x.ip !== ip))
+      let j = {}
+      try { j = r ? await r.json() : {} } catch { j = {} }
+      if (r && r.ok && (!j || j.ok !== false)) {
+        setBlackData(d => (d || []).filter(x => (devOnly
+          ? !(!String(x.ip || '').trim() && String(x.dev || '').trim() === dev)
+          : x.ip !== ip)))
         setBanOk(true)
-        setBanMsg({ text: t('banUnbanOk').replace('{ip}', ip), ok: true })
+        setBanMsg({ text: devOnly ? devBanOkText(t, name) : t('banUnbanOk').replace('{ip}', ip), ok: true })
       } else {
         setBanOk(false)
-        setBanMsg({ text: t('banUnbanFail'), ok: false })
+        setBanMsg({ text: t('banUnbanFail') + (r ? ' (HTTP ' + r.status + ')' : ''), ok: false })
       }
     } catch {
       setBanOk(false)
@@ -340,7 +385,38 @@ export function DevicesSection({ t, reloadToken, onRefresh, disabled }) {
   }
 
   // 2FA 关闭时也要能看到在线设备(踢下线/拉黑照常可用)
-  if (!data) return null
+  // P2-6(2026-12-20 审计):不再 data===null 就 return null——加载中给 spinner,
+  // 读取失败给错误原因 + 重试按钮,避免设备页整页空白且无从下手。
+  if (!data) {
+    return (
+      <div className="dshBrowserCtlCard">
+        <div className="dshBrowserCtlCardHead" style={{ cursor: 'default' }}>
+          {Svg.desk}
+          <span>{t('devCardTitle')}</span>
+        </div>
+        <div className="dshBrowserCtlCardBody dshBrowserCtlCardBodyTall" data-open="true" style={{ paddingTop: 12 }}>
+          {loadErr ? (
+            <p role="alert" style={{
+              margin: 0, fontSize: 12, lineHeight: '17px',
+              color: 'var(--dsw-alias-state-error-primary,#e5655c)',
+            }}>{loadErr}</p>
+          ) : (
+            <p className="dshBrowserCtlDevEmpty" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <span className="dshBrowserCtlSpinner" aria-hidden="true" />
+              {t('ticketLoading')}
+            </p>
+          )}
+          <div className="dshBrowserCtlActions" style={{ marginTop: 8 }}>
+            <Button variant="secondary" size="sm" disabled={anyBusy} onClick={() => {
+              setData(null)
+              setLoadErr('')
+              setRetryTick(x => x + 1)
+            }}>{retryText(t)}</Button>
+          </div>
+        </div>
+      </div>
+    )
+  }
 
   const kickBtn = (dev) => {
     const target = kickTargetOf(dev)
@@ -376,6 +452,19 @@ export function DevicesSection({ t, reloadToken, onRefresh, disabled }) {
         </span>
       </div>
       <div className="dshBrowserCtlCardBody dshBrowserCtlCardBodyTall" data-open="true">
+        {loadErr && (
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, margin: '0 0 8px', flexWrap: 'wrap' }}>
+            <p role="alert" style={{
+              margin: 0, flex: '1 1 140px', fontSize: 11.5, lineHeight: '16px',
+              color: 'var(--dsw-alias-state-error-primary,#e5655c)',
+            }}>{loadErr}</p>
+            <Button variant="ghost" size="sm" disabled={anyBusy} onClick={() => {
+              setData(null)
+              setLoadErr('')
+              setRetryTick(x => x + 1)
+            }}>{retryText(t)}</Button>
+          </div>
+        )}
         {/* ---- 分区 1:在线(卡头右侧「全部踢下线」) ---- */}
         <Inset
           title={t('devSecOnlineN').replace('{n}', onlineRows.length)}
@@ -446,7 +535,10 @@ export function DevicesSection({ t, reloadToken, onRefresh, disabled }) {
                     </div>
                   </div>
                   <div className="dshBrowserCtlDevActions">
-                    {banBtn(d.key, d.ip, d.name)}
+                    {/* d.key 是 ip+\0+name 的展示复合键,不是闸机 dev id;传给
+                        blacklistAdd 会被 gate 拒绝或写入无效档案。优先真实 dev,
+                        没有 dev 时按 ip 拉黑。 */}
+                    {banBtn(d.dev || '', d.ip, d.name)}
                   </div>
                 </InRow>
               ))}
@@ -485,13 +577,15 @@ export function DevicesSection({ t, reloadToken, onRefresh, disabled }) {
             <div className="dshBrowserCtlBanBody" style={{ maxHeight: 180 }}>
               {blacklist.map((r, i) => (
                 <InRow key={i} first={i === 0 && !banAddOpen}>
-                  <span className="dshBrowserCtlBanInfo" title={r.ip}>
+                  <span className="dshBrowserCtlBanInfo" title={r.ip || r.dev}>
                     <span style={{ color: 'var(--dsw-alias-label-primary,inherit)', fontWeight: 500 }}>{banNameDisplay(r.name)}</span>
                     {' '}
-                    <span style={{ color: 'var(--dsw-alias-label-secondary,#a6aab2)' }}>{r.ip}</span>
+                    <span style={{ color: 'var(--dsw-alias-label-secondary,#a6aab2)' }}>
+                      {r.ip || (r.dev ? 'dev:' + String(r.dev).slice(0, 12) : '')}
+                    </span>
                     <span className="dshBrowserCtlBanReason">{r.reason ? ' · ' + banReasonDisplay(r.reason) : ''}</span>
                   </span>
-                  <Button variant="ghost" size="sm" disabled={anyBusy} onClick={() => unban(r.ip)}>{t('banUnban')}</Button>
+                  <Button variant="ghost" size="sm" disabled={anyBusy} onClick={() => unban(r)}>{t('banUnban')}</Button>
                 </InRow>
               ))}
             </div>

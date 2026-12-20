@@ -12,6 +12,15 @@ export const tunnelState = {
   sessionTunnel: false,
   // ensure 并发互斥:快速连点「开始控制」时只让一个真正执行,其余返回 pending
   ensureRunning: null,
+  // /stop 正在执行(本机 browserctl.py stop + 服务端 release-port 的整个窗口)。
+  // 审计 P1-3:stop 与 ensure/repair 必须共用这一互斥状态 —— 否则 ensure 刚 claim
+  // 到新端口,晚到的 stop release 会按服务端当前 user.remotePort 把新端口删掉,
+  // registry 缺端口 → 公网 502。ensure/repair 启动前等待它,buildTunnel 检测到就
+  // 拒绝启动(含 selfheal/index 等绕过路由的调用方)。
+  stopRunning: null,
+  // repair-tunnel 正在执行(就地 browserctl.py start + 最长 100s 轮询)。
+  // 审计 P1-3:stop 要等它结束,ensure 检测到就返回 pending,避免 start 与 stop 交叉。
+  repairRunning: null,
   // 上一次 ensure 的失败原因。ensure 是后台跑的(前端拿到的是 pending),
   // 前端随后轮询 /browserctl/api/status;失败时若不在 status 里透出来,
   // 面板就会永远停在"隧道正在建立",用户完全看不到原因(同学实测反馈)。

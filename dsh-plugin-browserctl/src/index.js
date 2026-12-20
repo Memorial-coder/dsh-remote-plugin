@@ -222,10 +222,7 @@ export function apply(ctx, config = {}) {
   // 隧道后台自愈(2026-12-19):心跳 401/403 连败(服务端回收端口/密钥失效)→ 自动
   // stop→claim 新端口→start;DSH 重启后自动恢复「上次在跑」的隧道。幂等 + 冷却 +
   // 与 ensure 路由共用并发互斥,绝不重复建隧道、绝不违背用户的停止意愿。
-  ctx.effect(() => {
-    startTunnelSelfHeal()
-    return undefined
-  }, 'dshremote: tunnel self-heal')
+  ctx.effect(() => startTunnelSelfHeal(), 'dshremote: tunnel self-heal')
   // Windows 推送驻留:插件加载时拉起 win_push.py(长轮询本机闸机 push-poll,
   // 把安全事件/测试推送弹成 Windows 通知中心通知)。闸机没跑时它自己退避轮询,
   // 无需额外管理;随 DSH 进程退出而结束(detached:false,不脱离作业对象)。

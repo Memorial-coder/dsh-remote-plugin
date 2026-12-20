@@ -25,8 +25,8 @@ import {
   adminHeaders,
   name,
 } from '../const.js'
-import { readSecrets, readState, writeSecrets } from '../state-io.js'
-import { gatePort, runBrowserctl, runBrowserctlAsync } from '../tunnel.js'
+import { readSecrets, readSecretsForWrite, readState, writeSecrets } from '../state-io.js'
+import { gatePort, runBrowserctl, runBrowserctlAsync, stopTimeoutMs } from '../tunnel.js'
 import { PY_NOT_FOUND, resolvePython } from '../elevate.js'
 import { apiAuthorized, csrfBlocked, isLocalCall, readRawBody, sendJson } from '../auth.js'
 import { TICKET_DIAG_LOG_SPECS, diagRedact, exportDir, tailLogText } from '../gate-readers.js'
@@ -107,12 +107,42 @@ async function applyUpdateAfterCopy({ wasRunning, frpcChanged, gateChanged }) {
       return { action: 'tunnel', tunnelRestarting: false, tunnelRestartError: String((e && e.message) || e) }
     }
   }
-  if (gateChanged && wasRunning) {
+  if (gateChanged) {
     const g = await restartGateOnly()
     return { action: 'gate', tunnelRestarting: false, gateRestarting: g.restarted,
              gateRestartError: g.error || '' }
   }
   return { action: 'hot-reload', tunnelRestarting: false, gateRestarting: false }
+}
+
+// 更新失败时的隧道恢复(审计 P2-4):覆盖失败会把已停的隧道留在停止态。
+function restoreTunnelAfterFailedUpdate() {
+  try {
+    const r = runBrowserctl(['start'])
+    if (r && r.started === false) {
+      console.error('[browserctl] 更新失败后恢复隧道未启动:', r.error || 'unknown')
+    }
+  } catch (e) {
+    console.error('[browserctl] 更新失败后恢复隧道异常:', e)
+  }
+}
+
+// 向上查找“有效 git 仓库根”。只认带 HEAD 的 .git 目录(或 worktree 的 .git 文件),
+// 避免用户主目录里只有 info/exclude 的残留 .git 垃圾目录把更新永久挡在 403。
+function findGitAncestor(startDir) {
+  let d = startDir
+  for (let i = 0; d && i < 8; i++) {
+    const marker = path.join(d, '.git')
+    if (existsSync(marker)) {
+      try {
+        if (statSync(marker).isFile() || existsSync(path.join(marker, 'HEAD'))) return d
+      } catch { /* 忽略坏 marker */ }
+    }
+    const parent = path.dirname(d)
+    if (parent === d) break
+    d = parent
+  }
+  return null
 }
 
 const sysinfo = async (req, res, url) => {
@@ -132,10 +162,14 @@ const sysinfo = async (req, res, url) => {
 
 const config = async (req, res, url) => {
           if (req.method === 'POST' || req.method === 'PUT') {
+            // 宿主级写操作(审计 P0-2,2026-12-20):改 server_mode / 自建 frps 地址与
+            // token / 账号模式属于宿主连接配置,远程已配对面板持有效 bc-gate Cookie
+            // 同样能过 apiAuthorized,这里按 M4 口径只放行本机。GET 读配置不受影响。
+            if (!isLocalCall(req)) { sendJson(res, 403, LOCAL_ONLY_DENY); return }
             // 写入连接配置。注意:DSH webServer 会排空请求体,参数一律从 query 读(历史大坑)。
             const mode = (url.searchParams.get('mode') || 'official').trim()
             try {
-              const sec = readSecrets()
+              const sec = readSecretsForWrite()
               // 切换模式前,先把当前官方 token 备份到 frp_token_official(保官方 token 不丢)
               if (sec.frp_token && !sec.frp_token_official) {
                 sec.frp_token_official = sec.frp_token
@@ -279,6 +313,9 @@ const updateCheck = async (req, res, url) => {
 }
 
 const updateApply = async (req, res, url) => {
+          // 宿主级写操作(审计 P0-2):停隧道 + 下载并覆盖插件代码,远程面板不得代触发。
+          // 必须排在所有状态判断之前——远程请求一律 403,不因「正在更新」等分支改变语义。
+          if (!isLocalCall(req)) { sendJson(res, 403, LOCAL_ONLY_DENY); return }
           // 一键自更新(POST,CSRF 保护清单内):停隧道 → 下载官网 zip → 大小校验 → Python
           // 安全解包 → 覆盖插件目录(运行态绝不覆盖) → 回 restartRequired。
           // 仅「本地目录」安装形态;测试副本/包安装/git 仓库目录一律拒绝(理由见各自文案)。
@@ -318,6 +355,7 @@ const updateApply = async (req, res, url) => {
             return
           }
           updateApplying = true
+          let stoppedForUpdate = false
           const updTunnelRunning = tunnelWasRunning()
           // 进度阶段:下载 5-95,解包 96,覆盖 98,完成 100。
           // 2026-12-20:先下载/解包/对比,只有 frpc.exe 真的变化才停隧道。
@@ -425,18 +463,35 @@ const updateApply = async (req, res, url) => {
             const plan = planUpdate(pkgRoot)
             if (plan.frpcChanged && updTunnelRunning) {
               applyProgress.phase = 'stopping'
-              await runBrowserctlAsync(['stop'], 30000)
+              const stopRes = await runBrowserctlAsync(['stop'], stopTimeoutMs())
+              if (stopRes.timedOut || stopRes.error || stopRes.started === false || stopRes.ok === false) {
+                fail(502, { ok: false, error: '更新前停止隧道失败,未覆盖任何文件:'
+                  + (stopRes.error || (stopRes.timedOut ? 'stop 超时' : 'stop 未成功')) })
+                return
+              }
               await new Promise((r) => setTimeout(r, 1000))
+              stoppedForUpdate = true
             }
             // ⑥ 覆盖(运行态白名单绝不覆盖;frpc.exe 未变就跳过,避免停隧道)
             const result = { copied: 0, skipped: [], unchanged: [], errors: [] }
             applyProgress.phase = 'copying'
             applyProgress.pct = 98
-            await copyTreeInto(pkgRoot, PKG_ROOT, result,
+            const copyOk = await copyTreeInto(pkgRoot, PKG_ROOT, result,
               plan.frpcChanged ? null : new Set(['frpc.exe']))
+            if (!copyOk || (result.copied === 0 && result.errors.length > 0)) {
+              if (stoppedForUpdate) restoreTunnelAfterFailedUpdate()
+              fail(500, {
+                ok: false,
+                error: '文件覆盖未完成(已回滚):'
+                  + (result.errors.map((e) => e.file).join(', ') || '没有文件被复制'),
+                copied: result.copied,
+              })
+              return
+            }
             const fatal = result.errors.filter((e) => !/^frpc\.exe$/i.test(e.file))
             rmSync(tmpDir, { recursive: true, force: true })
             if (fatal.length) {
+              if (stoppedForUpdate) restoreTunnelAfterFailedUpdate()
               fail(500, {
                 ok: false,
                 error: '部分文件覆盖失败(被占用):' + fatal.map((e) => e.file).join(', ') + '。请关闭占用程序后重试',
@@ -472,6 +527,7 @@ const updateApply = async (req, res, url) => {
         } catch (e) {
             // 2026-12-04:补 catch——try 内任一步抛错(盘满/权限/文件占用)也必须回 JSON,
             // 否则请求悬挂到客户端超时,DSH 侧还吞一条 unhandled rejection。
+          if (stoppedForUpdate) restoreTunnelAfterFailedUpdate()
           fail(500, { ok: false, error: '自更新失败:' + ((e && e.message) || String(e)) })
         } finally {
             updateApplying = false
@@ -486,6 +542,9 @@ const updateApplyStatus = async (req, res, url) => {
 }
 
 const updateImport = async (req, res, url) => {
+          // 宿主级写操作(审计 P0-2):上传 zip 覆盖安装插件代码,远程面板不得代触发。
+          // 与 update-apply 同口径:本机判据先于方法/测试副本/进行中等所有分支。
+          if (!isLocalCall(req)) { sendJson(res, 403, LOCAL_ONLY_DENY); return }
           // 导入插件包更新(2026-12-19,POST,CSRF 保护清单内):给「无法在线更新/不会手动
           // 覆盖目录」用户的兜底通道——面板在「关于→检查更新」处选已下载的官方 zip,把
           // 文件体直传 host,复用一键自更新的解包/校验/覆盖管线完成安装。
@@ -506,16 +565,16 @@ const updateImport = async (req, res, url) => {
           applyProgress = { phase: 'idle', pct: 0, done: 0, total: 0, error: '', at: Date.now() }
           // 安装形态与 git 仓库守卫:纯 fs 检查,放在收文件之前,快速失败不打无谓的上传
           const impForm = detectInstallForm()
-          let gitRoot = null
-          for (let d = impForm.dir, i = 0; d && i < 8; i++) {
-            if (existsSync(path.join(d, '.git'))) { gitRoot = d; break }
-            const parent = path.dirname(d)
-            if (parent === d) break
-            d = parent
-          }
+          const gitRoot = findGitAncestor(impForm.dir)
           if (gitRoot) {
             sendJson(res, 403, { ok: false, error: '插件目录位于 git 仓库内,导入更新会弄脏工作区;请在仓库 git pull,或把 zip 解压到独立目录安装' })
             return
+          }
+          // 先抢锁再读 64MB 上传体:两个慢速上传并发时也只能有一个进入覆盖阶段。
+          updateApplying = true
+          const abortBeforeImport = (code, obj) => {
+            updateApplying = false
+            sendJson(res, code, obj)
           }
           // 收文件体(原始字节;config/webpair 已实证 POST body 可达插件路由)。
           let buf = null
@@ -524,21 +583,21 @@ const updateImport = async (req, res, url) => {
           } catch (e) {
             const msg = String((e && e.message) || e)
             if (msg.indexOf('PAYLOAD_TOO_LARGE') === 0) {
-              sendJson(res, 413, { ok: false, error: '文件超过 ' + Math.round(IMPORT_MAX_BYTES / 1024 / 1024) + 'MB 上限,不是有效的插件包' })
+              abortBeforeImport(413, { ok: false, error: '文件超过 ' + Math.round(IMPORT_MAX_BYTES / 1024 / 1024) + 'MB 上限,不是有效的插件包' })
             } else {
-              sendJson(res, 400, { ok: false, error: '读取上传内容失败:' + msg })
+              abortBeforeImport(400, { ok: false, error: '读取上传内容失败:' + msg })
             }
             return
           }
           if (!buf || !buf.length) {
-            sendJson(res, 400, { ok: false, error: '没有收到文件内容,请重新选择 zip 安装包' })
+            abortBeforeImport(400, { ok: false, error: '没有收到文件内容,请重新选择 zip 安装包' })
             return
           }
           if (!looksLikeZip(buf)) {
-            sendJson(res, 422, { ok: false, error: '所选文件不是 zip 安装包(可能没下完或选错文件),请重新下载官方 zip' })
+            abortBeforeImport(422, { ok: false, error: '所选文件不是 zip 安装包(可能没下完或选错文件),请重新下载官方 zip' })
             return
           }
-          updateApplying = true
+          let stoppedForUpdate = false
           const impTunnelRunning = tunnelWasRunning()
           // 失败出口统一收口:既回 JSON 也把进度快照标成 error,面板轮询能看到终态
           const fail = (code, obj) => {
@@ -580,18 +639,35 @@ const updateImport = async (req, res, url) => {
             if (plan.frpcChanged && impTunnelRunning) {
               applyProgress.phase = 'stopping'
               applyProgress.pct = 80
-              await runBrowserctlAsync(['stop'], 30000)
+              const stopRes = await runBrowserctlAsync(['stop'], stopTimeoutMs())
+              if (stopRes.timedOut || stopRes.error || stopRes.started === false || stopRes.ok === false) {
+                fail(502, { ok: false, error: '导入更新前停止隧道失败,未覆盖任何文件:'
+                  + (stopRes.error || (stopRes.timedOut ? 'stop 超时' : 'stop 未成功')) })
+                return
+              }
               await new Promise((r) => setTimeout(r, 1000))
+              stoppedForUpdate = true
             }
             // ④ 覆盖(运行态白名单绝不覆盖;frpc.exe 未变就跳过,避免停隧道)
             const result = { copied: 0, skipped: [], unchanged: [], errors: [] }
             applyProgress.phase = 'copying'
             applyProgress.pct = 98
-            await copyTreeInto(v.pkgRoot, PKG_ROOT, result,
+            const copyOk = await copyTreeInto(v.pkgRoot, PKG_ROOT, result,
               plan.frpcChanged ? null : new Set(['frpc.exe']))
+            if (!copyOk || (result.copied === 0 && result.errors.length > 0)) {
+              if (stoppedForUpdate) restoreTunnelAfterFailedUpdate()
+              fail(500, {
+                ok: false,
+                error: '文件覆盖未完成(已回滚):'
+                  + (result.errors.map((e) => e.file).join(', ') || '没有文件被复制'),
+                copied: result.copied,
+              })
+              return
+            }
             const fatal = result.errors.filter((e) => !/^frpc\.exe$/i.test(e.file))
             rmSync(tmpDir, { recursive: true, force: true })
             if (fatal.length) {
+              if (stoppedForUpdate) restoreTunnelAfterFailedUpdate()
               fail(500, {
                 ok: false,
                 error: '部分文件覆盖失败(被占用):' + fatal.map((e) => e.file).join(', ') + '。请关闭占用程序后重试',
@@ -629,6 +705,7 @@ const updateImport = async (req, res, url) => {
             })
           } catch (e) {
             // 与 update-apply 同款兜底:任一步抛错(盘满/权限/文件占用)也必须回 JSON
+            if (stoppedForUpdate) restoreTunnelAfterFailedUpdate()
             fail(500, { ok: false, error: '导入更新失败:' + ((e && e.message) || String(e)) })
           } finally {
             updateApplying = false
@@ -639,6 +716,9 @@ const updateImport = async (req, res, url) => {
         // (2026-11-08 清理:旧 /api/ticket/list|create|detail|post|close|unread|upload|diag-logs
         //  代理路由已删除 —— client 半只调 export-diag,其余是前端不再调用的死路由)
 const ticketExportDiag = async (req, res, url) => {
+          // 宿主级写操作(审计 P0-2):会把本机运行态/日志写成 txt 并落到用户指定目录,
+          // 远程面板不得代触发;仅本机可导出。
+          if (!isLocalCall(req)) { sendJson(res, 403, LOCAL_ONLY_DENY); return }
           // 「自己导出日志」:把本机诊断日志(已脱敏)拼成一份 txt 写到桌面/下载目录,
           // 前端拿到完整路径后引导用户去网页版工单页上传提交。纯本地操作,不需要官方登录。
           // 2026-11-09:支持 ?dir=<绝对路径>(另存到用户选的文件夹,必须已存在且是目录)
@@ -857,6 +937,8 @@ const ticketExportDiag = async (req, res, url) => {
 }
 
 const ticketReveal = async (req, res, url) => {
+          // 本机桌面操作(审计 P0-2):在资源管理器里定位文件,远程面板不得代触发。
+          if (!isLocalCall(req)) { sendJson(res, 403, LOCAL_ONLY_DENY); return }
           // 「打开所在文件夹」:在资源管理器里定位刚导出的 txt。GET 带副作用,
           // 所以除 apiAuthorized 外再过一道 csrfBlocked(只接受同源/面板转发调用)。
           if ((req.method || 'GET') !== 'GET') { sendJson(res, 405, { ok: false, error: 'GET only' }); return }

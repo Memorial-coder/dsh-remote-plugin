@@ -6,7 +6,7 @@
 import { OFFICIAL_API_BASE, adminHeaders, LOCAL_ONLY_DENY, VERSION } from '../const.js'
 import { tunnelState } from '../tunnel-state.js'
 import { readSecrets, readState } from '../state-io.js'
-import { buildTunnel, gatePort, portOpen, runBrowserctl, tunnelGuard, tunnelReady } from '../tunnel.js'
+import { buildTunnel, describeRunFailure, gatePort, portOpen, runBrowserctl, runBrowserctlAsync, stopTimeoutMs, tunnelGuard, tunnelReady } from '../tunnel.js'
 import { runElevated, runAntivirusFix } from '../elevate.js'
 import { isLocalCall, qrSvg, sendJson } from '../auth.js'
 import { effectivePanelUrl, secretLink, toUidUrl } from '../gate-readers.js'
@@ -17,10 +17,63 @@ import { hotReloadStatus } from '../hotreload.js'
 // 的 pid / startedAt 都会变,客户端据此识破「关窗口到托盘」的假重启。
 const HOST_STARTED_AT = Math.round(Date.now() - process.uptime() * 1000)
 
+// ---- 生命周期互斥(2026-12-20 审计 P1-3) -----------------------------------
+const DEFAULT_STOP_JOIN_TIMEOUT_MS = 180 * 1000
+
+function stopJoinTimeoutMs() {
+  const n = Number(process.env.BC_STOP_JOIN_TIMEOUT_MS)
+  return Number.isFinite(n) && n > 0 ? Math.floor(n) : DEFAULT_STOP_JOIN_TIMEOUT_MS
+}
+
+function waitForBusy(promise) {
+  if (!promise) return Promise.resolve(true)
+  return new Promise((resolve) => {
+    let settled = false
+    const timer = setTimeout(() => {
+      if (settled) return
+      settled = true
+      resolve(false)
+    }, stopJoinTimeoutMs())
+    Promise.resolve(promise).then(
+      () => { if (!settled) { settled = true; clearTimeout(timer); resolve(true) } },
+      () => { if (!settled) { settled = true; clearTimeout(timer); resolve(true) } },
+    )
+  })
+}
+
+async function waitForStopIdle() {
+  for (let i = 0; i < 4; i++) {
+    const gate = tunnelState.stopRunning
+    if (!gate) return true
+    if (!(await waitForBusy(gate))) return false
+    if (tunnelState.stopRunning === gate) return true
+  }
+  return false
+}
+
+async function waitForStartIdle() {
+  for (let i = 0; i < 4; i++) {
+    const gate = tunnelState.ensureRunning || tunnelState.repairRunning
+    if (!gate) return true
+    if (!(await waitForBusy(gate))) return false
+    if (tunnelState.ensureRunning === gate || tunnelState.repairRunning === gate) return true
+  }
+  return false
+}
+
 const ensure = async (req, res, url) => {
           // 幂等启动(逻辑见 buildTunnel):本会话隧道在跑 → 直接返回,不拆隧道不换端口;
           // 只有隧道没在跑 / DSH 刚启动首次 ensure 才重建。关插件面板绝不会重启隧道。
-          if (tunnelState.ensureRunning) {
+          if (tunnelState.stopRunning) {
+            const idle = await waitForStopIdle()
+            if (!idle) {
+              sendJson(res, 409, { ok: false, pending: false,
+                                   error: '隧道正在停止,请稍后重试',
+                                   link: secretLink(), tunnel: tunnelReady().tunnel })
+              return
+            }
+          }
+          if (tunnelState.repairRunning || tunnelState.ensureRunning) {
             sendJson(res, 200, { ok: true, pending: true, forwarder: await portOpen(gatePort()),
                                  link: secretLink(), tunnel: tunnelReady().tunnel })
             return
@@ -79,21 +132,85 @@ const status = async (req, res, url) => {
 }
 
 const stop = async (req, res, url) => {
-          // 官方多用户:停止前先向服务端释放端口(lease),best-effort 不影响本地停止。
-          try {
-            const sec = readSecrets()
-            if (sec.server_mode === 'official' && sec.server_token) {
-              await fetch(OFFICIAL_API_BASE + '/api/release-port', {
-                method: 'POST',
-                headers: { authorization: 'Bearer ' + sec.server_token },
-                signal: AbortSignal.timeout(5000),
-              })
-            }
-          } catch (e) {
-            console.error('[browserctl] release-port 异常:', e)
+          // P1-3:同一时刻只允许一个 stop;重复请求直接拒绝,避免两次 release 交错。
+          if (tunnelState.stopRunning) {
+            sendJson(res, 409, { ok: false, pending: true, error: '隧道正在停止,请稍后重试' })
+            return
           }
-          sendJson(res, 200, runBrowserctl(['stop']))
-          return
+          let settle = null
+          const gate = new Promise((resolve) => { settle = resolve })
+          // 闸门先同步落位,再 await:ensure/repair 看到 stopRunning 才会等待,
+          // 不存在「检查完还没置位」的竞态窗口。
+          tunnelState.stopRunning = gate
+          try {
+            // 与 ensure/repair 互斥:等启动类操作结束再停止。它们若一直不结束就明确
+            // 拒绝——绝不能在对方 claim 之后并发 release,那会删掉刚领到的新端口。
+            if (tunnelState.ensureRunning || tunnelState.repairRunning) {
+              const idle = await waitForStartIdle()
+              if (!idle) {
+                sendJson(res, 409, { ok: false, pending: true,
+                                     error: '隧道正在启动/修复,未能停止;请等启动完成后再试' })
+                return
+              }
+            }
+            // ① 先等本机停止真正完成:runBrowserctlAsync 等到 browserctl.py stop 退出
+            //    (cmd_stop 内部已清杀 fwd/frpc/watchdog 并落 state)。超时/非零退出都
+            //    明确 5xx,绝不继续 release(本机可能还在跑,release 会制造 502)。
+            const stopRes = await runBrowserctlAsync(['stop'], stopTimeoutMs())
+            if (stopRes.timedOut || stopRes.error || stopRes.started === false || stopRes.ok === false) {
+              const timedOut = !!stopRes.timedOut
+              sendJson(res, timedOut ? 504 : 500, {
+                ok: false,
+                started: false,
+                stopped: false,
+                timedOut,
+                error: describeRunFailure(stopRes),
+              })
+              return
+            }
+            tunnelState.sessionTunnel = false
+            // ② 本机确认停完,才释放服务端端口;release 失败必须明确 5xx,不报假成功。
+            let sec = {}
+            try { sec = readSecrets() } catch { sec = {} }
+            const official = sec.server_mode === 'official' && !!sec.server_token
+            let released = false
+            if (official) {
+              let detail = ''
+              try {
+                const r = await fetch(OFFICIAL_API_BASE + '/api/release-port', {
+                  method: 'POST',
+                  headers: { authorization: 'Bearer ' + sec.server_token },
+                  signal: AbortSignal.timeout(5000),
+                })
+                let j = {}
+                try { j = await r.json() } catch { j = {} }
+                if (!r.ok) {
+                  detail = 'HTTP ' + r.status + (j && j.error ? (': ' + j.error) : '')
+                } else if (!j || j.ok !== true) {
+                  detail = '响应未确认成功' + (j && j.error ? (': ' + j.error) : '')
+                } else {
+                  released = true
+                }
+              } catch (e) {
+                detail = String((e && e.message) || e)
+              }
+              if (!released) {
+                sendJson(res, 502, {
+                  ok: false,
+                  started: true,
+                  stopped: true,
+                  released: false,
+                  error: '本机隧道已停止,但释放服务端端口失败:' + detail
+                    + '(端口租约可能仍被占用,下次建立时会由 claim 覆盖)',
+                })
+                return
+              }
+            }
+            sendJson(res, 200, { ok: true, started: true, stopped: true, released })
+          } finally {
+            if (tunnelState.stopRunning === gate) tunnelState.stopRunning = null
+            if (settle) settle()
+          }
 }
 
 const elevate = async (req, res, url) => {
@@ -195,32 +312,55 @@ const repairTunnel = async (req, res, url) => {
           // 不变,手机收藏的链接继续有效);只有服务端租约真丢了(token 失效/端口被
           // 收回)才需要客户端退回完整 stop+claim 重建。
           // 老版本 host 没有这条路由 → 客户端 fetch 404 后自动走完整重建,向后兼容。
-          const result = runBrowserctl(['start'])
-          if (result.started === false) {
-            sendJson(res, 503, { ok: false, error: result.error || '无法启动 browserctl.py', tunnel: tunnelReady().tunnel })
+          // P1-3:repair 也是 start,必须与 stop/ensure 共用互斥 —— stop 窗口内先等
+          // 它结束;已有 ensure/repair 在跑则直接拒绝(重复 start 会互相踩进程)。
+          if (tunnelState.stopRunning) {
+            const idle = await waitForStopIdle()
+            if (!idle) {
+              sendJson(res, 409, { ok: false, pending: true, error: '隧道正在停止,请稍后重试',
+                                   tunnel: tunnelReady().tunnel })
+              return
+            }
+          }
+          if (tunnelState.ensureRunning || tunnelState.repairRunning) {
+            sendJson(res, 409, { ok: false, pending: true, error: '隧道正在启动/修复中,请稍后重试',
+                                 tunnel: tunnelReady().tunnel })
             return
           }
-          // start 是分离进程:在这里轮询到「闸机端口通 + 隧道就绪」为止(单循环 100s 上限,
-          // 覆盖冷启动 45s+frpc 注册;不判死中间态——cmd_start 自己会走完)。
-          const deadline = Date.now() + 100000
-          let fwd = false
-          let tunnel = tunnelReady()
-          while (Date.now() < deadline) {
-            fwd = await portOpen(gatePort())
-            if (fwd) {
-              tunnel = tunnelReady()
-              if (tunnel.ok) break
+          let settle = null
+          const gate = new Promise((resolve) => { settle = resolve })
+          tunnelState.repairRunning = gate
+          try {
+            const result = runBrowserctl(['start'])
+            if (result.started === false) {
+              sendJson(res, 503, { ok: false, error: result.error || '无法启动 browserctl.py', tunnel: tunnelReady().tunnel })
+              return
             }
-            await new Promise(r => setTimeout(r, 600))
+            // start 是分离进程:在这里轮询到「闸机端口通 + 隧道就绪」为止(单循环 100s 上限,
+            // 覆盖冷启动 45s+frpc 注册;不判死中间态——cmd_start 自己会走完)。
+            const deadline = Date.now() + 100000
+            let fwd = false
+            let tunnel = tunnelReady()
+            while (Date.now() < deadline) {
+              fwd = await portOpen(gatePort())
+              if (fwd) {
+                tunnel = tunnelReady()
+                if (tunnel.ok) break
+              }
+              await new Promise(r => setTimeout(r, 600))
+            }
+            const ok = !!(fwd && tunnel.ok)
+            sendJson(res, ok ? 200 : 503, {
+              ok,
+              forwarder: fwd,
+              error: ok ? '' : (tunnel.error || (fwd ? 'frp 隧道未就绪' : '本机闸机未就绪')),
+              tunnel: tunnel.tunnel,
+            })
+            return
+          } finally {
+            if (tunnelState.repairRunning === gate) tunnelState.repairRunning = null
+            if (settle) settle()
           }
-          const ok = !!(fwd && tunnel.ok)
-          sendJson(res, ok ? 200 : 503, {
-            ok,
-            forwarder: fwd,
-            error: ok ? '' : (tunnel.error || (fwd ? 'frp 隧道未就绪' : '本机闸机未就绪')),
-            tunnel: tunnel.tunnel,
-          })
-          return
 }
 
 export const ROUTES = {
