@@ -936,6 +936,39 @@ def mint_cookie(days=COOKIE_LIFETIME_DAYS):
     value = "v%d.%s.%s" % (payload["version"], body, sig)
     name = "dsh-auth-" + b64url_encode(hashlib.sha256(AUTHORITY.encode()).digest())
     return name, value, payload
+
+
+# ---- 代持 Cookie 保活(2026-12-19,DSH 0.3 密钥轮换根治) ----
+# DSH 0.3 会随时轮换/重写 .credentials.yaml 的 browser-session secret(实测当晚
+# 19:13/20:15/21:35 多次),state 里代持的 dsh-auth 用旧密钥铸 → GUI 验签必败;
+# 反代又用 state 值整体替换请求同名 cookie → 全员 401「连接到此 Host」,直到
+# 有人手动点停止/开始。fwd housekeeping 每 2s 调本 tick:凭据文件 mtime 变化
+# (或首拍)就用**当前密钥**重铸并字段级写回 state,把失效窗压到 ~2s。
+# 安全阀:只在 BC_DSH_CRED 已注入的进程里跑——没有注入的进程回退 ~/.dsh(可能
+# 是另一份 app 的凭据),重铸只会写错密钥,绝不执行。
+_cookie_refresh_mtime = [0.0]
+
+
+def _dsh_cookie_refresh_tick():
+    if not os.environ.get("BC_DSH_CRED"):
+        return
+    try:
+        mt = os.path.getmtime(CRED)
+    except OSError:
+        return
+    if mt == _cookie_refresh_mtime[0]:
+        return
+    _cookie_refresh_mtime[0] = mt
+    try:
+        name, value, payload = mint_cookie()
+        update_state(lambda s: {**s, "cookie_name": name, "cookie_value": value,
+                                "cookie_expires": payload["expiresAt"]})
+        print("[gate] 代持 dsh cookie 已按当前密钥重铸(mtime=%s)" %
+              time.strftime("%H:%M:%S", time.localtime(mt)), flush=True)
+    except SystemExit as e:
+        print("[gate] 代持 cookie 重铸失败(凭据读取): %s" % str(e)[:160], flush=True)
+    except Exception as e:
+        print("[gate] 代持 cookie 重铸失败: %r" % (e,), flush=True)
 # ---- Office 在线预览：复用 DSH 随附 LibreOffice Kit 转 PDF -----------------
 #
 # DSH 原生 documentpreview 对 Word/PowerPoint 先转 PDF；这里也对 XLS 用同法兜底。
@@ -2380,6 +2413,7 @@ var css='#dshSysMask{--bg:#f8fafc;--card:#ffffff;--line:#eef2f7;--line2:#f1f5f9;
   /* sheet 实际宽度档位(sw-* 类挂在 #dshSysMask,由 syncSheetClass 按渲染宽度切换;
      sw-n(<480)不加分规则——手机窄屏本来就一直是今天这套压缩形态,不动零回归) */
   +'#dshSysMask.sw-w .stats,#dshSysMask.sw-x .stats{grid-template-columns:repeat(4,1fr)}'
+  +'#dshSysMask.sw-w .stat.wide,#dshSysMask.sw-x .stat.wide{grid-column:span 2}'
   +'#dshSysMask.sw-w .fgrid2{grid-template-columns:repeat(5,1fr)}'
   +'#dshSysMask.sw-x .fgrid2{grid-template-columns:repeat(7,1fr)}'
   +'#dshSysMask.sw-x .lgc .meta{grid-template-columns:1fr 1fr 1fr}'
@@ -2400,6 +2434,8 @@ var css='#dshSysMask{--bg:#f8fafc;--card:#ffffff;--line:#eef2f7;--line2:#f1f5f9;
  +'#dshSysMask .stat .ic.o{background:var(--ico);color:var(--ictx-o)}'
  +'#dshSysMask .stat .ic.c{background:var(--icc);color:var(--ictx-c)}'
  +'#dshSysMask .stat .ic.k{background:var(--ick);color:var(--ictx-k)}'
+ +'#dshSysMask .stat .ic.t{background:var(--ici);color:var(--ictx-i)}'
+ +'#dshSysMask .stat.wide{grid-column:1/-1}'
  +'#dshSysMask .stat .v{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:19px;font-weight:700;letter-spacing:-.02em;font-variant-numeric:tabular-nums;margin-top:3px}'
  +'#dshSysMask .stat .v small{font-size:12px;color:var(--tx3)}'
  +'#dshSysMask .stat .d{font-size:10.5px;color:var(--tx3);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}'
@@ -3023,14 +3059,15 @@ function renderSys(d,lat){
 }
 /* ============ 图标(SVG,零 emoji) ============ */
 function icSvg(cls){
-  return cls==='i'?SVG.net:(cls==='o'?SVG.mem:(cls==='c'?SVG.disk:SVG.gpu));
+  return cls==='i'?SVG.net:(cls==='o'?SVG.mem:(cls==='c'?SVG.disk:(cls==='t'?SVG.sum:SVG.gpu)));
 }
 var SVG={
  cpu:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3"/></svg>',
  mem:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><rect x="3" y="7" width="18" height="10" rx="2"/><path d="M7 7v10M11 7v10M15 7v10M19 7v10"/></svg>',
  gpu:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="9" cy="12" r="2.6"/><path d="M15 10v4M18 10v4"/></svg>',
  disk:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2.5"/><path d="M12 3a9 9 0 0 1 9 9"/></svg>',
- net:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 17l6-6 4 4 6-8"/><path d="M15 7h5v5"/></svg>'
+ net:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><path d="M4 17l6-6 4 4 6-8"/><path d="M15 7h5v5"/></svg>',
+ sum:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M18 5H7l6 7-6 7h11"/></svg>'
 };
 /* ============ 用量(概览/日志/价格 三个子页签) ============ */
 function renderUsageShell(){
@@ -3213,13 +3250,15 @@ function renderUsageOv(m,j){
   var t=j.totals||{}, c=t.cost||{};
   var series=trendSeries(j);
   var pick=function(k){ return series.map(function(s0){ return s0[k]; }); };
-  var stat=function(lb,icCls,val,desc,sp){
-    return '<div class="stat"><div class="lb"><span class="ic '+icCls+'">'+icSvg(icCls)+'</span>'+lb+'</div>'
+  var stat=function(lb,icCls,val,desc,sp,cls){
+    return '<div class="stat'+(cls?' '+cls:'')+'"><div class="lb"><span class="ic '+icCls+'">'+icSvg(icCls)+'</span>'+lb+'</div>'
      +'<div class="v">'+val+'</div><div class="d">'+desc+'</div>'+(sp||'')+'</div>';
   };
+  /* 2026-12-20 用户要求:用量概览只给一个「总 tokens」(输入+输出),不再分两卡 */
+  var totTok=(t.input||0)+(t.output||0);
+  var totSeries=series.map(function(s0){ return (s0.input||0)+(s0.output||0); });
   var cells='<div class="stats">'
-   +stat('输入','i',esc(fmtTok(t.input)),'tokens · 本段累计',sparkline(pick('input'),'#3b82f6','bars'))
-   +stat('输出','o',esc(fmtTok(t.output)),'tokens · 本段累计',sparkline(pick('output'),'#10b981','bars'))
+   +stat('总 tokens','t',esc(fmtTok(totTok)),'输入 + 输出 · 本段累计',sparkline(totSeries,'#3b82f6','bars'),'wide')
    +stat('花费','c',esc(fmtCost(c)),'估算费用',(function(){
        var cv=series.map(function(s0){ return s0.cost; });
        return sparkline(cv,'#f59e0b','bars'); })())
@@ -11525,6 +11564,19 @@ class GateHandler(BaseHTTPRequestHandler):
 
     def _send(self, code, body, content_type="text/html; charset=utf-8", headers=None):
         data = body.encode() if isinstance(body, str) else body
+        # 2026-12-20:请求带了 body、但本条响应路径没有消费它时,残留字节会被同一
+        # keep-alive 上的下一条请求读成"请求行"(实测 501 Unsupported method
+        # ('{"type":"client-request",...}POST'))——官网 uid 反代(Node keep-alive)
+        # 转发浏览器 chunked POST 时必现。统一在这里补 Connection: close 兜底:
+        # 连接结束,内核丢弃残留,下一条请求重新建连。
+        try:
+            _had_body = bool(int(self.headers.get("Content-Length") or 0)) or \
+                ("chunked" in str(self.headers.get("Transfer-Encoding") or "").lower())
+            if _had_body and not getattr(self, "_req_body_consumed", False):
+                self.close_connection = True
+                headers = list(headers or []) + [("Connection", "close")]
+        except (TypeError, ValueError):
+            pass
         self._responded = True  # 供 _handle 兜底判断"是否已经回过响应"
         self._resp_bytes = len(data)  # 逐请求日志记录字节数
         self.send_response(code)
@@ -11889,6 +11941,7 @@ class GateHandler(BaseHTTPRequestHandler):
             self.close_connection = True
             self._send_json(413, {"ok": False, "error": "请求体过大"})
             return None
+        self._req_body_consumed = True
         try:
             return json.loads(self.rfile.read(max(n, 0)) or b"{}")
         except Exception:
@@ -11896,6 +11949,46 @@ class GateHandler(BaseHTTPRequestHandler):
             # 被 BaseHTTPRequestHandler 当成下一条请求行解析。
             self.close_connection = True
             self._send_json(400, {"ok": False, "error": "请求格式错误"})
+            return None
+
+    def _read_chunked_body(self, max_bytes):
+        """按 RFC 7230 解码 chunked 请求体;超限/畸形返回 None。
+
+        2026-12-20:BaseHTTPRequestHandler 原生不认 Transfer-Encoding: chunked,
+        旧代码只按 Content-Length 读体——官网 uid 反代(Node keep-alive + 去掉
+        Content-Length 的流式转发)把浏览器 chunked POST 送进来时,报文残留进
+        连接缓冲,同连接的下一条请求行变成 `{json}POST` → 501 → 前端报「点不了」。
+        这里按规范解码(含 trailer 丢弃、上限护栏),解码后由调用方重写
+        Content-Length 再转发。
+        """
+        total = 0
+        chunks = []
+        try:
+            while True:
+                line = self.rfile.readline(1024)
+                if not line:
+                    return None
+                size_s = line.split(b";", 1)[0].strip()
+                size = int(size_s, 16)
+                if size < 0:
+                    return None
+                if size == 0:
+                    # 吃掉 trailer(可能多行)直到空行
+                    while True:
+                        t = self.rfile.readline(1024)
+                        if not t or t in (b"\r\n", b"\n"):
+                            break
+                    break
+                total += size
+                if total > max_bytes:
+                    return None
+                chunk = self.rfile.read(size)
+                if len(chunk) < size:
+                    return None
+                chunks.append(chunk)
+                self.rfile.read(2)  # 每块末尾的 CRLF
+            return b"".join(chunks)
+        except (ValueError, OSError):
             return None
 
     def _gate_verify_device(self):
@@ -12691,6 +12784,19 @@ class GateHandler(BaseHTTPRequestHandler):
                 self._send(413, "<h1>413 Payload Too Large</h1>")
                 return
             body = self.rfile.read(n)
+        elif "chunked" in str(self.headers.get("Transfer-Encoding") or "").lower():
+            # 2026-12-20:chunked 请求体(官网 uid 反代转发浏览器流式 POST 的常态)。
+            # 旧代码此处不读体 → 残留字节污染同连接的下一条请求行
+            # (实测 501 Unsupported method ('{json}POST'),面板「预览版说明」点不动)。
+            body = self._read_chunked_body(MAX_PROXY_BODY_BYTES)
+            if body is None:
+                self.close_connection = True
+                self._send(400, "<h1>400 Bad Request</h1>")
+                return
+        # 标记请求体已消费:否则 _send 会按「未消费」补 Connection: close(见 auth.py)。
+        if body is not None or not (self.headers.get("Content-Length")
+                                    or self.headers.get("Transfer-Encoding")):
+            self._req_body_consumed = True
         # RPC envelope 级拦截（terminal/create、plugin-manager、settings/mutate 等）。
         if body is not None and self._temp_dsh_denied(body):
             self._send_json(403, {"ok": False, "error": "临时会话不允许此操作，请使用长期配对或本机管理员"})
@@ -16994,6 +17100,7 @@ def gate_serve():
                 # 心跳(按真实流逝时间累计) + 逐请求日志批量上报：必须在本进程跑，
                 # _sessions 在这里才是活的（看门狗是独立进程、恒空）。
                 _gate_heartbeat_tick()
+                _dsh_cookie_refresh_tick()   # 2026-12-19:DSH 0.3 轮换签名密钥后自动重铸代持 cookie(见 probe.py)
                 _owner_lease_tick()    # kb/06 #58:owner 租约字段低频续期(60s 节流,防被覆盖)
                 _webpair_poll_tick()   # webpair 开启时 5s 轻量轮询待同意申请(函数自带节流)
                 _ipbl_pull_tick()  # F-01 用户黑名单拉取(~5min 节流,失败沿用上次列表)
@@ -18045,6 +18152,10 @@ def _reqlog_record(self, t0, is_ws=False):
                 info = _sessions.get(dev)
         ms = int((time.time() - t0) * 1000)
         _kind = str((info or {}).get("kind") or "")
+        # 客户端 UA（2026-12-20 请求日志「版本」列）：服务端据此解析 App 版本 / 浏览器版本。
+        # 会话 UA 优先（登录时抓到的真实 WebView/浏览器 UA），未配对请求退回本请求头；
+        # 200 字符与心跳 devices[].ua 同口径，超长 UA 截断不影响版本令牌（都在前半段）。
+        _ua = str((info or {}).get("ua") or "") or (self.headers.get("User-Agent") or "")
         row = {
             "ts": int(time.time() * 1000),
             "dev": dev[:64],
@@ -18058,6 +18169,9 @@ def _reqlog_record(self, t0, is_ws=False):
             "status": getattr(self, "_resp_status", 0) or 0,
             "ms": ms,
             "bytes": getattr(self, "_resp_bytes", 0) or 0,
+            "ua": _ua[:200],
+            # 本机闸机版本（逐行记录，避免服务端只能拿「该用户最近一次心跳」的版本兜底）
+            "gateVer": GATE_VERSION_NAME[:20],
         }
         with _reqlog_lock:
             _reqlog_buf.append(row)
