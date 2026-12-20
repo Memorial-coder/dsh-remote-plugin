@@ -166,6 +166,8 @@ const CSRF_PROTECTED = new Set([
   '/browserctl/api/update-apply',
   // 2026-12-19:导入插件包更新(POST 文件体,覆盖安装)——同 update-apply 口径纳入防护
   '/browserctl/api/update-import',
+  // 2026-12-19:立即热重载(POST,调 hmr 重组 profile)——重启门的替代出路
+  '/browserctl/api/hot-reload',
   '/browserctl/api/elevate',
   '/browserctl/api/link',
   '/browserctl/api/pair',

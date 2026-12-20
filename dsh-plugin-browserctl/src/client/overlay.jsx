@@ -90,6 +90,38 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   const [guideHidden, setGuideHidden] = useState(false)
   const [hasPaired, setHasPaired] = useState(true)
   const [pairedKnown, setPairedKnown] = useState(false)
+  // 「立即热重载」(2026-12-19,追加链尾不动 hook#3=tab):重启门的替代出路——
+  // 调 hmr 重组 profile 换装新插件代码,免重启 DSH。成功后整页重装载新 client
+  // bundle,重启门按 hostVersionMismatch 自行消失;失败(旧 host 无此路由/无 hmr)
+  // 给明示退路,门照旧。
+  const [hotReloading, setHotReloading] = useState(false)
+  const [hotReloadMsg, setHotReloadMsg] = useState('')
+  const hotReloadNow = async () => {
+    if (hotReloading) return
+    setHotReloading(true)
+    setHotReloadMsg('')
+    try {
+      const r = await fetch(API_P + '/browserctl/api/hot-reload', { method: 'POST', cache: 'no-store' })
+      if (r.status === 404) {
+        // 旧 host 半没这条路由(本功能之前发布的版本):热重载无从谈起
+        setHotReloadMsg(t('hotReloadFail404'))
+        setHotReloading(false)
+        return
+      }
+      const j = await r.json().catch(() => ({}))
+      if (j && j.ok) {
+        // 重组在 host 半后台跑(unlag 口径):给足时间再整页重载,装新 client bundle。
+        // 重载后重启门按版本追平与否自行判定,成败都有明确反馈,无需这里猜。
+        setTimeout(() => { try { location.reload() } catch (_) {} }, 3000)
+        return // 保持 loading 态穿过重载
+      }
+      setHotReloadMsg((j && j.error) || t('hotReloadFail'))
+      setHotReloading(false)
+    } catch (e) {
+      setHotReloadMsg(t('hotReloadFail') + ' ' + String((e && e.message) || e))
+      setHotReloading(false)
+    }
+  }
   const guideVisible = !guideHidden && pairedKnown && !hasPaired
     && !(cfgMode === 'official' && !acctMe)
   // 插件有新版本 → 弹提示弹窗(与「未登录提示」同款居中面板,不是横幅)
@@ -651,14 +683,24 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
             </p>
             {/* 稍后再说=关整个面板(下次打开门仍在);不放行错配期面板——
                 新 client 调旧 host 全 404(kb/34.7 安全门),只给一条明示退路(2026-12-19) */}
-            <div style={{ display: 'flex', gap: 8, justifyContent: 'center', alignItems: 'center' }}>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'center', alignItems: 'center' }}>
               <Button variant="ghost" size="sm" onClick={() => actions.close()}>
                 {t('restartGateLater')}
               </Button>
-              <Button variant="primary" size="sm" onClick={() => setReloadToken(x => x + 1)}>
+              <Button variant="ghost" size="sm" onClick={() => setReloadToken(x => x + 1)}>
                 {t('restartGateRecheck')}
               </Button>
+              <Button variant="primary" size="sm" disabled={hotReloading} onClick={hotReloadNow}>
+                {hotReloading
+                  ? (<><span className="dshBrowserCtlSpinner" aria-hidden="true" /> {t('hotReloadDoing')}</>)
+                  : t('hotReloadBtn')}
+              </Button>
             </div>
+            {hotReloadMsg && (
+              <p style={{ margin: '10px 0 0', fontSize: 11, lineHeight: '17px', color: 'var(--dsw-alias-status-danger,#e5484d)' }}>
+                {hotReloadMsg}
+              </p>
+            )}
           </div>
         </section>
       </div>

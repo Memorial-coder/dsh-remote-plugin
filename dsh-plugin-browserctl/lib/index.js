@@ -1573,10 +1573,10 @@ var require_segments = __commonJS({
       const segs = getSegmentsFromString(data, Utils.isKanjiModeEnabled());
       const nodes = buildNodes(segs);
       const graph = buildGraph(nodes, version);
-      const path11 = dijkstra.find_path(graph.map, "start", "end");
+      const path12 = dijkstra.find_path(graph.map, "start", "end");
       const optimizedSegs = [];
-      for (let i = 1; i < path11.length - 1; i++) {
-        optimizedSegs.push(graph.table[path11[i]].node);
+      for (let i = 1; i < path12.length - 1; i++) {
+        optimizedSegs.push(graph.table[path12[i]].node);
       }
       return exports.fromArray(mergeSegments(optimizedSegs));
     };
@@ -4053,7 +4053,7 @@ var require_png2 = __commonJS({
       });
       png.pack();
     };
-    exports.renderToFile = function renderToFile(path11, qrData, options, cb) {
+    exports.renderToFile = function renderToFile(path12, qrData, options, cb) {
       if (typeof cb === "undefined") {
         cb = options;
         options = void 0;
@@ -4064,7 +4064,7 @@ var require_png2 = __commonJS({
         called = true;
         cb.apply(null, args);
       };
-      const stream = fs.createWriteStream(path11);
+      const stream = fs.createWriteStream(path12);
       stream.on("error", done);
       stream.on("close", done);
       exports.renderToFileStream(stream, qrData, options);
@@ -4126,14 +4126,14 @@ var require_utf8 = __commonJS({
       }
       return output;
     };
-    exports.renderToFile = function renderToFile(path11, qrData, options, cb) {
+    exports.renderToFile = function renderToFile(path12, qrData, options, cb) {
       if (typeof cb === "undefined") {
         cb = options;
         options = void 0;
       }
       const fs = __require("fs");
       const utf8 = exports.render(qrData, options);
-      fs.writeFile(path11, utf8, cb);
+      fs.writeFile(path12, utf8, cb);
     };
   }
 });
@@ -4254,7 +4254,7 @@ var require_svg_tag = __commonJS({
       return str;
     }
     function qrToPath(data, size, margin) {
-      let path11 = "";
+      let path12 = "";
       let moveBy = 0;
       let newRow = false;
       let lineLength = 0;
@@ -4265,19 +4265,19 @@ var require_svg_tag = __commonJS({
         if (data[i]) {
           lineLength++;
           if (!(i > 0 && col > 0 && data[i - 1])) {
-            path11 += newRow ? svgCmd("M", col + margin, 0.5 + row + margin) : svgCmd("m", moveBy, 0);
+            path12 += newRow ? svgCmd("M", col + margin, 0.5 + row + margin) : svgCmd("m", moveBy, 0);
             moveBy = 0;
             newRow = false;
           }
           if (!(col + 1 < size && data[i + 1])) {
-            path11 += svgCmd("h", lineLength);
+            path12 += svgCmd("h", lineLength);
             lineLength = 0;
           }
         } else {
           moveBy++;
         }
       }
-      return path11;
+      return path12;
     }
     exports.render = function render(qrData, options, cb) {
       const opts = Utils.getOptions(options);
@@ -4285,10 +4285,10 @@ var require_svg_tag = __commonJS({
       const data = qrData.modules.data;
       const qrcodesize = size + opts.margin * 2;
       const bg = !opts.color.light.a ? "" : "<path " + getColorAttrib(opts.color.light, "fill") + ' d="M0 0h' + qrcodesize + "v" + qrcodesize + 'H0z"/>';
-      const path11 = "<path " + getColorAttrib(opts.color.dark, "stroke") + ' d="' + qrToPath(data, size, opts.margin) + '"/>';
+      const path12 = "<path " + getColorAttrib(opts.color.dark, "stroke") + ' d="' + qrToPath(data, size, opts.margin) + '"/>';
       const viewBox = 'viewBox="0 0 ' + qrcodesize + " " + qrcodesize + '"';
       const width = !opts.width ? "" : 'width="' + opts.width + '" height="' + opts.width + '" ';
-      const svgTag = '<svg xmlns="http://www.w3.org/2000/svg" ' + width + viewBox + ' shape-rendering="crispEdges">' + bg + path11 + "</svg>\n";
+      const svgTag = '<svg xmlns="http://www.w3.org/2000/svg" ' + width + viewBox + ' shape-rendering="crispEdges">' + bg + path12 + "</svg>\n";
       if (typeof cb === "function") {
         cb(null, svgTag);
       }
@@ -4302,7 +4302,7 @@ var require_svg = __commonJS({
   "node_modules/qrcode/lib/renderer/svg.js"(exports) {
     var svgTagRenderer = require_svg_tag();
     exports.render = svgTagRenderer.render;
-    exports.renderToFile = function renderToFile(path11, qrData, options, cb) {
+    exports.renderToFile = function renderToFile(path12, qrData, options, cb) {
       if (typeof cb === "undefined") {
         cb = options;
         options = void 0;
@@ -4310,7 +4310,7 @@ var require_svg = __commonJS({
       const fs = __require("fs");
       const svgTag = exports.render(qrData, options);
       const xmlStr = '<?xml version="1.0" encoding="utf-8"?><!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">' + svgTag;
-      fs.writeFile(path11, xmlStr, cb);
+      fs.writeFile(path12, xmlStr, cb);
     };
   }
 });
@@ -4468,8 +4468,8 @@ var require_server = __commonJS({
         cb
       };
     }
-    function getTypeFromFilename(path11) {
-      return path11.slice((path11.lastIndexOf(".") - 1 >>> 0) + 2).toLowerCase();
+    function getTypeFromFilename(path12) {
+      return path12.slice((path12.lastIndexOf(".") - 1 >>> 0) + 2).toLowerCase();
     }
     function getRendererFromType(type) {
       switch (type) {
@@ -4533,17 +4533,17 @@ var require_server = __commonJS({
       const renderer = getRendererFromType(params.opts.type);
       return render(renderer.renderToBuffer, text, params);
     };
-    exports.toFile = function toFile(path11, text, opts, cb) {
-      if (typeof path11 !== "string" || !(typeof text === "string" || typeof text === "object")) {
+    exports.toFile = function toFile(path12, text, opts, cb) {
+      if (typeof path12 !== "string" || !(typeof text === "string" || typeof text === "object")) {
         throw new Error("Invalid argument");
       }
       if (arguments.length < 3 && !canPromise()) {
         throw new Error("Too few arguments provided");
       }
       const params = checkParams(text, opts, cb);
-      const type = params.opts.type || getTypeFromFilename(path11);
+      const type = params.opts.type || getTypeFromFilename(path12);
       const renderer = getRendererFromType(type);
-      const renderToFile = renderer.renderToFile.bind(null, path11);
+      const renderToFile = renderer.renderToFile.bind(null, path12);
       return render(renderToFile, text, params);
     };
     exports.toFileStream = function toFileStream(stream, text, opts) {
@@ -4568,7 +4568,7 @@ var require_lib = __commonJS({
 // src/index.js
 import { spawn as spawn7 } from "node:child_process";
 import { existsSync as existsSync8 } from "node:fs";
-import path10 from "node:path";
+import path11 from "node:path";
 
 // src/host/const.js
 import { existsSync, readFileSync } from "node:fs";
@@ -4624,7 +4624,7 @@ function adminHeaders() {
   }
   return {};
 }
-var VERSION = true ? "1.1.25" : "dev";
+var VERSION = true ? "1.1.26" : "dev";
 var OFFICIAL_API_BASE = "https://remote.ymzcc.com/dsh-remote";
 var OAUTH_CLIENT_ID = "dsh-plugin-desktop";
 var PLUGIN_VERSION_API = OFFICIAL_API_BASE + "/api/plugin/version";
@@ -4673,6 +4673,8 @@ var CSRF_PROTECTED = /* @__PURE__ */ new Set([
   "/browserctl/api/update-apply",
   // 2026-12-19:导入插件包更新(POST 文件体,覆盖安装)——同 update-apply 口径纳入防护
   "/browserctl/api/update-import",
+  // 2026-12-19:立即热重载(POST,调 hmr 重组 profile)——重启门的替代出路
+  "/browserctl/api/hot-reload",
   "/browserctl/api/elevate",
   "/browserctl/api/link",
   "/browserctl/api/pair",
@@ -5000,8 +5002,16 @@ function tryPatch() {
   }
   try {
     const profileDir = String(process.env.DSH_PROFILE_DIR || "");
+    let dataRoot = "";
     if (profileDir) {
-      const dataRoot = path3.resolve(profileDir, "..", "..");
+      dataRoot = path3.resolve(profileDir, "..", "..");
+    } else {
+      const home = String(process.env.DSH_HOME || "").trim();
+      if (home) {
+        dataRoot = path3.resolve(home);
+      }
+    }
+    if (dataRoot) {
       const cred = path3.join(dataRoot, ".credentials.yaml");
       if (path3.basename(dataRoot).startsWith(".") && existsSync2(cred)) {
         patch.BC_DSH_CRED = cred;
@@ -6859,14 +6869,89 @@ var ROUTES4 = {
 import { spawn as spawn6 } from "node:child_process";
 import net2 from "node:net";
 import os2 from "node:os";
-import { existsSync as existsSync7, mkdirSync as mkdirSync2, readFileSync as readFileSync8, rmSync as rmSync3, statSync as statSync3, writeFileSync as writeFileSync2 } from "node:fs";
-import path9 from "node:path";
+import { existsSync as existsSync7, mkdirSync as mkdirSync2, readFileSync as readFileSync9, rmSync as rmSync3, statSync as statSync3, writeFileSync as writeFileSync2 } from "node:fs";
+import path10 from "node:path";
+
+// src/host/hotreload.js
+import { readFileSync as readFileSync7 } from "node:fs";
+import { AsyncLocalStorage } from "node:async_hooks";
+import path8 from "node:path";
+var hostCtx = null;
+function rememberHostContext(ctx) {
+  hostCtx = ctx;
+}
+function safeGet(ctx, service) {
+  try {
+    return ctx ? ctx.get(service) : null;
+  } catch {
+    return null;
+  }
+}
+function loaderEntryStates(ctx) {
+  try {
+    const loader = safeGet(ctx, "loader");
+    if (!loader || typeof loader.entries !== "function") return null;
+    const states = /* @__PURE__ */ new Map();
+    for (const entry of loader.entries()) {
+      const id = entry && entry.options && entry.options.id;
+      if (typeof id === "string" && id !== "") states.set(id, entry.fiber && entry.fiber.state || null);
+    }
+    return states;
+  } catch {
+    return null;
+  }
+}
+function activeEntryIds(ctx) {
+  const states = loaderEntryStates(ctx);
+  if (!states) return [];
+  return [...states].filter(([, state]) => state === 2).map(([id]) => id);
+}
+function transactionContext(service) {
+  try {
+    if (service && service.executing && typeof service.executing.exit === "function") return service.executing;
+    if (service) for (const value of Object.values(service)) {
+      if (value instanceof AsyncLocalStorage) return value;
+    }
+  } catch {
+  }
+  return null;
+}
+var hotReload = async (req, res, url) => {
+  if ((req.method || "GET") !== "POST") {
+    sendJson(res, 405, { ok: false, error: "POST only" });
+    return;
+  }
+  if (!isLocalCall(req)) {
+    sendJson(res, 403, { ok: false, error: "\u4EC5\u9650\u5728\u8FD9\u53F0\u7535\u8111\u4E0A\u64CD\u4F5C(\u8FDC\u7A0B\u9762\u677F\u4E0D\u80FD\u6267\u884C\u6B64\u64CD\u4F5C)" });
+    return;
+  }
+  const hmr = safeGet(hostCtx, "hmr");
+  if (!hmr || typeof hmr.reconcileProfile !== "function" || typeof hmr.runExclusive !== "function") {
+    sendJson(res, 503, { ok: false, hotReloadSupported: false, error: "\u6B64 DSH \u672A\u63D0\u4F9B\u70ED\u91CD\u8F7D\u670D\u52A1(hmr),\u8BF7\u91CD\u542F DSH \u5B8C\u6210\u66F4\u65B0" });
+    return;
+  }
+  const required = activeEntryIds(hostCtx).filter((id) => !/browserctl/i.test(id));
+  const exit = transactionContext(hmr);
+  const inside = async () => hmr.reconcileProfile(required);
+  const request = exit ? exit.exit(() => hmr.runExclusive(inside)) : hmr.runExclusive(inside);
+  try {
+    request.catch(() => {
+    });
+  } catch {
+  }
+  let diskVersion = "";
+  try {
+    diskVersion = String(JSON.parse(readFileSync7(path8.join(PKG_ROOT, "package.json"), "utf8")).version || "");
+  } catch {
+  }
+  sendJson(res, 200, { ok: true, started: true, diskVersion });
+};
 
 // src/host/update.js
 import { spawn as spawn5 } from "node:child_process";
 import crypto4 from "node:crypto";
-import { copyFileSync, existsSync as existsSync6, mkdirSync, readdirSync as readdirSync2, readFileSync as readFileSync7, realpathSync, renameSync as renameSync2, rmSync as rmSync2 } from "node:fs";
-import path8 from "node:path";
+import { copyFileSync, existsSync as existsSync6, mkdirSync, readdirSync as readdirSync2, readFileSync as readFileSync8, realpathSync, renameSync as renameSync2, rmSync as rmSync2 } from "node:fs";
+import path9 from "node:path";
 function cmpVersion(a, b) {
   const pa = String(a || "").replace(/^v/i, "").split(".").map((x) => Number(x) || 0);
   const pb = String(b || "").replace(/^v/i, "").split(".").map((x) => Number(x) || 0);
@@ -6927,7 +7012,7 @@ function validatePackageRoot(extDir, currentVersion) {
   }
   let pkgVer = "";
   try {
-    pkgVer = String(JSON.parse(readFileSync7(path8.join(pkgRoot, "package.json"), "utf8")).version || "");
+    pkgVer = String(JSON.parse(readFileSync8(path9.join(pkgRoot, "package.json"), "utf8")).version || "");
   } catch {
   }
   if (!pkgVer) {
@@ -6937,7 +7022,7 @@ function validatePackageRoot(extDir, currentVersion) {
     return { ok: false, error: "\u5BFC\u5165\u7684\u5305\u7248\u672C(v" + pkgVer + ")\u6BD4\u5F53\u524D\u7248\u672C(v" + String(currentVersion || "?") + ")\u65E7,\u5DF2\u4E2D\u6B62;\u5982\u9700\u56DE\u9000\u8BF7\u5148\u5378\u8F7D\u518D\u624B\u52A8\u5B89\u88C5\u65E7\u7248" };
   }
   for (const f of ["lib/index.js", "lib/client.js", "browserctl.py", "cordis.patch.yml"]) {
-    if (!existsSync6(path8.join(pkgRoot, f))) {
+    if (!existsSync6(path9.join(pkgRoot, f))) {
       return { ok: false, error: "\u5B89\u88C5\u5305\u7F3A\u5173\u952E\u6587\u4EF6 " + f + ",\u5DF2\u4E2D\u6B62" };
     }
   }
@@ -7026,13 +7111,13 @@ function isRuntimeArtifact(basename) {
 function findPackageRoot(dir, depth) {
   if (depth > 3) return null;
   try {
-    if (existsSync6(path8.join(dir, "package.json")) && existsSync6(path8.join(dir, "browserctl.py"))) return dir;
+    if (existsSync6(path9.join(dir, "package.json")) && existsSync6(path9.join(dir, "browserctl.py"))) return dir;
   } catch {
   }
   try {
     for (const e of readdirSync2(dir, { withFileTypes: true })) {
       if (!e.isDirectory()) continue;
-      const found = findPackageRoot(path8.join(dir, e.name), depth + 1);
+      const found = findPackageRoot(path9.join(dir, e.name), depth + 1);
       if (found) return found;
     }
   } catch {
@@ -7082,8 +7167,8 @@ async function copyTreeInto(srcDir, dstDir, result) {
     return;
   }
   for (const entry of entries) {
-    const s = path8.join(srcDir, entry.name);
-    const d = path8.join(dstDir, entry.name);
+    const s = path9.join(srcDir, entry.name);
+    const d = path9.join(dstDir, entry.name);
     if (entry.isDirectory()) {
       if (/^__pycache__$/i.test(entry.name)) continue;
       try {
@@ -7191,7 +7276,7 @@ var config = async (req, res, url) => {
   }
   const sec = readSecrets();
   const canElevate = process.platform === "win32";
-  const canFixAv = canElevate && existsSync7(path9.join(ROOT || "", "fix-antivirus.ps1"));
+  const canFixAv = canElevate && existsSync7(path10.join(ROOT || "", "fix-antivirus.ps1"));
   if (sec.server_mode === "selfhost") {
     sendJson(res, 200, {
       mode: "selfhost",
@@ -7289,11 +7374,11 @@ var updateApply = async (req, res, url) => {
   }
   let gitRoot = null;
   for (let d = updForm.dir, i = 0; d && i < 8; i++) {
-    if (existsSync7(path9.join(d, ".git"))) {
+    if (existsSync7(path10.join(d, ".git"))) {
       gitRoot = d;
       break;
     }
-    const parent = path9.dirname(d);
+    const parent = path10.dirname(d);
     if (parent === d) break;
     d = parent;
   }
@@ -7332,9 +7417,9 @@ var updateApply = async (req, res, url) => {
     await runBrowserctlAsync(["stop"], 3e4);
     await new Promise((r) => setTimeout(r, 1500));
     applyProgress.phase = "downloading";
-    const tmpDir = path9.join(os2.tmpdir(), "dshremote-update-" + Date.now());
+    const tmpDir = path10.join(os2.tmpdir(), "dshremote-update-" + Date.now());
     mkdirSync2(tmpDir, { recursive: true });
-    const zipPath = path9.join(tmpDir, "update.zip");
+    const zipPath = path10.join(tmpDir, "update.zip");
     let buf = null;
     try {
       const ctrl = new AbortController();
@@ -7373,9 +7458,9 @@ var updateApply = async (req, res, url) => {
       fail(500, { ok: false, error: PY_NOT_FOUND });
       return;
     }
-    const extDir = path9.join(tmpDir, "pkg");
+    const extDir = path10.join(tmpDir, "pkg");
     mkdirSync2(extDir, { recursive: true });
-    const scriptPath = path9.join(tmpDir, "_extract.py");
+    const scriptPath = path10.join(tmpDir, "_extract.py");
     writeFileSync2(scriptPath, EXTRACT_PY, "utf8");
     const xr = await runProcessAsync(py.cmd, [...py.pre, scriptPath, zipPath, extDir], 6e4);
     if (xr.status !== 0 || xr.out.indexOf("EXTRACTED") === -1) {
@@ -7389,7 +7474,7 @@ var updateApply = async (req, res, url) => {
     }
     let pkgVer = "";
     try {
-      pkgVer = String(JSON.parse(readFileSync8(path9.join(pkgRoot, "package.json"), "utf8")).version || "");
+      pkgVer = String(JSON.parse(readFileSync9(path10.join(pkgRoot, "package.json"), "utf8")).version || "");
     } catch {
     }
     if (pkgVer !== rel.latest) {
@@ -7397,7 +7482,7 @@ var updateApply = async (req, res, url) => {
       return;
     }
     for (const f of ["lib/index.js", "lib/client.js", "browserctl.py", "cordis.patch.yml"]) {
-      if (!existsSync7(path9.join(pkgRoot, f))) {
+      if (!existsSync7(path10.join(pkgRoot, f))) {
         fail(422, { ok: false, error: "\u5B89\u88C5\u5305\u7F3A\u5173\u952E\u6587\u4EF6 " + f + ",\u5DF2\u4E2D\u6B62" });
         return;
       }
@@ -7459,11 +7544,11 @@ var updateImport = async (req, res, url) => {
   const impForm = detectInstallForm();
   let gitRoot = null;
   for (let d = impForm.dir, i = 0; d && i < 8; i++) {
-    if (existsSync7(path9.join(d, ".git"))) {
+    if (existsSync7(path10.join(d, ".git"))) {
       gitRoot = d;
       break;
     }
-    const parent = path9.dirname(d);
+    const parent = path10.dirname(d);
     if (parent === d) break;
     d = parent;
   }
@@ -7504,19 +7589,19 @@ var updateImport = async (req, res, url) => {
     sendJson(res, code, obj);
   };
   try {
-    const tmpDir = path9.join(os2.tmpdir(), "dshremote-import-" + Date.now());
+    const tmpDir = path10.join(os2.tmpdir(), "dshremote-import-" + Date.now());
     mkdirSync2(tmpDir, { recursive: true });
     applyProgress = { phase: "validating", pct: 20, done: 0, total: buf.length, error: "", at: Date.now() };
-    const zipPath = path9.join(tmpDir, "import.zip");
+    const zipPath = path10.join(tmpDir, "import.zip");
     writeFileSync2(zipPath, buf);
     const py = resolvePython();
     if (py.missing) {
       fail(500, { ok: false, error: PY_NOT_FOUND });
       return;
     }
-    const extDir = path9.join(tmpDir, "pkg");
+    const extDir = path10.join(tmpDir, "pkg");
     mkdirSync2(extDir, { recursive: true });
-    const scriptPath = path9.join(tmpDir, "_extract.py");
+    const scriptPath = path10.join(tmpDir, "_extract.py");
     writeFileSync2(scriptPath, EXTRACT_PY, "utf8");
     applyProgress.pct = 40;
     const xr = await runProcessAsync(py.cmd, [...py.pre, scriptPath, zipPath, extDir], 6e4);
@@ -7582,7 +7667,7 @@ var ticketExportDiag = async (req, res, url) => {
   if (dirParam) {
     let resolved = "";
     try {
-      resolved = path9.resolve(dirParam);
+      resolved = path10.resolve(dirParam);
     } catch (e) {
       resolved = "";
     }
@@ -7628,7 +7713,7 @@ var ticketExportDiag = async (req, res, url) => {
   };
   const readJsonFile = (file) => {
     try {
-      const v = JSON.parse(readFileSync8(file, "utf8"));
+      const v = JSON.parse(readFileSync9(file, "utf8"));
       return v;
     } catch {
       return null;
@@ -7750,7 +7835,7 @@ var ticketExportDiag = async (req, res, url) => {
   } catch {
   }
   try {
-    const nt = readJsonFile(path9.join(CORE_DIR, "browserctl_notifications.json"));
+    const nt = readJsonFile(path10.join(CORE_DIR, "browserctl_notifications.json"));
     const rows = Array.isArray(nt) ? nt.filter((x) => x && typeof x === "object") : [];
     if (rows.length) {
       parts.push("---- \u63A8\u9001\u901A\u77E5\u5386\u53F2\uFF08\u5171 " + rows.length + " \u6761\uFF0C\u5217\u6700\u8FD1 3 \u6761\uFF09----");
@@ -7775,10 +7860,10 @@ var ticketExportDiag = async (req, res, url) => {
   const baseName = "DSH\u8BCA\u65AD\u65E5\u5FD7-" + y + mo + dd + "-" + hh + mi + ss + ".txt";
   let name2 = baseName;
   for (let i = 2; i <= 9; i++) {
-    if (!existsSync7(path9.join(targetDir, name2))) break;
+    if (!existsSync7(path10.join(targetDir, name2))) break;
     name2 = baseName.replace(/\.txt$/, "-" + i + ".txt");
   }
-  const full = path9.join(targetDir, name2);
+  const full = path10.join(targetDir, name2);
   const fileContent = "\uFEFF" + content;
   try {
     writeFileSync2(full, fileContent, "utf8");
@@ -7806,7 +7891,7 @@ var ticketReveal = async (req, res, url) => {
   const p = String(url.searchParams.get("path") || "").trim();
   let resolved = "";
   try {
-    resolved = p ? path9.resolve(p) : "";
+    resolved = p ? path10.resolve(p) : "";
   } catch {
     resolved = "";
   }
@@ -7833,6 +7918,7 @@ var ROUTES5 = {
   "/browserctl/api/update-apply": updateApply,
   "/browserctl/api/update-apply/status": updateApplyStatus,
   "/browserctl/api/update-import": updateImport,
+  "/browserctl/api/hot-reload": hotReload,
   "/browserctl/api/ticket/export-diag": ticketExportDiag,
   "/browserctl/api/ticket/reveal": ticketReveal
 };
@@ -7993,6 +8079,7 @@ function startTunnelSelfHeal() {
 var inject = ["webServer"];
 function apply(ctx, config2 = {}) {
   rememberWebServer(ctx.webServer);
+  rememberHostContext(ctx);
   ctx.effect(() => ctx.webServer.register({
     kind: "prefix",
     path: "/browserctl/api",
@@ -8131,7 +8218,7 @@ function apply(ctx, config2 = {}) {
   }, "dshremote: tunnel self-heal");
   if (process.platform === "win32") {
     ctx.effect(() => {
-      const script = path10.join(CORE_DIR, "win_push.py");
+      const script = path11.join(CORE_DIR, "win_push.py");
       if (!existsSync8(script)) return void 0;
       const py = resolvePython();
       if (py.missing) {
@@ -8218,11 +8305,11 @@ function apply(ctx, config2 = {}) {
           "if alive:",
           "    sys.exit(0)",
           "subprocess.Popen([sys.executable, " + JSON.stringify(String(SCRIPT_PATH)) + ', "stop"],',
-          "    cwd=" + JSON.stringify(String(path10.dirname(SCRIPT_PATH))) + ",",
+          "    cwd=" + JSON.stringify(String(path11.dirname(SCRIPT_PATH))) + ",",
           '    creationflags=(0x00000008 | 0x00000200 | 0x01000000 | 0x08000000) if os.name == "nt" else 0)'
         ].join("\n");
         const stopper = spawn7(py.cmd, [...py.pre, "-c", guard], {
-          cwd: path10.dirname(SCRIPT_PATH),
+          cwd: path11.dirname(SCRIPT_PATH),
           stdio: "ignore",
           detached: true,
           windowsHide: true,

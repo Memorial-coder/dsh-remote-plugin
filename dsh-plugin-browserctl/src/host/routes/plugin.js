@@ -30,6 +30,7 @@ import { PY_NOT_FOUND, resolvePython } from '../elevate.js'
 import { apiAuthorized, csrfBlocked, readRawBody, sendJson } from '../auth.js'
 import { TICKET_DIAG_LOG_SPECS, diagRedact, exportDir, tailLogText } from '../gate-readers.js'
 import { hostVersionLines, readHostVersions } from '../hostver.js'
+import { hotReload } from '../hotreload.js'
 import {
   cmpVersion,
   copyTreeInto,
@@ -787,6 +788,7 @@ export const ROUTES = {
   '/browserctl/api/update-apply': updateApply,
   '/browserctl/api/update-apply/status': updateApplyStatus,
   '/browserctl/api/update-import': updateImport,
+  '/browserctl/api/hot-reload': hotReload,
   '/browserctl/api/ticket/export-diag': ticketExportDiag,
   '/browserctl/api/ticket/reveal': ticketReveal,
 }

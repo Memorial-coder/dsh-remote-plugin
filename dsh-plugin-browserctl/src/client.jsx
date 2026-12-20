@@ -16,10 +16,17 @@ import { Button } from './client/ui.jsx'
 import { BrowserCtlOverlay } from './client/overlay.jsx'
 import { installSwipeSidebars } from './client/swipe-sidebars.js'
 import { LocalPreviewTab } from './client/local-preview-tab.jsx'
+import { installPathPrefixAdapter } from './client/path-prefix.js'
 // 面板文案统一走 locale/{zh,en}.json 的 panel 段（不再内联在本文件）：
 // 这两份 JSON 由 esbuild 构建期内联进 lib/client.js，运行时无额外请求。
 import LOCALE_ZH from '../locale/zh.json'
 import LOCALE_EN from '../locale/en.json'
+
+
+// 通用路径前缀适配器(2026-12-20):面板经反向代理(/p/<port>/、/dsh-remote/p/<uid>/)打开时,
+// 第三方插件写死的根绝对 iframe src 会被重写进当前前缀,避免落到边缘网关兜底页。
+// 根路径直开时内部自动禁用(零行为变化)。详见 client/path-prefix.js。
+installPathPrefixAdapter()
 
 function BrowserCtlButton({ wide, useStore, actions, t }) {
   const open = useStore(state => state.open)

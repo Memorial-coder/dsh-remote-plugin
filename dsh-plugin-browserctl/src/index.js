@@ -29,6 +29,7 @@ import { apiAuthorized, csrfBlocked, sendJson } from './host/auth.js'
 import { ROUTES } from './host/routes/index.js'
 import { rememberWebServer } from './host/dsh-identity.js'
 import { startTunnelSelfHeal } from './host/selfheal.js'
+import { rememberHostContext } from './host/hotreload.js'
 
 export const inject = ['webServer']
 
@@ -38,6 +39,8 @@ export function apply(ctx, config = {}) {
   // browserctl.py spawn 路径统一继承,闸机据此只服务本 app,绝不回退全局扫描
   // 把手机带到别的 DSH(见 host/dsh-identity.js 与 browserctl.py probe 分块)。
   rememberWebServer(ctx.webServer)
+  // 「立即热重载」(2026-12-19)用 ctx 调 hmr 服务;热重载重组后新实例会重新绑定
+  rememberHostContext(ctx)
   // 照抄官方 open-in-app 插件的注册方式:直接 ctx.webServer.register(ctx.effect 包裹)。
   // 之前用 ctx.inject(['webServer'], ...) 的回调从未被调用,路由一直没注册上。
   ctx.effect(() => ctx.webServer.register({

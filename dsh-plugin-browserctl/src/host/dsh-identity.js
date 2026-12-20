@@ -41,13 +41,29 @@ function tryPatch() {
     if (origin) patch.BC_DSH_ORIGIN = origin
   } catch { /* listen 未就绪:getOrigin 抛错,留到下次 spawn 再试 */ }
   try {
+    // 2026-12-19 独立版实测:DSH_PROFILE_DIR 只注入**模型 shell 工具**的执行环境
+    // (dsh-shell-env collect() 按次拼装),**不是宿主进程自身的 env**——直接读
+    // process.env 在 Desktop 上恒为空,插件就永远拿不到 BC_DSH_CRED,闸机回退
+    // 旧默认 ~/.dsh,多 DSH 机器上必然铸错 app 的 Cookie(kb/34 双雷的第 2 层)。
+    // 改从 profileContext 事实链推导:DSH_PROFILE_DIR 本身 = <home>/profiles/<name>,
+    // 上两级 = 数据根;home 有官方 env(DSH_HOME)兜底,再退 ~/.dsh。
     const profileDir = String(process.env.DSH_PROFILE_DIR || '')
+    let dataRoot = ''
     if (profileDir) {
-      // <dataRoot>/profiles/<name> → <dataRoot>/.credentials.yaml。
-      // 两种安装布局实测一致(原版 ~/.dsh-harness、NEXT ~/.dsh);basename 以「.」
-      // 开头做一层防呆(数据目录是隐藏目录约定),不满足就不注入。
-      const dataRoot = path.resolve(profileDir, '..', '..')
+      dataRoot = path.resolve(profileDir, '..', '..')
+    } else {
+      // 只有 DSH_HOME(独立版实测宿主进程 env 里有它):凭据恒在**数据根**
+      // <home>/.credentials.yaml——上面 DSH_PROFILE_DIR 分支的 ../.. 落点也是它,
+      // 所以这里必须直接用 home 本身,绝不能再拼 profiles/<name>(那是 profile 目录,
+      // 不是数据根;且 basename 防呆会把它挡掉)。custom profile 名不影响落点。
+      const home = String(process.env.DSH_HOME || '').trim()
+      if (home) {
+        dataRoot = path.resolve(home)
+      }
+    }
+    if (dataRoot) {
       const cred = path.join(dataRoot, '.credentials.yaml')
+      // basename 以「.」开头做一层防呆(数据目录是隐藏目录约定),不满足就不注入。
       if (path.basename(dataRoot).startsWith('.') && existsSync(cred)) {
         patch.BC_DSH_CRED = cred
       }

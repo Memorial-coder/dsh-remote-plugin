@@ -2126,7 +2126,7 @@ var NS = "browserctl";
 var IS_TEST = /-test$/.test(NS);
 var PANEL_EVT = "bc:panel:" + NS;
 var STYLE_ID = NS + "/styles";
-var VERSION = true ? "1.1.25" : "dev";
+var VERSION = true ? "1.1.26" : "dev";
 var ABOUT_LINKS = {
   website: "https://remote.ymzcc.com/dsh-remote/",
   github: "https://github.com/Memorial-coder/dsh-remote-plugin",
@@ -7924,6 +7924,36 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   const [guideHidden, setGuideHidden] = (0, import_react21.useState)(false);
   const [hasPaired, setHasPaired] = (0, import_react21.useState)(true);
   const [pairedKnown, setPairedKnown] = (0, import_react21.useState)(false);
+  const [hotReloading, setHotReloading] = (0, import_react21.useState)(false);
+  const [hotReloadMsg, setHotReloadMsg] = (0, import_react21.useState)("");
+  const hotReloadNow = async () => {
+    if (hotReloading) return;
+    setHotReloading(true);
+    setHotReloadMsg("");
+    try {
+      const r = await fetch(API_P + "/browserctl/api/hot-reload", { method: "POST", cache: "no-store" });
+      if (r.status === 404) {
+        setHotReloadMsg(t("hotReloadFail404"));
+        setHotReloading(false);
+        return;
+      }
+      const j = await r.json().catch(() => ({}));
+      if (j && j.ok) {
+        setTimeout(() => {
+          try {
+            location.reload();
+          } catch (_) {
+          }
+        }, 3e3);
+        return;
+      }
+      setHotReloadMsg(j && j.error || t("hotReloadFail"));
+      setHotReloading(false);
+    } catch (e) {
+      setHotReloadMsg(t("hotReloadFail") + " " + String(e && e.message || e));
+      setHotReloading(false);
+    }
+  };
   const guideVisible = !guideHidden && pairedKnown && !hasPaired && !(cfgMode === "official" && !acctMe);
   const pluginUpdPrompt = !!(pluginUpdatePending && open && !IS_TEST && (!updateInfo || updPromptClosed !== String(updateInfo.latest)));
   const pluginUpdNotes = (updateInfo && Array.isArray(updateInfo.notes) ? updateInfo.notes : []).slice(0, 3);
@@ -8418,10 +8448,16 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
         /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { style: { margin: "0 0 8px", fontSize: 15, fontWeight: 600 }, children: t("restartGateTitle") }),
         /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { style: { margin: "0 0 6px", fontSize: 12.5, lineHeight: "19px", color: "var(--dsw-alias-label-secondary,#a0a4ad)" }, children: t("restartGateBody").replace("{cv}", VERSION).replace("{hv}", hv) }),
         /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { style: { margin: "0 0 16px", fontSize: 11, color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("restartGateHint") }),
-        /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { style: { display: "flex", gap: 8, justifyContent: "center", alignItems: "center" }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, justifyContent: "center", alignItems: "center" }, children: [
           /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "ghost", size: "sm", onClick: () => actions.close(), children: t("restartGateLater") }),
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "primary", size: "sm", onClick: () => setReloadToken((x) => x + 1), children: t("restartGateRecheck") })
-        ] })
+          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "ghost", size: "sm", onClick: () => setReloadToken((x) => x + 1), children: t("restartGateRecheck") }),
+          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "primary", size: "sm", disabled: hotReloading, onClick: hotReloadNow, children: hotReloading ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+            " ",
+            t("hotReloadDoing")
+          ] }) : t("hotReloadBtn") })
+        ] }),
+        hotReloadMsg && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { style: { margin: "10px 0 0", fontSize: 11, lineHeight: "17px", color: "var(--dsw-alias-status-danger,#e5484d)" }, children: hotReloadMsg })
       ] }) })
     ] });
   }
@@ -9158,6 +9194,154 @@ function LocalPreviewTab({ useTabInfo }) {
   ) });
 }
 
+// src/client/path-prefix.js
+var PANEL_PREFIX_RE = /^\/(?:p\/\d+|dsh-remote\/p\/[a-z0-9]{8,32})\/?/i;
+var installed = false;
+var prefix = "";
+function panelPrefix() {
+  try {
+    const m = PANEL_PREFIX_RE.exec(location.pathname);
+    if (!m) return "";
+    return m[0].endsWith("/") ? m[0] : m[0] + "/";
+  } catch {
+    return "";
+  }
+}
+function rewritePanelUrl(value) {
+  if (!prefix || typeof value !== "string") return value;
+  if (!value.startsWith("/") || value.startsWith("//")) return value;
+  if (value.startsWith(prefix)) return value;
+  if (value.startsWith("/dsh-remote/")) return value;
+  return prefix + value.slice(1);
+}
+function rewriteRequestInput(input) {
+  if (!prefix) return input;
+  if (typeof input === "string") return rewritePanelUrl(input);
+  if (typeof URL !== "undefined" && input instanceof URL) {
+    if (input.origin !== location.origin) return input;
+    const next = rewritePanelUrl(input.pathname);
+    if (next === input.pathname) return input;
+    try {
+      const u = new URL(input.href);
+      u.pathname = next;
+      return u;
+    } catch {
+      return input;
+    }
+  }
+  if (typeof Request !== "undefined" && input instanceof Request) {
+    try {
+      const u = new URL(input.url);
+      if (u.origin !== location.origin) return input;
+      const next = rewritePanelUrl(u.pathname);
+      if (next === u.pathname) return input;
+      u.pathname = next;
+      return new Request(u.href, input);
+    } catch {
+      return input;
+    }
+  }
+  return input;
+}
+function installPathPrefixAdapter() {
+  if (typeof window === "undefined") return false;
+  if (installed) return prefix !== "";
+  installed = true;
+  prefix = panelPrefix();
+  if (!prefix) return false;
+  try {
+    const proto = window.HTMLIFrameElement && HTMLIFrameElement.prototype;
+    if (proto) {
+      const desc = Object.getOwnPropertyDescriptor(proto, "src");
+      if (desc && typeof desc.set === "function" && !desc.set.__bcPathPrefix) {
+        const setter = desc.set;
+        const wrapped = function(value) {
+          return setter.call(this, rewritePanelUrl(value));
+        };
+        wrapped.__bcPathPrefix = true;
+        Object.defineProperty(proto, "src", { ...desc, set: wrapped });
+      }
+      const origSetAttribute = proto.setAttribute;
+      if (typeof origSetAttribute === "function" && !origSetAttribute.__bcPathPrefix) {
+        const wrappedAttr = function(name, value) {
+          const n = String(name || "").toLowerCase();
+          if (n === "src") value = rewritePanelUrl(value);
+          return origSetAttribute.call(this, name, value);
+        };
+        wrappedAttr.__bcPathPrefix = true;
+        proto.setAttribute = wrappedAttr;
+      }
+    }
+    if (typeof window.fetch === "function" && !window.fetch.__bcPathPrefix) {
+      const origFetch = window.fetch;
+      const wrappedFetch = function(input, init) {
+        return origFetch.call(this, rewriteRequestInput(input), init);
+      };
+      wrappedFetch.__bcPathPrefix = true;
+      window.fetch = wrappedFetch;
+    }
+    if (window.XMLHttpRequest && XMLHttpRequest.prototype.open && !XMLHttpRequest.prototype.open.__bcPathPrefix) {
+      const origOpen = XMLHttpRequest.prototype.open;
+      const wrappedOpen = function(method, url, ...rest) {
+        return origOpen.call(this, method, rewritePanelUrl(String(url)), ...rest);
+      };
+      wrappedOpen.__bcPathPrefix = true;
+      XMLHttpRequest.prototype.open = wrappedOpen;
+    }
+    if (window.EventSource && !window.EventSource.__bcPathPrefix) {
+      const OrigES = window.EventSource;
+      const WrappedES = function(url, cfg) {
+        return new OrigES(rewritePanelUrl(String(url)), cfg);
+      };
+      WrappedES.prototype = OrigES.prototype;
+      WrappedES.__bcPathPrefix = true;
+      WrappedES.CONNECTING = 0;
+      WrappedES.OPEN = 1;
+      WrappedES.CLOSED = 2;
+      window.EventSource = WrappedES;
+    }
+    if (window.WebSocket && !window.WebSocket.__bcPathPrefix) {
+      const OrigWS = window.WebSocket;
+      const WrappedWS = function(url, protocols) {
+        const u = typeof url === "string" ? rewritePanelUrl(url) : url;
+        return protocols === void 0 ? new OrigWS(u) : new OrigWS(u, protocols);
+      };
+      WrappedWS.prototype = OrigWS.prototype;
+      WrappedWS.__bcPathPrefix = true;
+      WrappedWS.CONNECTING = 0;
+      WrappedWS.OPEN = 1;
+      WrappedWS.CLOSING = 2;
+      WrappedWS.CLOSED = 3;
+      window.WebSocket = WrappedWS;
+    }
+    if (typeof navigator !== "undefined" && navigator.sendBeacon && !navigator.sendBeacon.__bcPathPrefix) {
+      const origBeacon = navigator.sendBeacon.bind(navigator);
+      const wrappedBeacon = function(url, data) {
+        return origBeacon(rewritePanelUrl(String(url)), data);
+      };
+      wrappedBeacon.__bcPathPrefix = true;
+      navigator.sendBeacon = wrappedBeacon;
+    }
+    const sweep = () => {
+      try {
+        document.querySelectorAll('iframe[src^="/"]').forEach((f) => {
+          const raw = f.getAttribute("src");
+          const next = rewritePanelUrl(raw);
+          if (next !== raw) f.setAttribute("src", next);
+        });
+      } catch {
+      }
+    };
+    sweep();
+    if (document.readyState !== "complete") {
+      document.addEventListener("DOMContentLoaded", sweep, { once: true });
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 // locale/zh.json
 var zh_default = {
   meta: {
@@ -9612,6 +9796,10 @@ var zh_default = {
     updateRecheck: "\u91CD\u65B0\u68C0\u67E5",
     updateRecheckTip: "\u91CD\u65B0\u5411\u5B98\u65B9\u66F4\u65B0\u6E90\u67E5\u8BE2\u6700\u65B0\u7248\u672C\uFF08\u6570\u636E\u6E90\uFF1AGitHub Release\uFF0C\u5B98\u7F51\u670D\u52A1\u5668\u6BCF\u5C0F\u65F6\u540C\u6B65\uFF0C\u56FD\u5185\u76F4\u8FDE\uFF09",
     updateUpToDate: "\u5DF2\u662F\u6700\u65B0\u7248\u672C",
+    hotReloadBtn: "\u7ACB\u5373\u70ED\u91CD\u8F7D",
+    hotReloadDoing: "\u6B63\u5728\u70ED\u91CD\u8F7D\u2026",
+    hotReloadFail: "\u70ED\u91CD\u8F7D\u5931\u8D25\uFF0C\u53EF\u91CD\u8BD5\u6216\u91CD\u542F DSH \u5B8C\u6210\u66F4\u65B0",
+    hotReloadFail404: "\u672C\u673A\u8FD0\u884C\u7684\u65E7\u7248\u672C\u8FD8\u4E0D\u652F\u6301\u70ED\u91CD\u8F7D\uFF0C\u8BF7\u91CD\u542F DSH \u5B8C\u6210\u672C\u6B21\u66F4\u65B0\uFF1B\u4E4B\u540E\u7684\u66F4\u65B0\u5C31\u53EF\u4EE5\u7528\u70ED\u91CD\u8F7D\u4E86",
     wpTitle: "\u7F51\u9875\u4E00\u952E\u914D\u5BF9",
     wpLoading: "\u8BFB\u53D6\u4E2D\u2026",
     wpOn: "\u5DF2\u5F00\u542F",
@@ -10097,6 +10285,10 @@ var en_default = {
     updateRecheck: "Check again",
     updateRecheckTip: "Query the official update source again (GitHub Release, mirrored hourly by the website server)",
     updateUpToDate: "You are up to date",
+    hotReloadBtn: "Hot reload now",
+    hotReloadDoing: "Hot reloading\u2026",
+    hotReloadFail: "Hot reload failed; retry or restart DSH to finish updating",
+    hotReloadFail404: "The previously installed version does not support hot reload yet; restart DSH to finish this update. Future updates can hot-reload",
     wpTitle: "Web pairing",
     wpLoading: "Loading\u2026",
     wpOn: "On",
@@ -10130,6 +10322,7 @@ var en_default = {
 
 // src/client.jsx
 var import_jsx_runtime23 = require("react/jsx-runtime");
+installPathPrefixAdapter();
 function BrowserCtlButton({ wide, useStore, actions, t }) {
   const open = useStore((state) => state.open);
   (0, import_react23.useEffect)(() => {
