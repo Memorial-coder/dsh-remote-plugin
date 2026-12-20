@@ -277,7 +277,7 @@ function runProcessAsync(cmd, args, timeoutMs) {
 //   - 运行态文件(isRuntimeArtifact)一律跳过,绝不覆盖;
 //   - 每个文件先写 <目标>.updating 再原子改名,避免被并发请求读到半截;
 //   - 被占用文件重试 3 次(每次隔 500ms),仍失败记入 errors(不中断其余文件)。
-async function copyTreeInto(srcDir, dstDir, result) {
+async function copyTreeInto(srcDir, dstDir, result, skipNames = null) {
   let entries = []
   try {
     entries = readdirSync(srcDir, { withFileTypes: true })
@@ -291,9 +291,16 @@ async function copyTreeInto(srcDir, dstDir, result) {
     if (entry.isDirectory()) {
       if (/^__pycache__$/i.test(entry.name)) continue
       try { mkdirSync(d, { recursive: true }) } catch (e) { result.errors.push({ file: d, error: String((e && e.message) || e) }); continue }
-      await copyTreeInto(s, d, result)
+      await copyTreeInto(s, d, result, skipNames)
     } else if (entry.isFile()) {
       if (isRuntimeArtifact(entry.name)) { result.skipped.push(entry.name); continue }
+      // 2026-12-20:调用方已确认「新旧内容相同」的文件直接跳过。最主要的是
+      // frpc.exe:运行中的 frpc.exe 在 Windows 上被锁,旧流程为此把整条隧道
+      // 停掉;现在内容没变就不碰它,frpc 可以一直服务。
+      if (skipNames && skipNames.has(entry.name)) {
+        ;(result.unchanged || (result.unchanged = [])).push(entry.name)
+        continue
+      }
       let ok = false
       let lastErr = ''
       for (let attempt = 0; attempt < 3 && !ok; attempt++) {

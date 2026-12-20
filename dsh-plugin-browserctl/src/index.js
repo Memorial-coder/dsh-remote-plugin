@@ -17,12 +17,13 @@ import {
   GATE_WRITE_PATHS,
   OFFICIAL_API_BASE,
   SCRIPT_PATH,
+  STATE_PATH,
   VERSION,
   adminHeaders,
 } from './host/const.js'
 import { versionsPayload } from './host/hostver.js'
 import { tunnelState } from './host/tunnel-state.js'
-import { readSecrets, readState } from './host/state-io.js'
+import { pidAlive, readSecrets, readState, writeStateFields } from './host/state-io.js'
 import { buildTunnel, gatePort } from './host/tunnel.js'
 import { resolvePython } from './host/elevate.js'
 import { apiAuthorized, csrfBlocked, sendJson } from './host/auth.js'
@@ -34,6 +35,27 @@ import { rememberHostContext } from './host/hotreload.js'
 export const inject = ['webServer']
 
 export function apply(ctx, config = {}) {
+  // 2026-12-20(A2):DSH 真正重启时保留隧道。旧实例的 exit guard 会等 30s,
+  // 新实例 apply 立刻写 dsh_host_pid;guard 看到新 pid 就不执行 browserctl.py stop,
+  // frpc/fwd 原地存活,新实例只重启 fwd 让它重新探测新的 DSH 端口——不再等 frps
+  // 释放旧 KCP(约 33s)。热重载时 pid 不变,不会触发 gate-restart。
+  let prevHostPid = 0
+  let prevFwdPid = 0
+  try {
+    const prev = readState()
+    prevHostPid = Number(prev.dsh_host_pid) || 0
+    prevFwdPid = Number(prev.fwd_pid) || 0
+  } catch {}
+  try { writeStateFields({ dsh_host_pid: process.pid }) } catch {}
+  if (prevHostPid && prevHostPid !== process.pid && prevFwdPid && pidAlive(prevFwdPid)) {
+    setTimeout(() => {
+      try {
+        fetch('http://127.0.0.1:' + gatePort() + '/browserctl-gate/gate-restart', {
+          method: 'POST', headers: adminHeaders(), signal: AbortSignal.timeout(4000),
+        }).catch(() => {})
+      } catch {}
+    }, 1500)
+  }
   // 多 DSH 感知(2026-12-19):记住 webServer 并把「本 app 身份」(BC_DSH_PORT /
   // BC_DSH_ORIGIN / BC_DSH_CRED / BC_DSH_HOST_PID)种进 process.env——所有
   // browserctl.py spawn 路径统一继承,闸机据此只服务本 app,绝不回退全局扫描
@@ -289,9 +311,10 @@ export function apply(ctx, config = {}) {
         const py = resolvePython()
         if (py.missing) return
         const guard = [
-          'import os, subprocess, sys, time',
+          'import json, os, subprocess, sys, time',
           'pid = ' + Number(process.pid),
-          'time.sleep(12)',
+          'state_path = ' + JSON.stringify(String(STATE_PATH)),
+          'time.sleep(30)',
           'alive = False',
           'try:',
           '    if os.name == "nt":',
@@ -302,6 +325,13 @@ export function apply(ctx, config = {}) {
           '        alive = True',
           'except Exception:',
           '    alive = True   # 判别不了 → 宁可漏停,绝不误杀',
+          'try:',
+          '    with open(state_path, encoding="utf-8") as f:',
+          '        st = json.load(f)',
+          '    if int(st.get("dsh_host_pid") or 0) not in (0, pid):',
+          '        sys.exit(0)   # 新 DSH 实例已接管,保留隧道/frpc',
+          'except Exception:',
+          '    pass',
           'if alive:',
           '    sys.exit(0)',
           'subprocess.Popen([sys.executable, ' + JSON.stringify(String(SCRIPT_PATH)) + ', "stop"],',

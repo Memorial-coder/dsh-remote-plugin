@@ -17906,6 +17906,8 @@ def _gate_heartbeat_tick():
         # 只取整数秒上报，小数余数留到下一班；失败时 pending_acc 会还回累计器。
         pending_acc = int(_heartbeat_acc)
         _heartbeat_acc = max(0.0, _heartbeat_acc - pending_acc)
+        # 插件/宿主版本存档（插件 host 半 POST /<GATE_PFX>/versions 写入；没有则空 dict）
+        _cv = st.get("client_versions") if isinstance(st.get("client_versions"), dict) else {}
         # 即使 acc==0 也上报：既是保活，也让服务器 verifyGateSecret 自愈端口租约
         payload = json.dumps({
             "port": port,
@@ -17922,6 +17924,12 @@ def _gate_heartbeat_tick():
             # 网页「我的电脑」提前显示「未开启网页配对」,不必撞 403 才知道。
             # 老服务端忽略本字段。
             "webpairEnabled": bool(st.get("webpair_enabled")),
+            # 插件/宿主版本随心跳上报(2026-12-20 请求日志「版本」列):插件 host 半启动时
+            # POST /<GATE_PFX>/versions 写本地 state.client_versions,这里顺手带给服务端,
+            # 管理后台按用户记录 → 历史行/旧闸机的「插件版本」也有值可显示。
+            "clientVersions": {k: str(_cv.get(k))[:40] for k in
+                               ("plugin", "edition", "hostApp", "hostAppVersion", "dsh")
+                               if _cv.get(k)},
             "leaseV1": 1,
             "tunnelOk": bool(st.get("tunnel_ok")),
             "businessAt": _business_snapshot()[0],
@@ -18162,6 +18170,10 @@ def _reqlog_record(self, t0, is_ws=False):
         # 会话 UA 优先（登录时抓到的真实 WebView/浏览器 UA），未配对请求退回本请求头；
         # 200 字符与心跳 devices[].ua 同口径，超长 UA 截断不影响版本令牌（都在前半段）。
         _ua = str((info or {}).get("ua") or "") or (self.headers.get("User-Agent") or "")
+        # 插件版本（2026-12-20 请求日志「版本」列）：插件 host 半启动时 POST /<GATE_PFX>/versions
+        # 写进 state.client_versions（见 handler/push.py _gate_versions），这里逐行带上，
+        # 管理后台就能按条看到「当时这台机器跑的插件版本」；老插件没报过则为空，服务端退回版本档案。
+        _cv = st.get("client_versions") if isinstance(st.get("client_versions"), dict) else {}
         row = {
             "ts": int(time.time() * 1000),
             "dev": dev[:64],
@@ -18178,6 +18190,8 @@ def _reqlog_record(self, t0, is_ws=False):
             "ua": _ua[:200],
             # 本机闸机版本（逐行记录，避免服务端只能拿「该用户最近一次心跳」的版本兜底）
             "gateVer": GATE_VERSION_NAME[:20],
+            # 本机插件版本（state.client_versions.plugin，插件 host 半自报）
+            "pluginVer": str(_cv.get("plugin") or "")[:40],
         }
         with _reqlog_lock:
             _reqlog_buf.append(row)
@@ -18629,6 +18643,68 @@ def frpc_toml_path():
     return HERE / "browserctl_frpc.toml"
 
 
+def _frpc_admin_settings(state):
+    """frpc 本地管理 API 的端口/账号密码(用于 frpc stop 优雅停机)。
+
+    端口优先沿用 state.frpc_admin_port(同一份 frpc 的 admin server 必须稳定);
+    若旧 state 没有或端口已被别的程序占用,挑一个空闲端口写回 state。账号密码
+    同样字段级落 state,只让本机管理 API 使用,不出现在日志/页面。
+    """
+    port = int(state.get("frpc_admin_port") or 0)
+    pid = int(state.get("frpc_pid") or 0)
+    usable = 0 < port < 65536 and (not _port_open(port) or (pid and _pid_alive(pid) is True))
+    if not usable:
+        chosen = 0
+        for cand in range(FWD_PORT + 1000, FWD_PORT + 1020):
+            if cand > 65535:
+                break
+            if not _port_open(cand):
+                chosen = cand
+                break
+        if not chosen:
+            try:
+                s = socket.socket()
+                s.bind(("127.0.0.1", 0))
+                chosen = s.getsockname()[1]
+                s.close()
+            except Exception:
+                chosen = FWD_PORT + 1000
+        port = chosen
+    user = str(state.get("frpc_admin_user") or "browserctl")
+    password = str(state.get("frpc_admin_password") or "")
+    if not password:
+        password = _secrets.token_urlsafe(18)
+    try:
+        update_state(lambda s: {**s, "frpc_admin_port": int(port),
+                                "frpc_admin_user": user,
+                                "frpc_admin_password": password})
+    except Exception:
+        pass
+    return int(port), user, password
+
+
+def _frpc_graceful_stop(toml, pid, timeout=8):
+    """先让 frpc 自己 CloseProxy 再退出;frps 立即释放同名 proxy。
+
+    返回 True = frpc 已优雅退出;False = 没有 admin server / 停止失败,调用方
+    必须退回 taskkill /F(frps 就要等 KCP 心跳超时,故 action 之后仍保留 40s 兜底)。
+    """
+    try:
+        if not toml.exists() or not pid:
+            return False
+        r = _run_hidden([str(FRPC), "stop", "-c", str(toml), "--api-timeout", "5s"],
+                        capture_output=True, text=True, errors="replace", timeout=timeout)
+        if r.returncode != 0:
+            return False
+    except Exception:
+        return False
+    for _ in range(40):
+        if _pid_alive(pid) is False:
+            return True
+        time.sleep(0.15)
+    return False
+
+
 def _frpc_log_tail(offset=0, limit=262144):
     """读 frpc 日志(从 offset 起,最多 limit 字节)。
 
@@ -18941,6 +19017,9 @@ def ensure_tunnel(remote_port=REMOTE_PORT, wake_seq=None):
     # TOML 基本字符串只要求转义 反斜杠 和 引号;官方 token 是安全字符集,
     # 自建用户自填 token 若含 " 或 \,不转义会生成非法 toml(frpc 直接解析失败)。
     _toml_token = str(server_token).replace("\\", "\\\\").replace('"', '\\"')
+    _admin_port, _admin_user, _admin_password = _frpc_admin_settings(read_state())
+    _toml_admin_user = str(_admin_user).replace("\\", "\\\\").replace('"', '\\"')
+    _toml_admin_password = str(_admin_password).replace("\\", "\\\\").replace('"', '\\"')
     toml = frpc_toml_path()
     # 升级/端口自愈判据:旧配置里的 localPort 才是「当前 frpc 实际转发到哪」。
     # 必须在覆写配置前读出来,否则闸机换端口后旧 frpc 仍把公网流量送到旧端口
@@ -18960,6 +19039,12 @@ def ensure_tunnel(remote_port=REMOTE_PORT, wake_seq=None):
         'auth.method = "token"\n'
         'auth.token = "%s"\n'
         'user = "browserctl"\n'
+        # frpc 本地管理 API:frpc stop -c <toml> 用它向 frps 发 CloseProxy,
+        # 优雅停止时 frps 立即释放同名 proxy,不必等 KCP 心跳超时(约 30s)。
+        'webServer.addr = "127.0.0.1"\n'
+        'webServer.port = %d\n'
+        'webServer.user = "%s"\n'
+        'webServer.password = "%s"\n'
         # 默认 true:登录失败一次就直接退出,只能等看门狗隔十几秒重拉(日志里
         # "no additional retries will be attempted")。改成 false 让 frpc 自己退避重试,
         # 服务器偶发拒连时隧道能自愈,不会整条消失。
@@ -18989,6 +19074,7 @@ def ensure_tunnel(remote_port=REMOTE_PORT, wake_seq=None):
         'localIP = "127.0.0.1"\n'
         'localPort = %d\n'
         'remotePort = %d\n' % (server_host, server_port, _toml_token,
+                               int(_admin_port), _toml_admin_user, _toml_admin_password,
                                remote_port, FWD_PORT, remote_port),
         encoding="utf-8",
     )
@@ -20723,18 +20809,24 @@ def cmd_stop(force=False):
         st = read_state()
         leftovers = []
         pop_keys = []   # 只 pop 真正清掉的 pid 键;提权残留的键必须留在 state 里
-        frpc_killed = False
+        frpc_hard_killed = False
         for key in ("frpc_pid", "fwd_pid", "watchdog_pid"):
             pid = st.get(key)
             # kb/06 #58:只有「确认活着」才去杀;None(沙箱 tasklist 被拒)不杀也不清
             # 记录——误杀误清都会造成重复拉起,保留记录等有权限的环境再处理。
             _tri = _pid_alive(pid) if pid else False
             if pid and _tri is True:
+                graceful = False
                 if key == "frpc_pid":
-                    frpc_killed = True
-                _run_hidden(["taskkill", "/PID", str(pid), "/T", "/F"],
-                            capture_output=True, timeout=15)
-                if _pid_alive(pid) is True:
+                    graceful = _frpc_graceful_stop(frpc_toml_path(), pid)
+                    if graceful:
+                        print("已优雅停止 frpc(pid=%d)" % pid)
+                if not graceful:
+                    if key == "frpc_pid":
+                        frpc_hard_killed = True
+                    _run_hidden(["taskkill", "/PID", str(pid), "/T", "/F"],
+                                capture_output=True, timeout=15)
+                if not graceful and _pid_alive(pid) is True:
                     # 提权(UAC)/受保护进程:普通权限的 taskkill 杀不掉(2026-11-07 实测)。
                     # 保留 pid 记录并记入 elevated_leftovers 标记,让 cmd_start 下次启动时
                     # 自动用管理员权限(UAC)清掉 —— 否则残留闸机/看门狗/frpc 一直占端口,
@@ -20798,10 +20890,10 @@ def cmd_stop(force=False):
         try:
             # frpc_stopped_at 让下一次 ensure_tunnel 先等 frps 释放旧 KCP 连接
             # (约 30s),避免瞬间 stop→start 撞 "proxy already exists"。
-            _stopped_at = time.time() if frpc_killed else 0.0
+            _stopped_at = time.time() if frpc_hard_killed else 0.0
             update_state(lambda s: {**s, "tunnel_ok": False,
                                     "tunnel_error": "已手动停止,点「开始控制」重新建立隧道",
-                                    **({"frpc_stopped_at": _stopped_at} if _stopped_at else {})})
+                                    "frpc_stopped_at": _stopped_at})
         except Exception:
             pass
         # 停干净后释放 owner；只在记录属于「本目录」时才清（--force 跨副本清理时

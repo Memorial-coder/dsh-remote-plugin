@@ -4624,7 +4624,7 @@ function adminHeaders() {
   }
   return {};
 }
-var VERSION = true ? "1.1.29" : "dev";
+var VERSION = true ? "1.1.30" : "dev";
 var OFFICIAL_API_BASE = "https://remote.ymzcc.com/dsh-remote";
 var OAUTH_CLIENT_ID = "dsh-plugin-desktop";
 var PLUGIN_VERSION_API = OFFICIAL_API_BASE + "/api/plugin/version";
@@ -7268,7 +7268,7 @@ function runProcessAsync(cmd, args, timeoutMs) {
     });
   });
 }
-async function copyTreeInto(srcDir, dstDir, result) {
+async function copyTreeInto(srcDir, dstDir, result, skipNames = null) {
   let entries = [];
   try {
     entries = readdirSync2(srcDir, { withFileTypes: true });
@@ -7287,10 +7287,15 @@ async function copyTreeInto(srcDir, dstDir, result) {
         result.errors.push({ file: d, error: String(e && e.message || e) });
         continue;
       }
-      await copyTreeInto(s, d, result);
+      await copyTreeInto(s, d, result, skipNames);
     } else if (entry.isFile()) {
       if (isRuntimeArtifact(entry.name)) {
         result.skipped.push(entry.name);
+        continue;
+      }
+      if (skipNames && skipNames.has(entry.name)) {
+        ;
+        (result.unchanged || (result.unchanged = [])).push(entry.name);
         continue;
       }
       let ok = false;
@@ -7327,14 +7332,57 @@ function tunnelWasRunning() {
     return false;
   }
 }
-function restartTunnelAfterUpdate(wasRunning) {
-  if (!wasRunning) return { restarted: false, error: "" };
+function sameFile(a, b) {
   try {
-    const r = runBrowserctl(["start"]);
-    return { restarted: !!(r && r.started), error: String(r && r.error || "") };
+    const x = readFileSync9(a);
+    const y = readFileSync9(b);
+    return x.length === y.length && x.equals(y);
+  } catch {
+    return false;
+  }
+}
+function planUpdate(pkgRoot) {
+  return {
+    frpcChanged: !sameFile(path10.join(pkgRoot, "frpc.exe"), path10.join(PKG_ROOT, "frpc.exe")),
+    gateChanged: !sameFile(path10.join(pkgRoot, "browserctl.py"), path10.join(PKG_ROOT, "browserctl.py"))
+  };
+}
+async function restartGateOnly() {
+  try {
+    const r = await fetch("http://127.0.0.1:" + gatePort() + "/browserctl-gate/gate-restart", {
+      method: "POST",
+      headers: adminHeaders(),
+      signal: AbortSignal.timeout(4e3)
+    });
+    return { restarted: true, status: r.status, error: "" };
   } catch (e) {
     return { restarted: false, error: String(e && e.message || e) };
   }
+}
+async function applyUpdateAfterCopy({ wasRunning, frpcChanged, gateChanged }) {
+  if (frpcChanged) {
+    if (!wasRunning) return { action: "none", tunnelRestarting: false, gateRestarting: false };
+    try {
+      const r = runBrowserctl(["start"]);
+      return {
+        action: "tunnel",
+        tunnelRestarting: !!(r && r.started),
+        tunnelRestartError: String(r && r.error || "")
+      };
+    } catch (e) {
+      return { action: "tunnel", tunnelRestarting: false, tunnelRestartError: String(e && e.message || e) };
+    }
+  }
+  if (gateChanged && wasRunning) {
+    const g = await restartGateOnly();
+    return {
+      action: "gate",
+      tunnelRestarting: false,
+      gateRestarting: g.restarted,
+      gateRestartError: g.error || ""
+    };
+  }
+  return { action: "hot-reload", tunnelRestarting: false, gateRestarting: false };
 }
 var sysinfo = async (req, res, url) => {
   try {
@@ -7518,7 +7566,7 @@ var updateApply = async (req, res, url) => {
   }
   updateApplying = true;
   const updTunnelRunning = tunnelWasRunning();
-  applyProgress = { phase: "stopping", pct: 2, done: 0, total: 0, error: "", at: Date.now() };
+  applyProgress = { phase: "downloading", pct: 2, done: 0, total: 0, error: "", at: Date.now() };
   const fail = (code, obj) => {
     applyProgress = {
       phase: "error",
@@ -7545,9 +7593,6 @@ var updateApply = async (req, res, url) => {
       fail(502, { ok: false, error: "\u66F4\u65B0\u6E90\u6CA1\u6709\u53EF\u7528\u7684 zip \u76F4\u94FE" });
       return;
     }
-    await runBrowserctlAsync(["stop"], 3e4);
-    await new Promise((r) => setTimeout(r, 1500));
-    applyProgress.phase = "downloading";
     const tmpDir = path10.join(os2.tmpdir(), "dshremote-update-" + Date.now());
     mkdirSync2(tmpDir, { recursive: true });
     const zipPath = path10.join(tmpDir, "update.zip");
@@ -7618,10 +7663,21 @@ var updateApply = async (req, res, url) => {
         return;
       }
     }
-    const result = { copied: 0, skipped: [], errors: [] };
+    const plan = planUpdate(pkgRoot);
+    if (plan.frpcChanged && updTunnelRunning) {
+      applyProgress.phase = "stopping";
+      await runBrowserctlAsync(["stop"], 3e4);
+      await new Promise((r) => setTimeout(r, 1e3));
+    }
+    const result = { copied: 0, skipped: [], unchanged: [], errors: [] };
     applyProgress.phase = "copying";
     applyProgress.pct = 98;
-    await copyTreeInto(pkgRoot, PKG_ROOT, result);
+    await copyTreeInto(
+      pkgRoot,
+      PKG_ROOT,
+      result,
+      plan.frpcChanged ? null : /* @__PURE__ */ new Set(["frpc.exe"])
+    );
     const fatal = result.errors.filter((e) => !/^frpc\.exe$/i.test(e.file));
     rmSync3(tmpDir, { recursive: true, force: true });
     if (fatal.length) {
@@ -7640,15 +7696,25 @@ var updateApply = async (req, res, url) => {
       error: "",
       at: Date.now()
     };
-    const tunnelRestart = restartTunnelAfterUpdate(updTunnelRunning);
+    const after = await applyUpdateAfterCopy({
+      wasRunning: updTunnelRunning,
+      frpcChanged: plan.frpcChanged,
+      gateChanged: plan.gateChanged
+    });
     sendJson(res, 200, {
       ok: true,
       updatedVersion: rel.latest,
       filesCopied: result.copied,
       skippedRuntime: result.skipped.length,
+      unchangedFiles: result.unchanged.length,
+      frpcChanged: plan.frpcChanged,
+      gateChanged: plan.gateChanged,
       ...result.errors.length ? { warning: "frpc.exe \u88AB\u5360\u7528\u672A\u66F4\u65B0(\u65E7\u7248\u53EF\u7EE7\u7EED\u7528,\u91CD\u542F DSH \u540E\u53EF\u518D\u8BD5)" } : {},
-      ...tunnelRestart.restarted ? { tunnelRestarting: true } : {},
-      ...!tunnelRestart.restarted && tunnelRestart.error ? { tunnelRestartError: tunnelRestart.error } : {},
+      ...after.tunnelRestarting ? { tunnelRestarting: true } : {},
+      ...after.tunnelRestartError ? { tunnelRestartError: after.tunnelRestartError } : {},
+      ...after.gateRestarting ? { gateRestarting: true } : {},
+      ...after.gateRestartError ? { gateRestartError: after.gateRestartError } : {},
+      applyAction: after.action,
       restartRequired: true
     });
   } catch (e) {
@@ -7754,14 +7820,22 @@ var updateImport = async (req, res, url) => {
       fail(422, { ok: false, error: v.error });
       return;
     }
-    applyProgress.phase = "stopping";
-    applyProgress.pct = 80;
-    await runBrowserctlAsync(["stop"], 3e4);
-    await new Promise((r) => setTimeout(r, 1500));
-    const result = { copied: 0, skipped: [], errors: [] };
+    const plan = planUpdate(v.pkgRoot);
+    if (plan.frpcChanged && impTunnelRunning) {
+      applyProgress.phase = "stopping";
+      applyProgress.pct = 80;
+      await runBrowserctlAsync(["stop"], 3e4);
+      await new Promise((r) => setTimeout(r, 1e3));
+    }
+    const result = { copied: 0, skipped: [], unchanged: [], errors: [] };
     applyProgress.phase = "copying";
     applyProgress.pct = 98;
-    await copyTreeInto(v.pkgRoot, PKG_ROOT, result);
+    await copyTreeInto(
+      v.pkgRoot,
+      PKG_ROOT,
+      result,
+      plan.frpcChanged ? null : /* @__PURE__ */ new Set(["frpc.exe"])
+    );
     const fatal = result.errors.filter((e) => !/^frpc\.exe$/i.test(e.file));
     rmSync3(tmpDir, { recursive: true, force: true });
     if (fatal.length) {
@@ -7776,16 +7850,26 @@ var updateImport = async (req, res, url) => {
     const warnings = [];
     if (v.sameVersion) warnings.push("\u5BFC\u5165\u5305\u4E0E\u5F53\u524D\u7248\u672C\u76F8\u540C,\u5DF2\u6309\u4FEE\u590D\u65B9\u5F0F\u91CD\u65B0\u5B89\u88C5");
     if (result.errors.length) warnings.push("frpc.exe \u88AB\u5360\u7528\u672A\u66F4\u65B0(\u65E7\u7248\u53EF\u7EE7\u7EED\u7528,\u91CD\u542F DSH \u540E\u53EF\u518D\u8BD5)");
-    const tunnelRestart = restartTunnelAfterUpdate(impTunnelRunning);
+    const after = await applyUpdateAfterCopy({
+      wasRunning: impTunnelRunning,
+      frpcChanged: plan.frpcChanged,
+      gateChanged: plan.gateChanged
+    });
     sendJson(res, 200, {
       ok: true,
       updatedVersion: v.pkgVer,
       filesCopied: result.copied,
       skippedRuntime: result.skipped.length,
+      unchangedFiles: result.unchanged.length,
+      frpcChanged: plan.frpcChanged,
+      gateChanged: plan.gateChanged,
       ...v.sameVersion ? { sameVersion: true } : {},
       ...warnings.length ? { warning: warnings.join(";") } : {},
-      ...tunnelRestart.restarted ? { tunnelRestarting: true } : {},
-      ...!tunnelRestart.restarted && tunnelRestart.error ? { tunnelRestartError: tunnelRestart.error } : {},
+      ...after.tunnelRestarting ? { tunnelRestarting: true } : {},
+      ...after.tunnelRestartError ? { tunnelRestartError: after.tunnelRestartError } : {},
+      ...after.gateRestarting ? { gateRestarting: true } : {},
+      ...after.gateRestartError ? { gateRestartError: after.gateRestartError } : {},
+      applyAction: after.action,
       restartRequired: true
     });
   } catch (e) {
@@ -8313,6 +8397,31 @@ function startTunnelSelfHeal() {
 // src/index.js
 var inject = ["webServer"];
 function apply(ctx, config2 = {}) {
+  let prevHostPid = 0;
+  let prevFwdPid = 0;
+  try {
+    const prev = readState();
+    prevHostPid = Number(prev.dsh_host_pid) || 0;
+    prevFwdPid = Number(prev.fwd_pid) || 0;
+  } catch {
+  }
+  try {
+    writeStateFields({ dsh_host_pid: process.pid });
+  } catch {
+  }
+  if (prevHostPid && prevHostPid !== process.pid && prevFwdPid && pidAlive(prevFwdPid)) {
+    setTimeout(() => {
+      try {
+        fetch("http://127.0.0.1:" + gatePort() + "/browserctl-gate/gate-restart", {
+          method: "POST",
+          headers: adminHeaders(),
+          signal: AbortSignal.timeout(4e3)
+        }).catch(() => {
+        });
+      } catch {
+      }
+    }, 1500);
+  }
   rememberWebServer(ctx.webServer);
   rememberHostContext(ctx);
   ctx.effect(() => ctx.webServer.register({
@@ -8524,9 +8633,10 @@ function apply(ctx, config2 = {}) {
         const py = resolvePython();
         if (py.missing) return;
         const guard = [
-          "import os, subprocess, sys, time",
+          "import json, os, subprocess, sys, time",
           "pid = " + Number(process.pid),
-          "time.sleep(12)",
+          "state_path = " + JSON.stringify(String(STATE_PATH)),
+          "time.sleep(30)",
           "alive = False",
           "try:",
           '    if os.name == "nt":',
@@ -8537,6 +8647,13 @@ function apply(ctx, config2 = {}) {
           "        alive = True",
           "except Exception:",
           "    alive = True   # \u5224\u522B\u4E0D\u4E86 \u2192 \u5B81\u53EF\u6F0F\u505C,\u7EDD\u4E0D\u8BEF\u6740",
+          "try:",
+          '    with open(state_path, encoding="utf-8") as f:',
+          "        st = json.load(f)",
+          '    if int(st.get("dsh_host_pid") or 0) not in (0, pid):',
+          "        sys.exit(0)   # \u65B0 DSH \u5B9E\u4F8B\u5DF2\u63A5\u7BA1,\u4FDD\u7559\u96A7\u9053/frpc",
+          "except Exception:",
+          "    pass",
           "if alive:",
           "    sys.exit(0)",
           "subprocess.Popen([sys.executable, " + JSON.stringify(String(SCRIPT_PATH)) + ', "stop"],',

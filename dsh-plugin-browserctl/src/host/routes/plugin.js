@@ -56,21 +56,63 @@ let applyProgress = { phase: 'idle', pct: 0, done: 0, total: 0, error: '', at: 0
 // 超限基本是选错文件,尽早 413。
 const IMPORT_MAX_BYTES = 64 * 1024 * 1024
 
-/** 更新前记下隧道是否在跑:更新流程会先 stop(写 tunnel_ok=false),成功后要
- *  用新 browserctl.py 重新拉起,否则 bootEnsureTick 因 tunnel_ok!==true 永远不恢复。 */
+/** 更新前记下隧道是否在跑。 */
 function tunnelWasRunning() {
   try { return readState().tunnel_ok === true } catch { return false }
 }
 
-/** 更新成功后重启闸机/隧道(新代码)。异步 detached,不等就绪;面板 5s 轮询自会看到。 */
-function restartTunnelAfterUpdate(wasRunning) {
-  if (!wasRunning) return { restarted: false, error: '' }
+/** 两个文件字节完全相同(用于判断更新是否真的需要停 frpc / 重启闸机)。 */
+function sameFile(a, b) {
   try {
-    const r = runBrowserctl(['start'])
-    return { restarted: !!(r && r.started), error: String((r && r.error) || '') }
+    const x = readFileSync(a)
+    const y = readFileSync(b)
+    return x.length === y.length && x.equals(y)
+  } catch { return false }
+}
+
+/** 对比解包目录与当前安装目录:只有 frpc.exe 变化才需要停隧道,
+ *  只有 browserctl.py 变化才需要重启 fwd 闸机。 */
+function planUpdate(pkgRoot) {
+  return {
+    frpcChanged: !sameFile(path.join(pkgRoot, 'frpc.exe'), path.join(PKG_ROOT, 'frpc.exe')),
+    gateChanged: !sameFile(path.join(pkgRoot, 'browserctl.py'), path.join(PKG_ROOT, 'browserctl.py')),
+  }
+}
+
+/** 只重启 fwd(闸机),不碰 frpc:frpc 的 localPort 一直是 FWD_PORT,
+ *  fwd 重新绑同一端口后隧道立即恢复,不需要 frps 释放旧 proxy。 */
+async function restartGateOnly() {
+  try {
+    const r = await fetch('http://127.0.0.1:' + gatePort() + '/browserctl-gate/gate-restart', {
+      method: 'POST',
+      headers: adminHeaders(),
+      signal: AbortSignal.timeout(4000),
+    })
+    return { restarted: true, status: r.status, error: '' }
   } catch (e) {
+    // gate-restart 的应答可能先于进程退出;拿不到应答按已触发处理,由看门狗拉起。
     return { restarted: false, error: String((e && e.message) || e) }
   }
+}
+
+/** 更新收尾:frpc 变了才重启隧道;否则只热重启 fwd;JS-only 更新什么都不动。 */
+async function applyUpdateAfterCopy({ wasRunning, frpcChanged, gateChanged }) {
+  if (frpcChanged) {
+    if (!wasRunning) return { action: 'none', tunnelRestarting: false, gateRestarting: false }
+    try {
+      const r = runBrowserctl(['start'])
+      return { action: 'tunnel', tunnelRestarting: !!(r && r.started),
+               tunnelRestartError: String((r && r.error) || '') }
+    } catch (e) {
+      return { action: 'tunnel', tunnelRestarting: false, tunnelRestartError: String((e && e.message) || e) }
+    }
+  }
+  if (gateChanged && wasRunning) {
+    const g = await restartGateOnly()
+    return { action: 'gate', tunnelRestarting: false, gateRestarting: g.restarted,
+             gateRestartError: g.error || '' }
+  }
+  return { action: 'hot-reload', tunnelRestarting: false, gateRestarting: false }
 }
 
 const sysinfo = async (req, res, url) => {
@@ -277,8 +319,9 @@ const updateApply = async (req, res, url) => {
           }
           updateApplying = true
           const updTunnelRunning = tunnelWasRunning()
-          // 进度阶段 0=停隧道,下载 5-95,解包 96,覆盖 98,完成 100
-          applyProgress = { phase: 'stopping', pct: 2, done: 0, total: 0, error: '', at: Date.now() }
+          // 进度阶段:下载 5-95,解包 96,覆盖 98,完成 100。
+          // 2026-12-20:先下载/解包/对比,只有 frpc.exe 真的变化才停隧道。
+          applyProgress = { phase: 'downloading', pct: 2, done: 0, total: 0, error: '', at: Date.now() }
           // 失败出口统一收口:既回 JSON 也把进度快照标成 error,面板轮询能看到终态
           const fail = (code, obj) => {
             applyProgress = { phase: 'error', pct: applyProgress.pct, done: applyProgress.done,
@@ -302,11 +345,7 @@ const updateApply = async (req, res, url) => {
             fail(502, { ok: false, error: '更新源没有可用的 zip 直链' })
             return
           }
-            // ① 停隧道:释放 frpc.exe / browserctl.py 的文件锁(不覆盖运行中的 exe)
-            await runBrowserctlAsync(['stop'], 30000)
-            await new Promise((r) => setTimeout(r, 1500)) // 等 fwd/frpc 进程完全退出
-            applyProgress.phase = 'downloading'
-            // ② 下载(内存缓冲 6~7MB;大小与官网登记值不符即弃)
+            // ① 下载(内存缓冲 6~7MB;大小与官网登记值不符即弃)
             const tmpDir = path.join(os.tmpdir(), 'dshremote-update-' + Date.now())
             mkdirSync(tmpDir, { recursive: true })
             const zipPath = path.join(tmpDir, 'update.zip')
@@ -382,11 +421,19 @@ const updateApply = async (req, res, url) => {
                 return
               }
             }
-            // ⑤ 覆盖(运行态白名单绝不覆盖;锁定文件重试后仍失败则如实上报)
-            const result = { copied: 0, skipped: [], errors: [] }
+            // ⑤ 对比文件:只有 frpc.exe 变化才需要停隧道;browserctl.py 变化只重启 fwd。
+            const plan = planUpdate(pkgRoot)
+            if (plan.frpcChanged && updTunnelRunning) {
+              applyProgress.phase = 'stopping'
+              await runBrowserctlAsync(['stop'], 30000)
+              await new Promise((r) => setTimeout(r, 1000))
+            }
+            // ⑥ 覆盖(运行态白名单绝不覆盖;frpc.exe 未变就跳过,避免停隧道)
+            const result = { copied: 0, skipped: [], unchanged: [], errors: [] }
             applyProgress.phase = 'copying'
             applyProgress.pct = 98
-            await copyTreeInto(pkgRoot, PKG_ROOT, result)
+            await copyTreeInto(pkgRoot, PKG_ROOT, result,
+              plan.frpcChanged ? null : new Set(['frpc.exe']))
             const fatal = result.errors.filter((e) => !/^frpc\.exe$/i.test(e.file))
             rmSync(tmpDir, { recursive: true, force: true })
             if (fatal.length) {
@@ -399,18 +446,27 @@ const updateApply = async (req, res, url) => {
             }
             applyProgress = { phase: 'done', pct: 100, done: applyProgress.done,
                               total: applyProgress.total, error: '', at: Date.now() }
-            // 2026-12-20:更新成功后用新的 browserctl.py 重新拉起闸机/隧道。
-            // 老流程只 stop 不 start,而 stop 会把 tunnel_ok 写 false,重启后
-            // bootEnsureTick 因此不会自动恢复——用户必须手动点「开始控制」。
-            const tunnelRestart = restartTunnelAfterUpdate(updTunnelRunning)
+            // 2026-12-20:普通更新不碰 frpc;只有 frpc.exe 变了才 start 新隧道,
+            // 只有 browserctl.py 变了才 gate-restart(短 gap,不等于 33s)。
+            const after = await applyUpdateAfterCopy({
+              wasRunning: updTunnelRunning,
+              frpcChanged: plan.frpcChanged,
+              gateChanged: plan.gateChanged,
+            })
             sendJson(res, 200, {
               ok: true,
               updatedVersion: rel.latest,
               filesCopied: result.copied,
               skippedRuntime: result.skipped.length,
+              unchangedFiles: result.unchanged.length,
+              frpcChanged: plan.frpcChanged,
+              gateChanged: plan.gateChanged,
               ...(result.errors.length ? { warning: 'frpc.exe 被占用未更新(旧版可继续用,重启 DSH 后可再试)' } : {}),
-              ...(tunnelRestart.restarted ? { tunnelRestarting: true } : {}),
-              ...(!tunnelRestart.restarted && tunnelRestart.error ? { tunnelRestartError: tunnelRestart.error } : {}),
+              ...(after.tunnelRestarting ? { tunnelRestarting: true } : {}),
+              ...(after.tunnelRestartError ? { tunnelRestartError: after.tunnelRestartError } : {}),
+              ...(after.gateRestarting ? { gateRestarting: true } : {}),
+              ...(after.gateRestartError ? { gateRestartError: after.gateRestartError } : {}),
+              applyAction: after.action,
               restartRequired: true,
             })
         } catch (e) {
@@ -519,16 +575,20 @@ const updateImport = async (req, res, url) => {
               fail(422, { ok: false, error: v.error })
               return
             }
-            // ③ 停隧道释放 frpc.exe/browserctl.py 文件锁——校验全过才停,失败不白停
-            applyProgress.phase = 'stopping'
-            applyProgress.pct = 80
-            await runBrowserctlAsync(['stop'], 30000)
-            await new Promise((r) => setTimeout(r, 1500))
-            // ④ 覆盖(运行态白名单绝不覆盖;锁定文件重试后仍失败则如实上报)
-            const result = { copied: 0, skipped: [], errors: [] }
+            // ③ 对比文件:只有 frpc.exe 变化才停隧道;browserctl.py 变化只重启 fwd
+            const plan = planUpdate(v.pkgRoot)
+            if (plan.frpcChanged && impTunnelRunning) {
+              applyProgress.phase = 'stopping'
+              applyProgress.pct = 80
+              await runBrowserctlAsync(['stop'], 30000)
+              await new Promise((r) => setTimeout(r, 1000))
+            }
+            // ④ 覆盖(运行态白名单绝不覆盖;frpc.exe 未变就跳过,避免停隧道)
+            const result = { copied: 0, skipped: [], unchanged: [], errors: [] }
             applyProgress.phase = 'copying'
             applyProgress.pct = 98
-            await copyTreeInto(v.pkgRoot, PKG_ROOT, result)
+            await copyTreeInto(v.pkgRoot, PKG_ROOT, result,
+              plan.frpcChanged ? null : new Set(['frpc.exe']))
             const fatal = result.errors.filter((e) => !/^frpc\.exe$/i.test(e.file))
             rmSync(tmpDir, { recursive: true, force: true })
             if (fatal.length) {
@@ -543,17 +603,28 @@ const updateImport = async (req, res, url) => {
             const warnings = []
             if (v.sameVersion) warnings.push('导入包与当前版本相同,已按修复方式重新安装')
             if (result.errors.length) warnings.push('frpc.exe 被占用未更新(旧版可继续用,重启 DSH 后可再试)')
-            // 2026-12-20:更新成功后用新的 browserctl.py 重新拉起闸机/隧道(同 update-apply)。
-            const tunnelRestart = restartTunnelAfterUpdate(impTunnelRunning)
+            // 2026-12-20:与 update-apply 同款:frpc 变了才 restart 隧道,
+            // browserctl.py 变了只 gate-restart,JS-only 更新不碰隧道。
+            const after = await applyUpdateAfterCopy({
+              wasRunning: impTunnelRunning,
+              frpcChanged: plan.frpcChanged,
+              gateChanged: plan.gateChanged,
+            })
             sendJson(res, 200, {
               ok: true,
               updatedVersion: v.pkgVer,
               filesCopied: result.copied,
               skippedRuntime: result.skipped.length,
+              unchangedFiles: result.unchanged.length,
+              frpcChanged: plan.frpcChanged,
+              gateChanged: plan.gateChanged,
               ...(v.sameVersion ? { sameVersion: true } : {}),
               ...(warnings.length ? { warning: warnings.join(';') } : {}),
-              ...(tunnelRestart.restarted ? { tunnelRestarting: true } : {}),
-              ...(!tunnelRestart.restarted && tunnelRestart.error ? { tunnelRestartError: tunnelRestart.error } : {}),
+              ...(after.tunnelRestarting ? { tunnelRestarting: true } : {}),
+              ...(after.tunnelRestartError ? { tunnelRestartError: after.tunnelRestartError } : {}),
+              ...(after.gateRestarting ? { gateRestarting: true } : {}),
+              ...(after.gateRestartError ? { gateRestartError: after.gateRestartError } : {}),
+              applyAction: after.action,
               restartRequired: true,
             })
           } catch (e) {
