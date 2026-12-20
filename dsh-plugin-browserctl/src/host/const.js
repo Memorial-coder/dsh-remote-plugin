@@ -168,6 +168,8 @@ const CSRF_PROTECTED = new Set([
   '/browserctl/api/update-import',
   // 2026-12-19:立即热重载(POST,调 hmr 重组 profile)——重启门的替代出路
   '/browserctl/api/hot-reload',
+  // 2026-12-20:真正重启 DSH 桌面端(POST,结束主进程再拉起)——仅本机
+  '/browserctl/api/dsh-restart',
   '/browserctl/api/elevate',
   '/browserctl/api/link',
   '/browserctl/api/pair',

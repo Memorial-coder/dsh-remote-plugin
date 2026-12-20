@@ -2126,7 +2126,7 @@ var NS = "browserctl";
 var IS_TEST = /-test$/.test(NS);
 var PANEL_EVT = "bc:panel:" + NS;
 var STYLE_ID = NS + "/styles";
-var VERSION = true ? "1.1.27" : "dev";
+var VERSION = true ? "1.1.28" : "dev";
 var ABOUT_LINKS = {
   website: "https://remote.ymzcc.com/dsh-remote/",
   github: "https://github.com/Memorial-coder/dsh-remote-plugin",
@@ -2210,6 +2210,7 @@ function cmpVer3(a, b) {
   return 0;
 }
 var HOST_VERSION_FIELD_SINCE = "1.1.22";
+var HOT_RELOAD_SINCE = "1.1.26";
 function hostVersionMismatch(clientVersion, hostVersion) {
   const c = String(clientVersion || "");
   if (!c || c === "dev") return false;
@@ -4679,9 +4680,14 @@ function useCtlStatus(open, reloadToken) {
             tunnelPending: !!(j.tunnel && j.tunnel.pending),
             tunnelError: j.tunnel && j.tunnel.error || "",
             // 重启门(kb/34.7):host 半自 1.1.21 起上报自己的内存版本
-            hostVersion: String(j.host && j.host.version || "")
+            hostVersion: String(j.host && j.host.version || ""),
+            // 2026-12-20:进程身份(识破「关窗口到托盘」的假重启)与能力/热重载结果
+            hostPid: Number(j.host && j.host.pid) || 0,
+            hostStartedAt: Number(j.host && j.host.startedAt) || 0,
+            hostFeatures: j.host && j.host.features || null,
+            hotReload: j.host && j.host.hotReload || null
           };
-          setCtl((prev) => prev && prev.forwarder === next.forwarder && prev.tunnelOk === next.tunnelOk && prev.tunnelPending === next.tunnelPending && prev.tunnelError === next.tunnelError && prev.hostVersion === next.hostVersion ? prev : next);
+          setCtl((prev) => prev && prev.forwarder === next.forwarder && prev.tunnelOk === next.tunnelOk && prev.tunnelPending === next.tunnelPending && prev.tunnelError === next.tunnelError && prev.hostVersion === next.hostVersion && prev.hostPid === next.hostPid && prev.hostStartedAt === next.hostStartedAt && JSON.stringify(prev.hostFeatures) === JSON.stringify(next.hostFeatures) && JSON.stringify(prev.hotReload) === JSON.stringify(next.hotReload) ? prev : next);
         }
       } catch {
       }
@@ -7926,34 +7932,9 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   const [pairedKnown, setPairedKnown] = (0, import_react21.useState)(false);
   const [hotReloading, setHotReloading] = (0, import_react21.useState)(false);
   const [hotReloadMsg, setHotReloadMsg] = (0, import_react21.useState)("");
-  const hotReloadNow = async () => {
-    if (hotReloading) return;
-    setHotReloading(true);
-    setHotReloadMsg("");
-    try {
-      const r = await fetch(API_P + "/browserctl/api/hot-reload", { method: "POST", cache: "no-store" });
-      if (r.status === 404) {
-        setHotReloadMsg(t("hotReloadFail404"));
-        setHotReloading(false);
-        return;
-      }
-      const j = await r.json().catch(() => ({}));
-      if (j && j.ok) {
-        setTimeout(() => {
-          try {
-            location.reload();
-          } catch (_) {
-          }
-        }, 3e3);
-        return;
-      }
-      setHotReloadMsg(j && j.error || t("hotReloadFail"));
-      setHotReloading(false);
-    } catch (e) {
-      setHotReloadMsg(t("hotReloadFail") + " " + String(e && e.message || e));
-      setHotReloading(false);
-    }
-  };
+  const [dshRestarting, setDshRestarting] = (0, import_react21.useState)(false);
+  const [unlagAvailable, setUnlagAvailable] = (0, import_react21.useState)(false);
+  const restartBaselineRef = (0, import_react21.useRef)(null);
   const guideVisible = !guideHidden && pairedKnown && !hasPaired && !(cfgMode === "official" && !acctMe);
   const pluginUpdPrompt = !!(pluginUpdatePending && open && !IS_TEST && (!updateInfo || updPromptClosed !== String(updateInfo.latest)));
   const pluginUpdNotes = (updateInfo && Array.isArray(updateInfo.notes) ? updateInfo.notes : []).slice(0, 3);
@@ -8333,6 +8314,174 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
     return () => clearTimeout(id);
   }, [stopConfirm]);
   const ctl = useCtlStatus(open, reloadToken);
+  const hostVersion = ctl ? String(ctl.hostVersion || "") : "";
+  const hostSupportsHotReload = !!(ctl && (ctl.hostFeatures && ctl.hostFeatures.hotReload === true || hostVersion !== "" && cmpVer3(hostVersion, HOT_RELOAD_SINCE) >= 0));
+  const hostSupportsDshRestart = !!(ctl && ctl.hostFeatures && ctl.hostFeatures.dshRestart === true);
+  const gateVisible = !!(open && ctl && hostVersionMismatch(VERSION, ctl.hostVersion));
+  (0, import_react21.useEffect)(() => {
+    if (!gateVisible) {
+      setUnlagAvailable(false);
+      return;
+    }
+    if (API_P !== "") {
+      setUnlagAvailable(false);
+      return;
+    }
+    let alive = true;
+    fetch("/dsh-unlag/state", { cache: "no-store" }).then((r) => r.ok ? r.json() : null).then((j) => {
+      if (alive) setUnlagAvailable(!!j && typeof j.version === "string");
+    }).catch(() => {
+      if (alive) setUnlagAvailable(false);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [gateVisible, hostVersion, ctl && ctl.hostPid]);
+  (0, import_react21.useEffect)(() => {
+    if (gateVisible && ctl && !restartBaselineRef.current) {
+      restartBaselineRef.current = { pid: ctl.hostPid || 0, startedAt: ctl.hostStartedAt || 0 };
+    }
+    if (!gateVisible) restartBaselineRef.current = null;
+  }, [gateVisible, ctl && ctl.hostPid, ctl && ctl.hostStartedAt]);
+  const waitForHostVersion = async (timeoutMs) => {
+    const deadline = Date.now() + (timeoutMs || 2e4);
+    while (Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 500));
+      try {
+        const rr = await fetch(API_P + "/browserctl/api/status", { cache: "no-store" });
+        if (!rr.ok) continue;
+        const jj = await rr.json().catch(() => ({}));
+        const hv = String(jj.host && jj.host.version || "");
+        const hr = jj.host && jj.host.hotReload || null;
+        if (hr && hr.status === "failed") return { ok: false, error: String(hr.error || t("hotReloadFail")) };
+        if (hr && hr.restartReason) return { ok: false, error: t("hotReloadRestartNeeded").replace("{reason}", hr.restartReason) };
+        if (hv && hv === VERSION) return { ok: true };
+      } catch {
+      }
+    }
+    return { ok: false, timeout: true };
+  };
+  const hotReloadNow = async () => {
+    if (hotReloading) return;
+    setHotReloading(true);
+    setHotReloadMsg("");
+    try {
+      const r = await fetch(API_P + "/browserctl/api/hot-reload", { method: "POST", cache: "no-store" });
+      if (r.status === 404) {
+        setHotReloadMsg(hostSupportsHotReload ? t("hotReloadRouteMissing") : t("hotReloadFail404").replace("{hv}", hostVersion ? "v" + hostVersion : t("restartGateHostOld")));
+        setHotReloading(false);
+        return;
+      }
+      const j = await r.json().catch(() => ({}));
+      if (!j || !j.ok) {
+        setHotReloadMsg(j && j.error || t("hotReloadFail"));
+        setHotReloading(false);
+        return;
+      }
+      const got = await waitForHostVersion(2e4);
+      if (got.ok) {
+        try {
+          location.reload();
+        } catch (_) {
+        }
+        return;
+      }
+      setHotReloadMsg(got.timeout ? t("hotReloadTimeout") : got.error || t("hotReloadFail"));
+      setHotReloading(false);
+    } catch (e) {
+      setHotReloadMsg(t("hotReloadFail") + " " + String(e && e.message || e));
+      setHotReloading(false);
+    }
+  };
+  const dshRestartNow = async () => {
+    if (dshRestarting || hotReloading) return;
+    let confirmed = true;
+    try {
+      confirmed = typeof window === "undefined" || typeof window.confirm !== "function" ? true : window.confirm(t("dshRestartConfirm"));
+    } catch {
+      confirmed = false;
+    }
+    if (!confirmed) return;
+    setDshRestarting(true);
+    setHotReloadMsg("");
+    const oldPid = Number(ctl && ctl.hostPid) || 0;
+    try {
+      const r = await fetch(API_P + "/browserctl/api/dsh-restart", { method: "POST", cache: "no-store" });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok || !j || !j.ok) {
+        setHotReloadMsg(j && j.error || t("dshRestartFail"));
+        setDshRestarting(false);
+        return;
+      }
+      setHotReloadMsg(t("dshRestartWaiting"));
+      const deadline = Date.now() + 9e4;
+      while (Date.now() < deadline) {
+        await new Promise((r2) => setTimeout(r2, 2e3));
+        try {
+          const rr = await fetch(API_P + "/browserctl/api/status", { cache: "no-store" });
+          if (!rr.ok) continue;
+          const jj = await rr.json().catch(() => ({}));
+          const pid = Number(jj.host && jj.host.pid) || 0;
+          const hv = String(jj.host && jj.host.version || "");
+          if (hv && hv === VERSION && (!oldPid || !pid || pid !== oldPid)) {
+            try {
+              location.reload();
+            } catch (_) {
+            }
+            return;
+          }
+        } catch {
+        }
+      }
+      setHotReloadMsg(t("dshRestartTimeout"));
+      setDshRestarting(false);
+    } catch (e) {
+      setHotReloadMsg(t("dshRestartFail") + " " + String(e && e.message || e));
+      setDshRestarting(false);
+    }
+  };
+  const unlagReloadNow = async () => {
+    if (hotReloading) return;
+    setHotReloading(true);
+    setHotReloadMsg("");
+    try {
+      const r = await fetch("/dsh-unlag/reload", {
+        method: "POST",
+        cache: "no-store",
+        headers: { "x-dsh-unlag": "browserctl" }
+      });
+      if (!r.ok) {
+        setHotReloadMsg(t("unlagReloadFail"));
+        setHotReloading(false);
+        return;
+      }
+      const got = await waitForHostVersion(2e4);
+      if (got.ok) {
+        try {
+          location.reload();
+        } catch (_) {
+        }
+        return;
+      }
+      setHotReloadMsg(got.timeout ? t("hotReloadTimeout") : got.error || t("hotReloadFail"));
+      setHotReloading(false);
+    } catch (e) {
+      setHotReloadMsg(t("unlagReloadFail") + " " + String(e && e.message || e));
+      setHotReloading(false);
+    }
+  };
+  const recheckAfterRestart = () => {
+    const pid = Number(ctl && ctl.hostPid) || 0;
+    const startedAt = Number(ctl && ctl.hostStartedAt) || 0;
+    const base = restartBaselineRef.current;
+    if (base && pid && base.pid === pid && base.startedAt === startedAt) {
+      setHotReloadMsg(t("restartGateNotRestarted"));
+      return;
+    }
+    restartBaselineRef.current = pid ? { pid, startedAt } : null;
+    setHotReloadMsg("");
+    setReloadToken((x) => x + 1);
+  };
   const ctlFwd = !!(ctl && ctl.forwarder);
   const ctlReady = !!(ctl && ctl.forwarder && ctl.tunnelOk);
   const ctlBuilding = !!(ctl && ctl.forwarder && !ctl.tunnelOk);
@@ -8448,14 +8597,33 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
         /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { style: { margin: "0 0 8px", fontSize: 15, fontWeight: 600 }, children: t("restartGateTitle") }),
         /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { style: { margin: "0 0 6px", fontSize: 12.5, lineHeight: "19px", color: "var(--dsw-alias-label-secondary,#a0a4ad)" }, children: t("restartGateBody").replace("{cv}", VERSION).replace("{hv}", hv) }),
         /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { style: { margin: "0 0 16px", fontSize: 11, color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("restartGateHint") }),
+        !hostSupportsHotReload && !unlagAvailable && !hostSupportsDshRestart && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { style: { margin: "0 0 14px", fontSize: 11, lineHeight: "17px", color: "var(--dsw-alias-label-secondary,#a0a4ad)" }, children: t("restartGateOldHostHint") }),
         /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, justifyContent: "center", alignItems: "center" }, children: [
           /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "ghost", size: "sm", onClick: () => actions.close(), children: t("restartGateLater") }),
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "ghost", size: "sm", onClick: () => setReloadToken((x) => x + 1), children: t("restartGateRecheck") }),
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "primary", size: "sm", disabled: hotReloading, onClick: hotReloadNow, children: hotReloading ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "ghost", size: "sm", onClick: recheckAfterRestart, children: t("restartGateRecheck") }),
+          hostSupportsHotReload ? /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "primary", size: "sm", disabled: hotReloading, onClick: hotReloadNow, children: hotReloading ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
             /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
             " ",
             t("hotReloadDoing")
-          ] }) : t("hotReloadBtn") })
+          ] }) : t("hotReloadBtn") }) : unlagAvailable ? /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "primary", size: "sm", disabled: hotReloading, onClick: unlagReloadNow, children: hotReloading ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+            " ",
+            t("unlagReloadDoing")
+          ] }) : t("unlagReloadBtn") }) : null,
+          hostSupportsDshRestart && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
+            Button,
+            {
+              variant: hostSupportsHotReload || unlagAvailable ? "ghost" : "primary",
+              size: "sm",
+              disabled: dshRestarting || hotReloading,
+              onClick: dshRestartNow,
+              children: dshRestarting ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
+                /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+                " ",
+                t("dshRestartDoing")
+              ] }) : t("dshRestartBtn")
+            }
+          )
         ] }),
         hotReloadMsg && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { style: { margin: "10px 0 0", fontSize: 11, lineHeight: "17px", color: "var(--dsw-alias-status-danger,#e5484d)" }, children: hotReloadMsg })
       ] }) })
@@ -9783,9 +9951,11 @@ var zh_default = {
     updateImportDone: "\u5DF2\u5BFC\u5165 v{v}\uFF0C\u91CD\u542F DSH \u540E\u751F\u6548",
     updateImportLabel: "\u65E0\u6CD5\u5728\u7EBF\u66F4\u65B0\uFF1F\u53EF\u5BFC\u5165\u5DF2\u4E0B\u8F7D\u7684\u63D2\u4EF6\u5305",
     restartGateTitle: "\u66F4\u65B0\u5DF2\u5199\u5165\uFF0C\u91CD\u542F\u751F\u6548",
-    restartGateBody: "\u63D2\u4EF6\u6587\u4EF6\u5DF2\u66F4\u65B0\u5230 v{cv}\uFF0C\u4F46\u6B63\u5728\u8FD0\u884C\u7684\u540E\u53F0\u8FD8\u662F {hv}\u3002\u91CD\u542F DeepSeek \u540E\u81EA\u52A8\u751F\u6548\uFF0C\u65E0\u9700\u91CD\u65B0\u5B89\u88C5\u3002",
+    restartGateBody: "\u63D2\u4EF6\u6587\u4EF6\u5DF2\u66F4\u65B0\u5230 v{cv}\uFF0C\u4F46\u5F53\u524D\u8FD0\u884C\u7684\u63D2\u4EF6\u540E\u53F0\uFF08host \u534A\uFF09\u8FD8\u662F {hv}\u3002\u91CD\u542F DeepSeek \u540E\u81EA\u52A8\u751F\u6548\uFF0C\u65E0\u9700\u91CD\u65B0\u5B89\u88C5\u3002",
     restartGateHostOld: "\u8F83\u65E9\u7248\u672C\uFF08\u672A\u4E0A\u62A5\u7248\u672C\u53F7\uFF09",
-    restartGateHint: "\u66F4\u65B0\u671F\u95F4\u96A7\u9053\u5DF2\u6309\u8BBE\u8BA1\u6682\u505C\uFF0C\u91CD\u542F\u540E\u81EA\u52A8\u91CD\u5EFA\uFF0C\u65E0\u9700\u624B\u52A8\u64CD\u4F5C\u3002",
+    restartGateHint: "\u66F4\u65B0\u671F\u95F4\u96A7\u9053\u4F1A\u6682\u505C\uFF1B\u66F4\u65B0\u5B8C\u6210\u540E\u4F1A\u7528\u65B0\u7248\u672C\u81EA\u52A8\u91CD\u5EFA\uFF08\u65E7\u7248\u672C\u6267\u884C\u66F4\u65B0\u65F6\u9700\u771F\u6B63\u91CD\u542F DSH \u624D\u4F1A\u89E6\u53D1\u8FD9\u4E00\u6B65\uFF09\u3002",
+    restartGateOldHostHint: "\u5F53\u524D\u63D2\u4EF6\u540E\u53F0\u6CA1\u6709\u70ED\u91CD\u8F7D\u80FD\u529B\uFF0C\u4E5F\u6CA1\u6709\u91CD\u542F DSH \u7684\u63A5\u53E3\uFF1A\u5173\u7A97\u53E3\u53EA\u662F\u6536\u8FDB\u7CFB\u7EDF\u6258\u76D8\u3002\u8BF7\u4ECE\u6258\u76D8\u56FE\u6807\u53F3\u952E\u9000\u51FA DSH\uFF0C\u518D\u91CD\u65B0\u6253\u5F00\u3002",
+    restartGateNotRestarted: "\u68C0\u6D4B\u5230 DSH \u8FDB\u7A0B\u6CA1\u6709\u53D8\u5316\uFF1A\u5173\u7A97\u53E3\u53EA\u662F\u6536\u8FDB\u6258\u76D8\uFF0C\u5E76\u6CA1\u6709\u771F\u6B63\u9000\u51FA\u3002\u8BF7\u4ECE\u7CFB\u7EDF\u6258\u76D8\u53F3\u952E\u9000\u51FA DSH\uFF0C\u518D\u91CD\u65B0\u6253\u5F00\u3002",
     restartGateLater: "\u7A0D\u540E\u518D\u8BF4",
     restartGateRecheck: "\u6211\u5DF2\u91CD\u542F\uFF0C\u91CD\u65B0\u68C0\u67E5",
     updateImportNotZip: "\u6240\u9009\u6587\u4EF6\u4E0D\u662F .zip \u5B89\u88C5\u5305",
@@ -9799,7 +9969,19 @@ var zh_default = {
     hotReloadBtn: "\u7ACB\u5373\u70ED\u91CD\u8F7D",
     hotReloadDoing: "\u6B63\u5728\u70ED\u91CD\u8F7D\u2026",
     hotReloadFail: "\u70ED\u91CD\u8F7D\u5931\u8D25\uFF0C\u53EF\u91CD\u8BD5\u6216\u91CD\u542F DSH \u5B8C\u6210\u66F4\u65B0",
-    hotReloadFail404: "\u672C\u673A\u8FD0\u884C\u7684\u65E7\u7248\u672C\u8FD8\u4E0D\u652F\u6301\u70ED\u91CD\u8F7D\uFF0C\u8BF7\u91CD\u542F DSH \u5B8C\u6210\u672C\u6B21\u66F4\u65B0\uFF1B\u4E4B\u540E\u7684\u66F4\u65B0\u5C31\u53EF\u4EE5\u7528\u70ED\u91CD\u8F7D\u4E86",
+    hotReloadFail404: "\u5F53\u524D\u8FD0\u884C\u7684\u63D2\u4EF6\u540E\u53F0 {hv} \u8FD8\u6CA1\u6709\u70ED\u91CD\u8F7D\u80FD\u529B\uFF081.1.26 \u4E4B\u524D\u52A0\u5165\uFF09\uFF1B\u8BF7\u91CD\u542F DSH \u5B8C\u6210\u672C\u6B21\u66F4\u65B0\uFF0C\u4E4B\u540E\u7684\u66F4\u65B0\u5C31\u80FD\u7528\u70ED\u91CD\u8F7D\u4E86",
+    hotReloadRouteMissing: "\u63D2\u4EF6\u540E\u53F0\u7248\u672C\u5DF2\u7ECF\u66F4\u65B0\uFF0C\u4F46\u70ED\u91CD\u8F7D\u8DEF\u7531\u6CA1\u6709\u54CD\u5E94\uFF1B\u53EF\u80FD host \u534A\u8FD8\u6CA1\u5B8C\u5168\u52A0\u8F7D\uFF0C\u8BF7\u91CD\u8BD5\u6216\u91CD\u542F DSH",
+    hotReloadTimeout: "\u70ED\u91CD\u8F7D\u8D85\u65F6\uFF1A\u63D2\u4EF6\u96C6\u8FD8\u6CA1\u6709\u6362\u5230\u65B0\u7248\u672C\uFF0C\u8BF7\u91CD\u8BD5\u6216\u91CD\u542F DSH",
+    hotReloadRestartNeeded: "\u70ED\u91CD\u8F7D\u6CA1\u6709\u5B8C\u5168\u5B8C\u6210\uFF08{reason}\uFF09\uFF0C\u9700\u8981\u91CD\u542F DSH \u624D\u80FD\u8BA9\u5168\u90E8\u63D2\u4EF6\u751F\u6548",
+    dshRestartBtn: "\u91CD\u542F DSH",
+    dshRestartDoing: "\u6B63\u5728\u91CD\u542F DSH\u2026",
+    dshRestartConfirm: "\u91CD\u542F DSH \u4F1A\u5173\u95ED\u6240\u6709\u4F1A\u8BDD\u4E0E\u7EC8\u7AEF\uFF08\u7EA6 5\u201315 \u79D2\uFF09\uFF0C\u786E\u5B9A\u7EE7\u7EED\uFF1F",
+    dshRestartWaiting: "DSH \u6B63\u5728\u91CD\u542F\uFF0C\u9875\u9762\u6062\u590D\u540E\u4F1A\u81EA\u52A8\u5237\u65B0\u2026",
+    dshRestartFail: "\u91CD\u542F DSH \u5931\u8D25\uFF0C\u8BF7\u4ECE\u7CFB\u7EDF\u6258\u76D8\u9000\u51FA\u540E\u624B\u52A8\u6253\u5F00",
+    dshRestartTimeout: "\u7B49\u5F85 DSH \u91CD\u542F\u8D85\u65F6\uFF0C\u8BF7\u624B\u52A8\u68C0\u67E5\u6258\u76D8\u56FE\u6807/\u8FDB\u7A0B",
+    unlagReloadBtn: "\u7528\u5237\u65B0\u63D2\u4EF6\u91CD\u8F7D",
+    unlagReloadDoing: "\u6B63\u5728\u91CD\u8F7D\u63D2\u4EF6\u2026",
+    unlagReloadFail: "\u5237\u65B0\u63D2\u4EF6\u4E0D\u53EF\u7528\u6216\u91CD\u8F7D\u5931\u8D25",
     wpTitle: "\u7F51\u9875\u4E00\u952E\u914D\u5BF9",
     wpLoading: "\u8BFB\u53D6\u4E2D\u2026",
     wpOn: "\u5DF2\u5F00\u542F",
@@ -10274,7 +10456,9 @@ var en_default = {
     restartGateTitle: "Update written \u2014 restart to apply",
     restartGateBody: "Plugin files were updated to v{cv}, but the running host half is still {hv}. Restart DeepSeek to apply \u2014 no reinstall needed.",
     restartGateHostOld: "an older version (version not reported)",
-    restartGateHint: "The tunnel is paused by design during updates and rebuilds automatically after restart.",
+    restartGateHint: "The tunnel pauses during an update and is rebuilt automatically with the new version afterwards (when the update was run by an older host, a real DSH restart is required first).",
+    restartGateOldHostHint: "This host half has no hot reload and no DSH restart endpoint. Closing the window only hides DSH in the tray \u2014 right-click the tray icon, quit DSH, then open it again.",
+    restartGateNotRestarted: "The DSH process did not change: closing the window only hides it in the tray. Right-click the tray icon, quit DSH, then open it again.",
     restartGateLater: "Later",
     restartGateRecheck: "I restarted \u2014 re-check",
     updateImportNotZip: "The selected file is not a .zip package",
@@ -10288,7 +10472,19 @@ var en_default = {
     hotReloadBtn: "Hot reload now",
     hotReloadDoing: "Hot reloading\u2026",
     hotReloadFail: "Hot reload failed; retry or restart DSH to finish updating",
-    hotReloadFail404: "The previously installed version does not support hot reload yet; restart DSH to finish this update. Future updates can hot-reload",
+    hotReloadFail404: "The running host half {hv} does not support hot reload yet (added in 1.1.26). Restart DSH to finish this update; later updates can hot-reload",
+    hotReloadRouteMissing: "The host version is updated but the hot-reload route did not answer; the host half may not be fully loaded. Retry or restart DSH",
+    hotReloadTimeout: "Hot reload timed out: the plugin set has not switched to the new version yet. Retry or restart DSH",
+    hotReloadRestartNeeded: "Hot reload did not fully finish ({reason}); restart DSH to activate every plugin",
+    dshRestartBtn: "Restart DSH",
+    dshRestartDoing: "Restarting DSH\u2026",
+    dshRestartConfirm: "Restarting DSH closes every session and terminal (about 5\u201315 seconds). Continue?",
+    dshRestartWaiting: "DSH is restarting; this page will reload when it is back\u2026",
+    dshRestartFail: "Failed to restart DSH; quit it from the tray and open it manually",
+    dshRestartTimeout: "Timed out waiting for DSH to restart; check the tray icon/process manually",
+    unlagReloadBtn: "Reload via refresh plugin",
+    unlagReloadDoing: "Reloading plugins\u2026",
+    unlagReloadFail: "The refresh plugin is unavailable or the reload failed",
     wpTitle: "Web pairing",
     wpLoading: "Loading\u2026",
     wpOn: "On",

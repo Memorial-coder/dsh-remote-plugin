@@ -11,6 +11,11 @@ import { runElevated, runAntivirusFix } from '../elevate.js'
 import { isLocalCall, qrSvg, sendJson } from '../auth.js'
 import { effectivePanelUrl, secretLink, toUidUrl } from '../gate-readers.js'
 import { dshBindingInfo } from '../dsh-identity.js'
+import { hotReloadStatus } from '../hotreload.js'
+
+// 重启检测(2026-12-20):进程启动时间只算一次;DSH 主进程重启后 host 子进程
+// 的 pid / startedAt 都会变,客户端据此识破「关窗口到托盘」的假重启。
+const HOST_STARTED_AT = Math.round(Date.now() - process.uptime() * 1000)
 
 const ensure = async (req, res, url) => {
           // 幂等启动(逻辑见 buildTunnel):本会话隧道在跑 → 直接返回,不拆隧道不换端口;
@@ -52,7 +57,16 @@ const status = async (req, res, url) => {
                                startError: fwd ? '' : tunnelState.lastEnsureError,
                                dsh: { pinned: !!dsh.pinned, port: dsh.port, origin: dsh.origin },
                                // 重启门(kb/34.7):host 半自报内存版本,client 侧比对判错配
-                               host: { version: VERSION },
+                               // 2026-12-20:pid/startedAt 用于识破假重启;features 让新
+                               // client 知道这个 host 是否具备热重载/重启 DSH 能力;
+                               // hotReload 是最近一次热重载的结果(轮询用)。
+                               host: {
+                                 version: VERSION,
+                                 pid: process.pid,
+                                 startedAt: HOST_STARTED_AT,
+                                 features: { hotReload: true, dshRestart: true },
+                                 hotReload: hotReloadStatus(),
+                               },
                                tunnel: {
                                  ok: ready.ok,
                                  error: ready.ok ? '' : String(ready.error || ''),

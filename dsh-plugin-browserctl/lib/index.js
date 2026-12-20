@@ -1573,10 +1573,10 @@ var require_segments = __commonJS({
       const segs = getSegmentsFromString(data, Utils.isKanjiModeEnabled());
       const nodes = buildNodes(segs);
       const graph = buildGraph(nodes, version);
-      const path12 = dijkstra.find_path(graph.map, "start", "end");
+      const path13 = dijkstra.find_path(graph.map, "start", "end");
       const optimizedSegs = [];
-      for (let i = 1; i < path12.length - 1; i++) {
-        optimizedSegs.push(graph.table[path12[i]].node);
+      for (let i = 1; i < path13.length - 1; i++) {
+        optimizedSegs.push(graph.table[path13[i]].node);
       }
       return exports.fromArray(mergeSegments(optimizedSegs));
     };
@@ -4053,7 +4053,7 @@ var require_png2 = __commonJS({
       });
       png.pack();
     };
-    exports.renderToFile = function renderToFile(path12, qrData, options, cb) {
+    exports.renderToFile = function renderToFile(path13, qrData, options, cb) {
       if (typeof cb === "undefined") {
         cb = options;
         options = void 0;
@@ -4064,7 +4064,7 @@ var require_png2 = __commonJS({
         called = true;
         cb.apply(null, args);
       };
-      const stream = fs.createWriteStream(path12);
+      const stream = fs.createWriteStream(path13);
       stream.on("error", done);
       stream.on("close", done);
       exports.renderToFileStream(stream, qrData, options);
@@ -4126,14 +4126,14 @@ var require_utf8 = __commonJS({
       }
       return output;
     };
-    exports.renderToFile = function renderToFile(path12, qrData, options, cb) {
+    exports.renderToFile = function renderToFile(path13, qrData, options, cb) {
       if (typeof cb === "undefined") {
         cb = options;
         options = void 0;
       }
       const fs = __require("fs");
       const utf8 = exports.render(qrData, options);
-      fs.writeFile(path12, utf8, cb);
+      fs.writeFile(path13, utf8, cb);
     };
   }
 });
@@ -4254,7 +4254,7 @@ var require_svg_tag = __commonJS({
       return str;
     }
     function qrToPath(data, size, margin) {
-      let path12 = "";
+      let path13 = "";
       let moveBy = 0;
       let newRow = false;
       let lineLength = 0;
@@ -4265,19 +4265,19 @@ var require_svg_tag = __commonJS({
         if (data[i]) {
           lineLength++;
           if (!(i > 0 && col > 0 && data[i - 1])) {
-            path12 += newRow ? svgCmd("M", col + margin, 0.5 + row + margin) : svgCmd("m", moveBy, 0);
+            path13 += newRow ? svgCmd("M", col + margin, 0.5 + row + margin) : svgCmd("m", moveBy, 0);
             moveBy = 0;
             newRow = false;
           }
           if (!(col + 1 < size && data[i + 1])) {
-            path12 += svgCmd("h", lineLength);
+            path13 += svgCmd("h", lineLength);
             lineLength = 0;
           }
         } else {
           moveBy++;
         }
       }
-      return path12;
+      return path13;
     }
     exports.render = function render(qrData, options, cb) {
       const opts = Utils.getOptions(options);
@@ -4285,10 +4285,10 @@ var require_svg_tag = __commonJS({
       const data = qrData.modules.data;
       const qrcodesize = size + opts.margin * 2;
       const bg = !opts.color.light.a ? "" : "<path " + getColorAttrib(opts.color.light, "fill") + ' d="M0 0h' + qrcodesize + "v" + qrcodesize + 'H0z"/>';
-      const path12 = "<path " + getColorAttrib(opts.color.dark, "stroke") + ' d="' + qrToPath(data, size, opts.margin) + '"/>';
+      const path13 = "<path " + getColorAttrib(opts.color.dark, "stroke") + ' d="' + qrToPath(data, size, opts.margin) + '"/>';
       const viewBox = 'viewBox="0 0 ' + qrcodesize + " " + qrcodesize + '"';
       const width = !opts.width ? "" : 'width="' + opts.width + '" height="' + opts.width + '" ';
-      const svgTag = '<svg xmlns="http://www.w3.org/2000/svg" ' + width + viewBox + ' shape-rendering="crispEdges">' + bg + path12 + "</svg>\n";
+      const svgTag = '<svg xmlns="http://www.w3.org/2000/svg" ' + width + viewBox + ' shape-rendering="crispEdges">' + bg + path13 + "</svg>\n";
       if (typeof cb === "function") {
         cb(null, svgTag);
       }
@@ -4302,7 +4302,7 @@ var require_svg = __commonJS({
   "node_modules/qrcode/lib/renderer/svg.js"(exports) {
     var svgTagRenderer = require_svg_tag();
     exports.render = svgTagRenderer.render;
-    exports.renderToFile = function renderToFile(path12, qrData, options, cb) {
+    exports.renderToFile = function renderToFile(path13, qrData, options, cb) {
       if (typeof cb === "undefined") {
         cb = options;
         options = void 0;
@@ -4310,7 +4310,7 @@ var require_svg = __commonJS({
       const fs = __require("fs");
       const svgTag = exports.render(qrData, options);
       const xmlStr = '<?xml version="1.0" encoding="utf-8"?><!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN" "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">' + svgTag;
-      fs.writeFile(path12, xmlStr, cb);
+      fs.writeFile(path13, xmlStr, cb);
     };
   }
 });
@@ -4468,8 +4468,8 @@ var require_server = __commonJS({
         cb
       };
     }
-    function getTypeFromFilename(path12) {
-      return path12.slice((path12.lastIndexOf(".") - 1 >>> 0) + 2).toLowerCase();
+    function getTypeFromFilename(path13) {
+      return path13.slice((path13.lastIndexOf(".") - 1 >>> 0) + 2).toLowerCase();
     }
     function getRendererFromType(type) {
       switch (type) {
@@ -4533,17 +4533,17 @@ var require_server = __commonJS({
       const renderer = getRendererFromType(params.opts.type);
       return render(renderer.renderToBuffer, text, params);
     };
-    exports.toFile = function toFile(path12, text, opts, cb) {
-      if (typeof path12 !== "string" || !(typeof text === "string" || typeof text === "object")) {
+    exports.toFile = function toFile(path13, text, opts, cb) {
+      if (typeof path13 !== "string" || !(typeof text === "string" || typeof text === "object")) {
         throw new Error("Invalid argument");
       }
       if (arguments.length < 3 && !canPromise()) {
         throw new Error("Too few arguments provided");
       }
       const params = checkParams(text, opts, cb);
-      const type = params.opts.type || getTypeFromFilename(path12);
+      const type = params.opts.type || getTypeFromFilename(path13);
       const renderer = getRendererFromType(type);
-      const renderToFile = renderer.renderToFile.bind(null, path12);
+      const renderToFile = renderer.renderToFile.bind(null, path13);
       return render(renderToFile, text, params);
     };
     exports.toFileStream = function toFileStream(stream, text, opts) {
@@ -4566,9 +4566,9 @@ var require_lib = __commonJS({
 });
 
 // src/index.js
-import { spawn as spawn7 } from "node:child_process";
+import { spawn as spawn8 } from "node:child_process";
 import { existsSync as existsSync8 } from "node:fs";
-import path11 from "node:path";
+import path12 from "node:path";
 
 // src/host/const.js
 import { existsSync, readFileSync } from "node:fs";
@@ -4624,7 +4624,7 @@ function adminHeaders() {
   }
   return {};
 }
-var VERSION = true ? "1.1.27" : "dev";
+var VERSION = true ? "1.1.28" : "dev";
 var OFFICIAL_API_BASE = "https://remote.ymzcc.com/dsh-remote";
 var OAUTH_CLIENT_ID = "dsh-plugin-desktop";
 var PLUGIN_VERSION_API = OFFICIAL_API_BASE + "/api/plugin/version";
@@ -4675,6 +4675,8 @@ var CSRF_PROTECTED = /* @__PURE__ */ new Set([
   "/browserctl/api/update-import",
   // 2026-12-19:立即热重载(POST,调 hmr 重组 profile)——重启门的替代出路
   "/browserctl/api/hot-reload",
+  // 2026-12-20:真正重启 DSH 桌面端(POST,结束主进程再拉起)——仅本机
+  "/browserctl/api/dsh-restart",
   "/browserctl/api/elevate",
   "/browserctl/api/link",
   "/browserctl/api/pair",
@@ -6029,7 +6031,150 @@ function totpUri(secret) {
   return "otpauth://totp/" + label + "?secret=" + secret + "&issuer=" + encodeURIComponent(issuer) + "&algorithm=SHA1&digits=6&period=30";
 }
 
+// src/host/hotreload.js
+import { readFileSync as readFileSync7 } from "node:fs";
+import { AsyncLocalStorage } from "node:async_hooks";
+import path7 from "node:path";
+var hostCtx = null;
+function rememberHostContext(ctx) {
+  hostCtx = ctx;
+}
+var STATE_KEY = /* @__PURE__ */ Symbol.for("dsh-plugin-browserctl.hotreload");
+function state() {
+  return globalThis[STATE_KEY] ??= {
+    last: { status: "idle", at: 0, error: "", warnings: [], pending: [], restartReason: "", diskVersion: "" }
+  };
+}
+function hotReloadStatus() {
+  const s = state().last;
+  return {
+    status: String(s.status || "idle"),
+    at: Number(s.at) || 0,
+    error: String(s.error || ""),
+    warnings: Array.isArray(s.warnings) ? s.warnings.slice() : [],
+    pending: Array.isArray(s.pending) ? s.pending.slice() : [],
+    restartReason: String(s.restartReason || ""),
+    diskVersion: String(s.diskVersion || "")
+  };
+}
+function safeGet(ctx, service) {
+  try {
+    return ctx ? ctx.get(service) : null;
+  } catch {
+    return null;
+  }
+}
+function loaderEntryStates(ctx) {
+  try {
+    const loader = safeGet(ctx, "loader");
+    if (!loader || typeof loader.entries !== "function") return null;
+    const states = /* @__PURE__ */ new Map();
+    for (const entry of loader.entries()) {
+      const id = entry && entry.options && entry.options.id;
+      if (typeof id === "string" && id !== "") states.set(id, entry.fiber && entry.fiber.state || null);
+    }
+    return states;
+  } catch {
+    return null;
+  }
+}
+function activeEntryIds(ctx) {
+  const states = loaderEntryStates(ctx);
+  if (!states) return [];
+  return [...states].filter(([, state2]) => state2 === 2).map(([id]) => id);
+}
+function transactionContext(service) {
+  try {
+    if (service && service.executing && typeof service.executing.exit === "function") return service.executing;
+    if (service) for (const value of Object.values(service)) {
+      if (value instanceof AsyncLocalStorage) return value;
+    }
+  } catch {
+  }
+  return null;
+}
+function isNestedTransaction(error) {
+  return /\btransactions? cannot be nested\b/iu.test(String(error && error.message || error));
+}
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+async function reconcileWithRetry(hmr, required) {
+  for (let attempt = 0; ; attempt++) {
+    const exit = transactionContext(hmr);
+    const inside = async () => hmr.reconcileProfile(required);
+    try {
+      return await (exit ? exit.exit(() => hmr.runExclusive(inside)) : hmr.runExclusive(inside));
+    } catch (error) {
+      if (!isNestedTransaction(error) || attempt >= 9) throw error;
+      await sleep(250);
+    }
+  }
+}
+function readDiskVersion() {
+  try {
+    return String(JSON.parse(readFileSync7(path7.join(PKG_ROOT, "package.json"), "utf8")).version || "");
+  } catch {
+    return "";
+  }
+}
+var hotReload = async (req, res, url) => {
+  if ((req.method || "GET") !== "POST") {
+    sendJson(res, 405, { ok: false, error: "POST only" });
+    return;
+  }
+  if (!isLocalCall(req)) {
+    sendJson(res, 403, { ok: false, error: "\u4EC5\u9650\u5728\u8FD9\u53F0\u7535\u8111\u4E0A\u64CD\u4F5C(\u8FDC\u7A0B\u9762\u677F\u4E0D\u80FD\u6267\u884C\u6B64\u64CD\u4F5C)" });
+    return;
+  }
+  const hmr = safeGet(hostCtx, "hmr");
+  if (!hmr || typeof hmr.reconcileProfile !== "function" || typeof hmr.runExclusive !== "function") {
+    sendJson(res, 503, { ok: false, hotReloadSupported: false, error: "\u6B64 DSH \u672A\u63D0\u4F9B\u70ED\u91CD\u8F7D\u670D\u52A1(hmr),\u8BF7\u91CD\u542F DSH \u5B8C\u6210\u66F4\u65B0" });
+    return;
+  }
+  const required = activeEntryIds(hostCtx).filter((id) => !/browserctl/i.test(id));
+  const diskVersion = readDiskVersion();
+  state().last = { status: "running", at: Date.now(), error: "", warnings: [], pending: [], restartReason: "", diskVersion };
+  const run = async () => {
+    try {
+      const result = await reconcileWithRetry(hmr, required);
+      const warnings = Array.isArray(result && result.warnings) ? result.warnings.map((x) => String(x)).slice(0, 20) : [];
+      const pending = Array.isArray(result && result.pending) ? result.pending.map((p) => ({
+        url: String(p && p.url || "").slice(0, 500),
+        reason: String(p && p.reason || "")
+      })).slice(0, 20) : [];
+      const restartReason = String(result && result.restartReason || "");
+      state().last = {
+        status: restartReason || pending.length ? "needsRestart" : "done",
+        at: Date.now(),
+        error: "",
+        warnings,
+        pending,
+        restartReason,
+        diskVersion
+      };
+      try {
+        console.error("[browserctl] hot reload " + state().last.status + (restartReason ? " (" + restartReason + ")" : ""));
+      } catch {
+      }
+    } catch (error) {
+      const msg = String(error && error.message || error);
+      state().last = { status: "failed", at: Date.now(), error: msg.slice(0, 500), warnings: [], pending: [], restartReason: "", diskVersion };
+      try {
+        console.error("[browserctl] hot reload failed:", error);
+      } catch {
+      }
+    }
+  };
+  try {
+    void run();
+  } catch {
+  }
+  sendJson(res, 200, { ok: true, started: true, diskVersion });
+};
+
 // src/host/routes/lifecycle.js
+var HOST_STARTED_AT = Math.round(Date.now() - process.uptime() * 1e3);
 var ensure = async (req, res, url) => {
   if (tunnelState.ensureRunning) {
     sendJson(res, 200, {
@@ -6068,7 +6213,16 @@ var status = async (req, res, url) => {
     startError: fwd ? "" : tunnelState.lastEnsureError,
     dsh: { pinned: !!dsh.pinned, port: dsh.port, origin: dsh.origin },
     // 重启门(kb/34.7):host 半自报内存版本,client 侧比对判错配
-    host: { version: VERSION },
+    // 2026-12-20:pid/startedAt 用于识破假重启;features 让新
+    // client 知道这个 host 是否具备热重载/重启 DSH 能力;
+    // hotReload 是最近一次热重载的结果(轮询用)。
+    host: {
+      version: VERSION,
+      pid: process.pid,
+      startedAt: HOST_STARTED_AT,
+      features: { hotReload: true, dshRestart: true },
+      hotReload: hotReloadStatus()
+    },
     tunnel: {
       ok: ready.ok,
       error: ready.ok ? "" : String(ready.error || ""),
@@ -6569,7 +6723,7 @@ var ROUTES3 = {
 // src/host/routes/account.js
 import { spawn as spawn4 } from "node:child_process";
 import crypto3 from "node:crypto";
-import path7 from "node:path";
+import path8 from "node:path";
 var oauthBegin = async (req, res, url) => {
   if (req.method !== "POST") {
     sendJson(res, 405, { ok: false, error: "POST only" });
@@ -6627,7 +6781,7 @@ var oauthOpen = async (req, res, url) => {
   for (const [bin, args] of candidates) {
     try {
       const child = spawn4(bin, args, {
-        cwd: path7.dirname(SCRIPT_PATH),
+        cwd: path8.dirname(SCRIPT_PATH),
         stdio: "ignore",
         detached: true,
         windowsHide: true
@@ -6871,81 +7025,6 @@ import net2 from "node:net";
 import os2 from "node:os";
 import { existsSync as existsSync7, mkdirSync as mkdirSync2, readFileSync as readFileSync9, rmSync as rmSync3, statSync as statSync3, writeFileSync as writeFileSync2 } from "node:fs";
 import path10 from "node:path";
-
-// src/host/hotreload.js
-import { readFileSync as readFileSync7 } from "node:fs";
-import { AsyncLocalStorage } from "node:async_hooks";
-import path8 from "node:path";
-var hostCtx = null;
-function rememberHostContext(ctx) {
-  hostCtx = ctx;
-}
-function safeGet(ctx, service) {
-  try {
-    return ctx ? ctx.get(service) : null;
-  } catch {
-    return null;
-  }
-}
-function loaderEntryStates(ctx) {
-  try {
-    const loader = safeGet(ctx, "loader");
-    if (!loader || typeof loader.entries !== "function") return null;
-    const states = /* @__PURE__ */ new Map();
-    for (const entry of loader.entries()) {
-      const id = entry && entry.options && entry.options.id;
-      if (typeof id === "string" && id !== "") states.set(id, entry.fiber && entry.fiber.state || null);
-    }
-    return states;
-  } catch {
-    return null;
-  }
-}
-function activeEntryIds(ctx) {
-  const states = loaderEntryStates(ctx);
-  if (!states) return [];
-  return [...states].filter(([, state]) => state === 2).map(([id]) => id);
-}
-function transactionContext(service) {
-  try {
-    if (service && service.executing && typeof service.executing.exit === "function") return service.executing;
-    if (service) for (const value of Object.values(service)) {
-      if (value instanceof AsyncLocalStorage) return value;
-    }
-  } catch {
-  }
-  return null;
-}
-var hotReload = async (req, res, url) => {
-  if ((req.method || "GET") !== "POST") {
-    sendJson(res, 405, { ok: false, error: "POST only" });
-    return;
-  }
-  if (!isLocalCall(req)) {
-    sendJson(res, 403, { ok: false, error: "\u4EC5\u9650\u5728\u8FD9\u53F0\u7535\u8111\u4E0A\u64CD\u4F5C(\u8FDC\u7A0B\u9762\u677F\u4E0D\u80FD\u6267\u884C\u6B64\u64CD\u4F5C)" });
-    return;
-  }
-  const hmr = safeGet(hostCtx, "hmr");
-  if (!hmr || typeof hmr.reconcileProfile !== "function" || typeof hmr.runExclusive !== "function") {
-    sendJson(res, 503, { ok: false, hotReloadSupported: false, error: "\u6B64 DSH \u672A\u63D0\u4F9B\u70ED\u91CD\u8F7D\u670D\u52A1(hmr),\u8BF7\u91CD\u542F DSH \u5B8C\u6210\u66F4\u65B0" });
-    return;
-  }
-  const required = activeEntryIds(hostCtx).filter((id) => !/browserctl/i.test(id));
-  const exit = transactionContext(hmr);
-  const inside = async () => hmr.reconcileProfile(required);
-  const request = exit ? exit.exit(() => hmr.runExclusive(inside)) : hmr.runExclusive(inside);
-  try {
-    request.catch(() => {
-    });
-  } catch {
-  }
-  let diskVersion = "";
-  try {
-    diskVersion = String(JSON.parse(readFileSync7(path8.join(PKG_ROOT, "package.json"), "utf8")).version || "");
-  } catch {
-  }
-  sendJson(res, 200, { ok: true, started: true, diskVersion });
-};
 
 // src/host/update.js
 import { spawn as spawn5 } from "node:child_process";
@@ -7210,6 +7289,22 @@ var updateCheckCache = null;
 var updateApplying = false;
 var applyProgress = { phase: "idle", pct: 0, done: 0, total: 0, error: "", at: 0 };
 var IMPORT_MAX_BYTES = 64 * 1024 * 1024;
+function tunnelWasRunning() {
+  try {
+    return readState().tunnel_ok === true;
+  } catch {
+    return false;
+  }
+}
+function restartTunnelAfterUpdate(wasRunning) {
+  if (!wasRunning) return { restarted: false, error: "" };
+  try {
+    const r = runBrowserctl(["start"]);
+    return { restarted: !!(r && r.started), error: String(r && r.error || "") };
+  } catch (e) {
+    return { restarted: false, error: String(e && e.message || e) };
+  }
+}
 var sysinfo = async (req, res, url) => {
   try {
     const r = await fetch("http://127.0.0.1:" + gatePort() + "/browserctl-gate/sysinfo", {
@@ -7357,6 +7452,10 @@ var updateCheck = async (req, res, url) => {
   return;
 };
 var updateApply = async (req, res, url) => {
+  if (!isLocalCall(req)) {
+    sendJson(res, 403, LOCAL_ONLY_DENY);
+    return;
+  }
   if (updateApplying) {
     sendJson(res, 409, { ok: false, error: "\u5DF2\u6709\u4E00\u6B21\u66F4\u65B0\u5728\u8FDB\u884C\u4E2D,\u8BF7\u7A0D\u5019" });
     return;
@@ -7387,6 +7486,7 @@ var updateApply = async (req, res, url) => {
     return;
   }
   updateApplying = true;
+  const updTunnelRunning = tunnelWasRunning();
   applyProgress = { phase: "stopping", pct: 2, done: 0, total: 0, error: "", at: Date.now() };
   const fail = (code, obj) => {
     applyProgress = {
@@ -7509,12 +7609,15 @@ var updateApply = async (req, res, url) => {
       error: "",
       at: Date.now()
     };
+    const tunnelRestart = restartTunnelAfterUpdate(updTunnelRunning);
     sendJson(res, 200, {
       ok: true,
       updatedVersion: rel.latest,
       filesCopied: result.copied,
       skippedRuntime: result.skipped.length,
       ...result.errors.length ? { warning: "frpc.exe \u88AB\u5360\u7528\u672A\u66F4\u65B0(\u65E7\u7248\u53EF\u7EE7\u7EED\u7528,\u91CD\u542F DSH \u540E\u53EF\u518D\u8BD5)" } : {},
+      ...tunnelRestart.restarted ? { tunnelRestarting: true } : {},
+      ...!tunnelRestart.restarted && tunnelRestart.error ? { tunnelRestartError: tunnelRestart.error } : {},
       restartRequired: true
     });
   } catch (e) {
@@ -7530,6 +7633,10 @@ var updateApplyStatus = async (req, res, url) => {
 var updateImport = async (req, res, url) => {
   if ((req.method || "GET") !== "POST") {
     sendJson(res, 405, { ok: false, error: "POST only" });
+    return;
+  }
+  if (!isLocalCall(req)) {
+    sendJson(res, 403, LOCAL_ONLY_DENY);
     return;
   }
   if (/-test$/.test(name)) {
@@ -7577,6 +7684,7 @@ var updateImport = async (req, res, url) => {
     return;
   }
   updateApplying = true;
+  const impTunnelRunning = tunnelWasRunning();
   const fail = (code, obj) => {
     applyProgress = {
       phase: "error",
@@ -7637,6 +7745,7 @@ var updateImport = async (req, res, url) => {
     const warnings = [];
     if (v.sameVersion) warnings.push("\u5BFC\u5165\u5305\u4E0E\u5F53\u524D\u7248\u672C\u76F8\u540C,\u5DF2\u6309\u4FEE\u590D\u65B9\u5F0F\u91CD\u65B0\u5B89\u88C5");
     if (result.errors.length) warnings.push("frpc.exe \u88AB\u5360\u7528\u672A\u66F4\u65B0(\u65E7\u7248\u53EF\u7EE7\u7EED\u7528,\u91CD\u542F DSH \u540E\u53EF\u518D\u8BD5)");
+    const tunnelRestart = restartTunnelAfterUpdate(impTunnelRunning);
     sendJson(res, 200, {
       ok: true,
       updatedVersion: v.pkgVer,
@@ -7644,6 +7753,8 @@ var updateImport = async (req, res, url) => {
       skippedRuntime: result.skipped.length,
       ...v.sameVersion ? { sameVersion: true } : {},
       ...warnings.length ? { warning: warnings.join(";") } : {},
+      ...tunnelRestart.restarted ? { tunnelRestarting: true } : {},
+      ...!tunnelRestart.restarted && tunnelRestart.error ? { tunnelRestartError: tunnelRestart.error } : {},
       restartRequired: true
     });
   } catch (e) {
@@ -7995,14 +8106,107 @@ var ROUTES6 = {
   "/browserctl/api/webpair": (req, res, url) => req.method === "POST" ? webpairPost(req, res, url) : webpairGet(req, res)
 };
 
-// src/host/routes/index.js
+// src/host/routes/dsh-restart.js
+import { spawn as spawn7 } from "node:child_process";
+import { mkdirSync as mkdirSync3, rmSync as rmSync4, writeFileSync as writeFileSync3 } from "node:fs";
+import os3 from "node:os";
+import path11 from "node:path";
+var DETACHED_PROCESS = 8;
+var CREATE_NEW_PROCESS_GROUP = 512;
+var CREATE_BREAKAWAY_FROM_JOB = 16777216;
+var CREATE_NO_WINDOW = 134217728;
+var WIN_FLAGS = DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_BREAKAWAY_FROM_JOB | CREATE_NO_WINDOW;
+function psSingleQuote(value) {
+  return "'" + String(value || "").replace(/'/g, "''") + "'";
+}
+function dshExecutable() {
+  const exe = String(process.execPath || "");
+  const base = path11.basename(exe).toLowerCase();
+  const lower = exe.toLowerCase();
+  if (/dsh next|deepseek harness|dsh-next/.test(base) || /dsh next|deepseek harness/.test(lower)) return exe;
+  return "";
+}
+function buildHelper(ppid, exe) {
+  return [
+    "$ErrorActionPreference = 'SilentlyContinue'",
+    "Start-Sleep -Seconds 2",
+    "taskkill /PID " + ppid + " /T /F | Out-Null",
+    "Start-Sleep -Seconds 2",
+    "Start-Process -FilePath " + psSingleQuote(exe) + " -WorkingDirectory " + psSingleQuote(path11.dirname(exe))
+  ].join("\r\n");
+}
+function buildLauncher(helperPath) {
+  return [
+    "$ErrorActionPreference = 'Stop'",
+    "$cmd = " + psSingleQuote('powershell.exe -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File "' + helperPath + '"'),
+    "Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmd } | Out-Null"
+  ].join("\r\n");
+}
+var dshRestart = async (req, res, url) => {
+  if ((req.method || "GET") !== "POST") {
+    sendJson(res, 405, { ok: false, error: "POST only" });
+    return;
+  }
+  if (!isLocalCall(req)) {
+    sendJson(res, 403, LOCAL_ONLY_DENY);
+    return;
+  }
+  const exe = dshExecutable();
+  const ppid = Number(process.ppid) || 0;
+  if (!exe || !ppid) {
+    sendJson(res, 501, { ok: false, error: "\u4EC5\u652F\u6301\u5728 DSH \u684C\u9762\u7AEF\u5185\u91CD\u542F\uFF08\u5F00\u53D1\u547D\u4EE4\u884C\u73AF\u5883\u8BF7\u624B\u52A8\u91CD\u542F\uFF09" });
+    return;
+  }
+  const tmpDir = path11.join(os3.tmpdir(), "dshremote-restart-" + ppid + "-" + Date.now());
+  const helperPath = path11.join(tmpDir, "restart.ps1");
+  const launcherPath = path11.join(tmpDir, "launch.ps1");
+  try {
+    mkdirSync3(tmpDir, { recursive: true });
+    writeFileSync3(helperPath, buildHelper(ppid, exe), "utf8");
+    writeFileSync3(launcherPath, buildLauncher(helperPath), "utf8");
+    const child = spawn7("powershell.exe", [
+      "-NoProfile",
+      "-WindowStyle",
+      "Hidden",
+      "-ExecutionPolicy",
+      "Bypass",
+      "-File",
+      launcherPath
+    ], {
+      detached: true,
+      stdio: "ignore",
+      windowsHide: true,
+      creationflags: WIN_FLAGS
+    });
+    child.on("error", () => {
+    });
+    child.unref();
+  } catch (e) {
+    sendJson(res, 500, { ok: false, error: "\u51C6\u5907\u91CD\u542F DSH \u5931\u8D25:" + String(e && e.message || e) });
+    return;
+  }
+  const cleanup = setTimeout(() => {
+    try {
+      rmSync4(tmpDir, { recursive: true, force: true });
+    } catch {
+    }
+  }, 5 * 60 * 1e3);
+  if (cleanup.unref) cleanup.unref();
+  sendJson(res, 200, { ok: true, restarting: true, pid: ppid, exe });
+};
 var ROUTES7 = {
+  "/browserctl/api/dsh-restart": dshRestart
+};
+
+// src/host/routes/index.js
+var ROUTES8 = {
   ...ROUTES,
   ...ROUTES2,
   ...ROUTES3,
   ...ROUTES4,
   ...ROUTES5,
-  ...ROUTES6
+  ...ROUTES6,
+  ...ROUTES7
 };
 
 // src/host/selfheal.js
@@ -8095,7 +8299,7 @@ function apply(ctx, config2 = {}) {
         sendJson(res, 403, { ok: false, error: "\u8DE8\u7AD9\u8BF7\u6C42\u88AB\u62D2\u7EDD:\u72B6\u6001\u53D8\u66F4\u4EC5\u63A5\u53D7\u540C\u6E90\u8C03\u7528" });
         return;
       }
-      const routeHandler = ROUTES7[route];
+      const routeHandler = ROUTES8[route];
       if (routeHandler) {
         await routeHandler(req, res, url);
         return;
@@ -8218,7 +8422,7 @@ function apply(ctx, config2 = {}) {
   }, "dshremote: tunnel self-heal");
   if (process.platform === "win32") {
     ctx.effect(() => {
-      const script = path11.join(CORE_DIR, "win_push.py");
+      const script = path12.join(CORE_DIR, "win_push.py");
       if (!existsSync8(script)) return void 0;
       const py = resolvePython();
       if (py.missing) {
@@ -8226,7 +8430,7 @@ function apply(ctx, config2 = {}) {
         return void 0;
       }
       try {
-        const child = spawn7(py.cmd, [...py.pre, script], {
+        const child = spawn8(py.cmd, [...py.pre, script], {
           cwd: CORE_DIR,
           env: { ...process.env, BC_FWD_PORT: String(gatePort()) },
           stdio: "ignore",
@@ -8305,11 +8509,11 @@ function apply(ctx, config2 = {}) {
           "if alive:",
           "    sys.exit(0)",
           "subprocess.Popen([sys.executable, " + JSON.stringify(String(SCRIPT_PATH)) + ', "stop"],',
-          "    cwd=" + JSON.stringify(String(path11.dirname(SCRIPT_PATH))) + ",",
+          "    cwd=" + JSON.stringify(String(path12.dirname(SCRIPT_PATH))) + ",",
           '    creationflags=(0x00000008 | 0x00000200 | 0x01000000 | 0x08000000) if os.name == "nt" else 0)'
         ].join("\n");
-        const stopper = spawn7(py.cmd, [...py.pre, "-c", guard], {
-          cwd: path11.dirname(SCRIPT_PATH),
+        const stopper = spawn8(py.cmd, [...py.pre, "-c", guard], {
+          cwd: path12.dirname(SCRIPT_PATH),
           stdio: "ignore",
           detached: true,
           windowsHide: true,

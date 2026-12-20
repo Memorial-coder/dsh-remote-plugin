@@ -11,6 +11,7 @@ import { ROUTES as securityRoutes } from './security.js'
 import { ROUTES as accountRoutes } from './account.js'
 import { ROUTES as pluginRoutes } from './plugin.js'
 import { ROUTES as webpairRoutes } from './webpair.js'
+import { ROUTES as desktopRoutes } from './dsh-restart.js'
 
 export const ROUTES = {
   ...lifecycleRoutes,
@@ -19,4 +20,5 @@ export const ROUTES = {
   ...accountRoutes,
   ...pluginRoutes,
   ...webpairRoutes,
+  ...desktopRoutes,
 }

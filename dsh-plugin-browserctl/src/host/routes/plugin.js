@@ -16,6 +16,7 @@ import {
   EVENTS_PATH,
   EXTRACT_PY,
   GITHUB_ADD_CMD,
+  LOCAL_ONLY_DENY,
   OFFICIAL_API_BASE,
   PKG_ROOT,
   ROOT,
@@ -25,9 +26,9 @@ import {
   name,
 } from '../const.js'
 import { readSecrets, readState, writeSecrets } from '../state-io.js'
-import { gatePort, runBrowserctlAsync } from '../tunnel.js'
+import { gatePort, runBrowserctl, runBrowserctlAsync } from '../tunnel.js'
 import { PY_NOT_FOUND, resolvePython } from '../elevate.js'
-import { apiAuthorized, csrfBlocked, readRawBody, sendJson } from '../auth.js'
+import { apiAuthorized, csrfBlocked, isLocalCall, readRawBody, sendJson } from '../auth.js'
 import { TICKET_DIAG_LOG_SPECS, diagRedact, exportDir, tailLogText } from '../gate-readers.js'
 import { hostVersionLines, readHostVersions } from '../hostver.js'
 import { hotReload } from '../hotreload.js'
@@ -54,6 +55,23 @@ let applyProgress = { phase: 'idle', pct: 0, done: 0, total: 0, error: '', at: 0
 // 导入更新的上传体上限(2026-12-19):真包 6~7MB,64MB 与闸机 MAX_RESPONSE_BYTES 同量级;
 // 超限基本是选错文件,尽早 413。
 const IMPORT_MAX_BYTES = 64 * 1024 * 1024
+
+/** 更新前记下隧道是否在跑:更新流程会先 stop(写 tunnel_ok=false),成功后要
+ *  用新 browserctl.py 重新拉起,否则 bootEnsureTick 因 tunnel_ok!==true 永远不恢复。 */
+function tunnelWasRunning() {
+  try { return readState().tunnel_ok === true } catch { return false }
+}
+
+/** 更新成功后重启闸机/隧道(新代码)。异步 detached,不等就绪;面板 5s 轮询自会看到。 */
+function restartTunnelAfterUpdate(wasRunning) {
+  if (!wasRunning) return { restarted: false, error: '' }
+  try {
+    const r = runBrowserctl(['start'])
+    return { restarted: !!(r && r.started), error: String((r && r.error) || '') }
+  } catch (e) {
+    return { restarted: false, error: String((e && e.message) || e) }
+  }
+}
 
 const sysinfo = async (req, res, url) => {
           // 遥测:闸机要求会话验证,host 代理带管理令牌;闸机侧自带 10s 缓存
@@ -222,6 +240,9 @@ const updateApply = async (req, res, url) => {
           // 一键自更新(POST,CSRF 保护清单内):停隧道 → 下载官网 zip → 大小校验 → Python
           // 安全解包 → 覆盖插件目录(运行态绝不覆盖) → 回 restartRequired。
           // 仅「本地目录」安装形态;测试副本/包安装/git 仓库目录一律拒绝(理由见各自文案)。
+          // 2026-12-20:更新会先停隧道并覆盖运行文件,远程面板触发等于自己断自己的链路,
+          // 统一收口到本机(与 gate-restart / elevate 同口径)。
+          if (!isLocalCall(req)) { sendJson(res, 403, LOCAL_ONLY_DENY); return }
           if (updateApplying) {
             sendJson(res, 409, { ok: false, error: '已有一次更新在进行中,请稍候' })
             return
@@ -255,6 +276,7 @@ const updateApply = async (req, res, url) => {
             return
           }
           updateApplying = true
+          const updTunnelRunning = tunnelWasRunning()
           // 进度阶段 0=停隧道,下载 5-95,解包 96,覆盖 98,完成 100
           applyProgress = { phase: 'stopping', pct: 2, done: 0, total: 0, error: '', at: Date.now() }
           // 失败出口统一收口:既回 JSON 也把进度快照标成 error,面板轮询能看到终态
@@ -377,12 +399,18 @@ const updateApply = async (req, res, url) => {
             }
             applyProgress = { phase: 'done', pct: 100, done: applyProgress.done,
                               total: applyProgress.total, error: '', at: Date.now() }
+            // 2026-12-20:更新成功后用新的 browserctl.py 重新拉起闸机/隧道。
+            // 老流程只 stop 不 start,而 stop 会把 tunnel_ok 写 false,重启后
+            // bootEnsureTick 因此不会自动恢复——用户必须手动点「开始控制」。
+            const tunnelRestart = restartTunnelAfterUpdate(updTunnelRunning)
             sendJson(res, 200, {
               ok: true,
               updatedVersion: rel.latest,
               filesCopied: result.copied,
               skippedRuntime: result.skipped.length,
               ...(result.errors.length ? { warning: 'frpc.exe 被占用未更新(旧版可继续用,重启 DSH 后可再试)' } : {}),
+              ...(tunnelRestart.restarted ? { tunnelRestarting: true } : {}),
+              ...(!tunnelRestart.restarted && tunnelRestart.error ? { tunnelRestartError: tunnelRestart.error } : {}),
               restartRequired: true,
             })
         } catch (e) {
@@ -409,6 +437,8 @@ const updateImport = async (req, res, url) => {
           // local + package(npm/github 用户原生更新走 GitHub,国内常被卡,恰是最需要这条
           // 通道的人群);其余守卫(测试副本/git 仓库/运行态白名单)与一键更新一致。
           if ((req.method || 'GET') !== 'POST') { sendJson(res, 405, { ok: false, error: 'POST only' }); return }
+          // 2026-12-20:与 update-apply 同口径,更新会停隧道/覆盖运行文件,只允许本机触发。
+          if (!isLocalCall(req)) { sendJson(res, 403, LOCAL_ONLY_DENY); return }
           if (/-test$/.test(name)) {
             sendJson(res, 403, { ok: false, error: '测试副本不支持导入更新:覆盖工作区会丢开发态,请用发布工具同步正式版' })
             return
@@ -453,6 +483,7 @@ const updateImport = async (req, res, url) => {
             return
           }
           updateApplying = true
+          const impTunnelRunning = tunnelWasRunning()
           // 失败出口统一收口:既回 JSON 也把进度快照标成 error,面板轮询能看到终态
           const fail = (code, obj) => {
             applyProgress = { phase: 'error', pct: applyProgress.pct, done: applyProgress.done,
@@ -512,6 +543,8 @@ const updateImport = async (req, res, url) => {
             const warnings = []
             if (v.sameVersion) warnings.push('导入包与当前版本相同,已按修复方式重新安装')
             if (result.errors.length) warnings.push('frpc.exe 被占用未更新(旧版可继续用,重启 DSH 后可再试)')
+            // 2026-12-20:更新成功后用新的 browserctl.py 重新拉起闸机/隧道(同 update-apply)。
+            const tunnelRestart = restartTunnelAfterUpdate(impTunnelRunning)
             sendJson(res, 200, {
               ok: true,
               updatedVersion: v.pkgVer,
@@ -519,6 +552,8 @@ const updateImport = async (req, res, url) => {
               skippedRuntime: result.skipped.length,
               ...(v.sameVersion ? { sameVersion: true } : {}),
               ...(warnings.length ? { warning: warnings.join(';') } : {}),
+              ...(tunnelRestart.restarted ? { tunnelRestarting: true } : {}),
+              ...(!tunnelRestart.restarted && tunnelRestart.error ? { tunnelRestartError: tunnelRestart.error } : {}),
               restartRequired: true,
             })
           } catch (e) {

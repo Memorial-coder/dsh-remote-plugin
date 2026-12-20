@@ -111,7 +111,7 @@ export const API_P = apiPrefix()
 // 面板(1.1.20 发版日实测)。对策=版本握手:host 半 1.1.21 起 /api/status 带
 // host.version,client 侧据 hostVersionMismatch 把整面板降级为「重启生效」门,
 // 不挂任何业务卡,杜绝错配期的崩溃与 unknown route。
-function cmpVer3(a, b) {
+export function cmpVer3(a, b) {
   const pa = String(a).split('.')
   const pb = String(b).split('.')
   for (let i = 0; i < 3; i++) {
@@ -124,6 +124,9 @@ function cmpVer3(a, b) {
 // host 半从本版本起在 /api/status 上报 host.version;更旧的 host 响应里没这个字段。
 // (1.1.21 号段被并发的灰度批次占用,本字段随 1.1.22 上线)
 export const HOST_VERSION_FIELD_SINCE = '1.1.22'
+// 「立即热重载」路由从 1.1.26 起才在 host 半注册;低于它的 host 必然 404,
+// 界面不能把「重启门」里唯一的活路押在这个按钮上。
+export const HOT_RELOAD_SINCE = '1.1.26'
 export function hostVersionMismatch(clientVersion, hostVersion) {
   const c = String(clientVersion || '')
   if (!c || c === 'dev') return false // dev 构建/未知版本不判门

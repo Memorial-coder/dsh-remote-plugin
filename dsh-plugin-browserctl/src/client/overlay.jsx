@@ -3,7 +3,7 @@
 // HOOK_OVERRIDE={3:tabId} 逐页签渲染,顺序即契约,绝不可重排)。
 
 import { useState, useEffect, useRef } from 'react'
-import { IS_TEST, lsGet, lsSet, msgIsSeen, API_P, VERSION, ABOUT_LINKS, LEGAL_LINKS, STAR_ASK_KEY, PANEL_EVT, hostVersionMismatch } from './const.js'
+import { IS_TEST, lsGet, lsSet, msgIsSeen, API_P, VERSION, ABOUT_LINKS, LEGAL_LINKS, STAR_ASK_KEY, PANEL_EVT, hostVersionMismatch, HOT_RELOAD_SINCE, cmpVer3 } from './const.js'
 import { useQr, useCountdown, useCtlStatus } from './hooks.js'
 import { Svg } from './icons.jsx'
 import { Button, BaseModal, MODAL_Z_PROMPT, MODAL_STACK } from './ui.jsx'
@@ -96,32 +96,10 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   // 给明示退路,门照旧。
   const [hotReloading, setHotReloading] = useState(false)
   const [hotReloadMsg, setHotReloadMsg] = useState('')
-  const hotReloadNow = async () => {
-    if (hotReloading) return
-    setHotReloading(true)
-    setHotReloadMsg('')
-    try {
-      const r = await fetch(API_P + '/browserctl/api/hot-reload', { method: 'POST', cache: 'no-store' })
-      if (r.status === 404) {
-        // 旧 host 半没这条路由(本功能之前发布的版本):热重载无从谈起
-        setHotReloadMsg(t('hotReloadFail404'))
-        setHotReloading(false)
-        return
-      }
-      const j = await r.json().catch(() => ({}))
-      if (j && j.ok) {
-        // 重组在 host 半后台跑(unlag 口径):给足时间再整页重载,装新 client bundle。
-        // 重载后重启门按版本追平与否自行判定,成败都有明确反馈,无需这里猜。
-        setTimeout(() => { try { location.reload() } catch (_) {} }, 3000)
-        return // 保持 loading 态穿过重载
-      }
-      setHotReloadMsg((j && j.error) || t('hotReloadFail'))
-      setHotReloading(false)
-    } catch (e) {
-      setHotReloadMsg(t('hotReloadFail') + ' ' + String((e && e.message) || e))
-      setHotReloading(false)
-    }
-  }
+  const [dshRestarting, setDshRestarting] = useState(false)
+  const [unlagAvailable, setUnlagAvailable] = useState(false)
+  // 「我已重启」的基线:pid + startedAt 不变 = DSH 根本没有退出(closeToTray)
+  const restartBaselineRef = useRef(null)
   const guideVisible = !guideHidden && pairedKnown && !hasPaired
     && !(cfgMode === 'official' && !acctMe)
   // 插件有新版本 → 弹提示弹窗(与「未登录提示」同款居中面板,不是横幅)
@@ -531,6 +509,160 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   // useCtlStatus 每 5s 实探 /api/status,两处判定从此同源(2026-11-29 用户反馈:
   // 「明明显示正在控制了,却显示未开启,这两个好像判定不一样」)。
   const ctl = useCtlStatus(open, reloadToken)
+  // ---- 重启门/热重载(2026-12-20 补强) ----
+  const hostVersion = ctl ? String(ctl.hostVersion || '') : ''
+  // host 半从 1.1.26 起才注册 /hot-reload;更旧的 host 按钮必然 404。
+  // 新 host 还会在 status.host.features 里显式声明能力,优先用能力位。
+  const hostSupportsHotReload = !!(ctl && (
+    (ctl.hostFeatures && ctl.hostFeatures.hotReload === true)
+    || (hostVersion !== '' && cmpVer3(hostVersion, HOT_RELOAD_SINCE) >= 0)))
+  const hostSupportsDshRestart = !!(ctl && ctl.hostFeatures && ctl.hostFeatures.dshRestart === true)
+  const gateVisible = !!(open && ctl && hostVersionMismatch(VERSION, ctl.hostVersion))
+
+  // 旧 host 没有热重载路由时,dsh-unlag 的刷新按钮是唯一免重启的出路。
+  // 只在重启门出现且本机面板时探测;/dsh-unlag/state 是只读端点。
+  useEffect(() => {
+    if (!gateVisible) { setUnlagAvailable(false); return }
+    if (API_P !== '') { setUnlagAvailable(false); return }
+    let alive = true
+    fetch('/dsh-unlag/state', { cache: 'no-store' })
+      .then(r => (r.ok ? r.json() : null))
+      .then(j => { if (alive) setUnlagAvailable(!!j && typeof j.version === 'string') })
+      .catch(() => { if (alive) setUnlagAvailable(false) })
+    return () => { alive = false }
+  }, [gateVisible, hostVersion, ctl && ctl.hostPid])
+
+  // 基线只在首次看到门时记录;门消失(重启成功)后清空。
+  useEffect(() => {
+    if (gateVisible && ctl && !restartBaselineRef.current) {
+      restartBaselineRef.current = { pid: ctl.hostPid || 0, startedAt: ctl.hostStartedAt || 0 }
+    }
+    if (!gateVisible) restartBaselineRef.current = null
+  }, [gateVisible, ctl && ctl.hostPid, ctl && ctl.hostStartedAt])
+
+  // 轮询 host.version / hotReload 结果:成功换装后再 reload,避免 3s 刷在重组中间态。
+  const waitForHostVersion = async (timeoutMs) => {
+    const deadline = Date.now() + (timeoutMs || 20000)
+    while (Date.now() < deadline) {
+      await new Promise(r => setTimeout(r, 500))
+      try {
+        const rr = await fetch(API_P + '/browserctl/api/status', { cache: 'no-store' })
+        if (!rr.ok) continue
+        const jj = await rr.json().catch(() => ({}))
+        const hv = String((jj.host && jj.host.version) || '')
+        const hr = (jj.host && jj.host.hotReload) || null
+        if (hr && hr.status === 'failed') return { ok: false, error: String(hr.error || t('hotReloadFail')) }
+        if (hr && hr.restartReason) return { ok: false, error: t('hotReloadRestartNeeded').replace('{reason}', hr.restartReason) }
+        if (hv && hv === VERSION) return { ok: true }
+      } catch {}
+    }
+    return { ok: false, timeout: true }
+  }
+
+  const hotReloadNow = async () => {
+    if (hotReloading) return
+    setHotReloading(true)
+    setHotReloadMsg('')
+    try {
+      const r = await fetch(API_P + '/browserctl/api/hot-reload', { method: 'POST', cache: 'no-store' })
+      if (r.status === 404) {
+        setHotReloadMsg(hostSupportsHotReload
+          ? t('hotReloadRouteMissing')
+          : t('hotReloadFail404').replace('{hv}', hostVersion ? ('v' + hostVersion) : t('restartGateHostOld')))
+        setHotReloading(false)
+        return
+      }
+      const j = await r.json().catch(() => ({}))
+      if (!j || !j.ok) {
+        setHotReloadMsg((j && j.error) || t('hotReloadFail'))
+        setHotReloading(false)
+        return
+      }
+      const got = await waitForHostVersion(20000)
+      if (got.ok) { try { location.reload() } catch (_) {} return }
+      setHotReloadMsg(got.timeout ? t('hotReloadTimeout') : (got.error || t('hotReloadFail')))
+      setHotReloading(false)
+    } catch (e) {
+      setHotReloadMsg(t('hotReloadFail') + ' ' + String((e && e.message) || e))
+      setHotReloading(false)
+    }
+  }
+
+  const dshRestartNow = async () => {
+    if (dshRestarting || hotReloading) return
+    let confirmed = true
+    try { confirmed = typeof window === 'undefined' || typeof window.confirm !== 'function' ? true : window.confirm(t('dshRestartConfirm')) } catch { confirmed = false }
+    if (!confirmed) return
+    setDshRestarting(true)
+    setHotReloadMsg('')
+    const oldPid = Number(ctl && ctl.hostPid) || 0
+    try {
+      const r = await fetch(API_P + '/browserctl/api/dsh-restart', { method: 'POST', cache: 'no-store' })
+      const j = await r.json().catch(() => ({}))
+      if (!r.ok || !j || !j.ok) {
+        setHotReloadMsg((j && j.error) || t('dshRestartFail'))
+        setDshRestarting(false)
+        return
+      }
+      setHotReloadMsg(t('dshRestartWaiting'))
+      // DSH 重启期间 origin 会短暂不可达;回来后再等 host pid 变化,然后整页刷新。
+      const deadline = Date.now() + 90000
+      while (Date.now() < deadline) {
+        await new Promise(r => setTimeout(r, 2000))
+        try {
+          const rr = await fetch(API_P + '/browserctl/api/status', { cache: 'no-store' })
+          if (!rr.ok) continue
+          const jj = await rr.json().catch(() => ({}))
+          const pid = Number(jj.host && jj.host.pid) || 0
+          const hv = String((jj.host && jj.host.version) || '')
+          if (hv && hv === VERSION && (!oldPid || !pid || pid !== oldPid)) { try { location.reload() } catch (_) {} return }
+        } catch {}
+      }
+      setHotReloadMsg(t('dshRestartTimeout'))
+      setDshRestarting(false)
+    } catch (e) {
+      setHotReloadMsg(t('dshRestartFail') + ' ' + String((e && e.message) || e))
+      setDshRestarting(false)
+    }
+  }
+
+  const unlagReloadNow = async () => {
+    if (hotReloading) return
+    setHotReloading(true)
+    setHotReloadMsg('')
+    try {
+      const r = await fetch('/dsh-unlag/reload', {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'x-dsh-unlag': 'browserctl' },
+      })
+      if (!r.ok) {
+        setHotReloadMsg(t('unlagReloadFail'))
+        setHotReloading(false)
+        return
+      }
+      const got = await waitForHostVersion(20000)
+      if (got.ok) { try { location.reload() } catch (_) {} return }
+      setHotReloadMsg(got.timeout ? t('hotReloadTimeout') : (got.error || t('hotReloadFail')))
+      setHotReloading(false)
+    } catch (e) {
+      setHotReloadMsg(t('unlagReloadFail') + ' ' + String((e && e.message) || e))
+      setHotReloading(false)
+    }
+  }
+
+  const recheckAfterRestart = () => {
+    const pid = Number(ctl && ctl.hostPid) || 0
+    const startedAt = Number(ctl && ctl.hostStartedAt) || 0
+    const base = restartBaselineRef.current
+    if (base && pid && base.pid === pid && base.startedAt === startedAt) {
+      setHotReloadMsg(t('restartGateNotRestarted'))
+      return
+    }
+    restartBaselineRef.current = pid ? { pid, startedAt } : null
+    setHotReloadMsg('')
+    setReloadToken(x => x + 1)
+  }
   // ctl===null(首拍未到)时退回旧 data 口径,避免开面板瞬间闪烁
   const ctlFwd = !!(ctl && ctl.forwarder)
   const ctlReady = !!(ctl && ctl.forwarder && ctl.tunnelOk)
@@ -681,20 +813,41 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
             <p style={{ margin: '0 0 16px', fontSize: 11, color: 'var(--dsw-alias-label-tertiary,#8b8f98)' }}>
               {t('restartGateHint')}
             </p>
+            {!hostSupportsHotReload && !unlagAvailable && !hostSupportsDshRestart && (
+              <p style={{ margin: '0 0 14px', fontSize: 11, lineHeight: '17px', color: 'var(--dsw-alias-label-secondary,#a0a4ad)' }}>
+                {t('restartGateOldHostHint')}
+              </p>
+            )}
             {/* 稍后再说=关整个面板(下次打开门仍在);不放行错配期面板——
                 新 client 调旧 host 全 404(kb/34.7 安全门),只给一条明示退路(2026-12-19) */}
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8, justifyContent: 'center', alignItems: 'center' }}>
               <Button variant="ghost" size="sm" onClick={() => actions.close()}>
                 {t('restartGateLater')}
               </Button>
-              <Button variant="ghost" size="sm" onClick={() => setReloadToken(x => x + 1)}>
+              <Button variant="ghost" size="sm" onClick={recheckAfterRestart}>
                 {t('restartGateRecheck')}
               </Button>
-              <Button variant="primary" size="sm" disabled={hotReloading} onClick={hotReloadNow}>
-                {hotReloading
-                  ? (<><span className="dshBrowserCtlSpinner" aria-hidden="true" /> {t('hotReloadDoing')}</>)
-                  : t('hotReloadBtn')}
-              </Button>
+              {hostSupportsHotReload ? (
+                <Button variant="primary" size="sm" disabled={hotReloading} onClick={hotReloadNow}>
+                  {hotReloading
+                    ? (<><span className="dshBrowserCtlSpinner" aria-hidden="true" /> {t('hotReloadDoing')}</>)
+                    : t('hotReloadBtn')}
+                </Button>
+              ) : unlagAvailable ? (
+                <Button variant="primary" size="sm" disabled={hotReloading} onClick={unlagReloadNow}>
+                  {hotReloading
+                    ? (<><span className="dshBrowserCtlSpinner" aria-hidden="true" /> {t('unlagReloadDoing')}</>)
+                    : t('unlagReloadBtn')}
+                </Button>
+              ) : null}
+              {hostSupportsDshRestart && (
+                <Button variant={hostSupportsHotReload || unlagAvailable ? 'ghost' : 'primary'} size="sm"
+                  disabled={dshRestarting || hotReloading} onClick={dshRestartNow}>
+                  {dshRestarting
+                    ? (<><span className="dshBrowserCtlSpinner" aria-hidden="true" /> {t('dshRestartDoing')}</>)
+                    : t('dshRestartBtn')}
+                </Button>
+              )}
             </div>
             {hotReloadMsg && (
               <p style={{ margin: '10px 0 0', fontSize: 11, lineHeight: '17px', color: 'var(--dsw-alias-status-danger,#e5484d)' }}>
