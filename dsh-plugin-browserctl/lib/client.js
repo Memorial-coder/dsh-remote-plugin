@@ -2533,10 +2533,6 @@ var css = `
   overflow-wrap: anywhere;
   color: var(--dsw-alias-state-error-primary, var(--dshb-danger));
 }
-/* \u89E6\u63A7\u70ED\u533A(2026-12-20 P3-2):\u52A8\u4F5C\u6761\u6309\u94AE\u81F3\u5C11 36px \u9AD8;\u7C97\u6307\u9488\u8BBE\u5907\u63D0\u9AD8\u5230 40px\u3002 */
-.dshBrowserCtlActions button {
-  min-height: 36px;
-}
 /* ---------- \u5E95\u90E8\u300C\u6C42 star\u300D\u6761(2026-11-29 \u7528\u6237\u8981\u6C42) ----------
    \u9762\u677F\u6700\u4E0B\u65B9\u8D34\u5E95\u7684\u4E00\u6761\u7A84\u63D0\u793A:\u6587\u6848\u5C45\u4E2D\u3001\u6574\u884C\u9EC4\u8272\u52A0\u7C97,\u70B9=\u6253\u5F00 GitHub \u4ED3\u5E93;
    \u53F3\u4FA7 \xD7 \u6C38\u4E45\u5173\u95ED\u3002TabBody \u672C\u6765\u5C31\u662F\u72EC\u7ACB\u6EDA\u52A8\u533A(flex:1 + overflow-y:auto),

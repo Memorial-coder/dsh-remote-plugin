@@ -311,10 +311,6 @@ export const css = `
   overflow-wrap: anywhere;
   color: var(--dsw-alias-state-error-primary, var(--dshb-danger));
 }
-/* 触控热区(2026-12-20 P3-2):动作条按钮至少 36px 高;粗指针设备提高到 40px。 */
-.dshBrowserCtlActions button {
-  min-height: 36px;
-}
 /* ---------- 底部「求 star」条(2026-11-29 用户要求) ----------
    面板最下方贴底的一条窄提示:文案居中、整行黄色加粗,点=打开 GitHub 仓库;
    右侧 × 永久关闭。TabBody 本来就是独立滚动区(flex:1 + overflow-y:auto),
