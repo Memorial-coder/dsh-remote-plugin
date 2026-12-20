@@ -116,5 +116,30 @@ check('dead frpc_pid -> pending=false', r.tunnel.pending, false)
 setup({ remote_port: 17090, frpc_pid: LIVE }, successLine)
 check('legacy alive -> ok', tunnelReady().ok, true)
 
+// 8) 2026-12-20 独立版实测:旧 frpc 的 start proxy success 在本次 start 之前,
+//    新 frpc 只写了 already exists 还没成功 → 绝不能把旧成功行当成就绪证据。
+const oldSuccess = '2026/12/20 14:03:42 [dsh_web_17090] start proxy success\n'
+const waitingRelease = '2026/12/20 14:04:07 start frpc service for config file [C:\\\\x\\\\browserctl_frpc.toml]\n'
+  + '2026/12/20 14:04:08 [dsh_web_17090] start error: proxy [browserctl.dsh_web_17090] already exists\n'
+setup({ remote_port: 17090, frpc_pid: LIVE, tunnel_ok: false,
+        tunnel_error: 'frpc 正在启动,等待端口注册到 frps…' }, oldSuccess + waitingRelease)
+r = tunnelReady()
+check('old success + waiting release -> not ok', r.ok, false)
+check('waiting release -> pending', r.tunnel.pending, true)
+
+// 9) 同样的旧成功 + 本次 already exists,但 state 是旧版的 tunnel_ok=true 假快照 →
+//    必须按 pending 拦下,不能出二维码。
+setup({ remote_port: 17090, frpc_pid: LIVE, tunnel_ok: true,
+        tunnel_error: '', watchdog_pid: LIVE }, oldSuccess + waitingRelease)
+r = tunnelReady()
+check('stale flag true + waiting release -> not ok', r.ok, false)
+check('stale flag true + waiting release -> pending', r.tunnel.pending, true)
+
+// 10) 本次 start 之后的 success 才算数
+setup({ remote_port: 17090, frpc_pid: LIVE, tunnel_ok: false,
+        tunnel_error: 'frpc 正在启动,等待端口注册到 frps…' },
+      oldSuccess + waitingRelease + '2026/12/20 14:04:41 [dsh_web_17090] start proxy success\n')
+check('current start success -> ok', tunnelReady().ok, true)
+
 console.log(bad === 0 ? '\n结论: 全部通过' : '\n结论: ' + bad + ' 项失败')
 process.exit(bad === 0 ? 0 : 1)

@@ -257,20 +257,25 @@ OFFICIAL_FRP_PORT = 17000
 # 冷启动 frpc 注册实测可达 ~31s,15s 窗口会造成「开始控制先报失败、十几秒后
 # 又自动变好」的假失败;真失败(网络不通/token 失效)的代价只是多等 30s 才报错,
 # 且失败文案按日志关键词翻译的路径不受影响。
-FRPC_READY_TIMEOUT = 45
+# 2026-12-20:frpc 撞到 frps "proxy already exists" 时会自己重试,实测 33 秒
+# 后才成功;60 秒给这个重试周期留足余量,避免 3 秒/45 秒早退把用户引向重复重启。
+FRPC_READY_TIMEOUT = 60
+# taskkill /F 后旧 KCP 连接在 frps 侧的心跳超时窗口(约 30-33s);start 前等过这段
+# 再 spawn frpc,能从源头避免 "proxy already exists"。
+FRPC_RELEASE_WAIT_SEC = 40
 
-SERVER_CONF = os.environ.get("BC_SERVER_CONF") or "/www/conf.d/remote.conf"
-SERVER_INDEX = os.environ.get("BC_SERVER_INDEX") or "/www/sites/default/index"
-SERVER_HTPASSWD = os.environ.get("BC_SERVER_HTPASSWD") or "/www/ssl/dsh.htpasswd"
-HTPASSWD_USER = os.environ.get("BC_HTPASSWD_USER") or "dsh"
-OPENRESTY = os.environ.get("BC_OPENRESTY") or "openresty"
+SERVER_CONF = "/ymz/1panel/www/conf.d/remote.ymzcc.com.conf"
+SERVER_INDEX = "/ymz/1panel/www/sites/remote.ymzcc.com/index"
+SERVER_HTPASSWD = "/ymz/1panel/www/sites/remote.ymzcc.com/ssl/dsh.htpasswd"
+HTPASSWD_USER = "memorial"
+OPENRESTY = "1Panel-openresty-JLF2"
 
 # ---- 凭据外置(源码中不再出现任何明文密钥) ----
 # 优先级:环境变量 > browserctl_secrets.json(0600, 已 gitignore) > 内置默认(仅非敏感项)
 SECRETS_FILE = HERE / "browserctl_secrets.json"
 KNOWN_HOSTS = HERE / ".ssh_known_hosts"
 SECRETS_TEMPLATE = {
-    "ssh_host": "",
+    "ssh_host": "103.236.91.7",
     "ssh_user": "root",
     "ssh_password": "",
     "ssh_key": "",
@@ -289,7 +294,7 @@ def load_secrets():
             data.update(json.loads(SECRETS_FILE.read_text(encoding="utf-8")))
     except Exception:
         pass
-    data["ssh_host"] = os.environ.get("BROWSERCTL_SSH_HOST") or data.get("ssh_host") or ""
+    data["ssh_host"] = os.environ.get("BROWSERCTL_SSH_HOST") or data.get("ssh_host") or "103.236.91.7"
     data["frp_server_host"] = os.environ.get("BROWSERCTL_FRP_HOST") or data.get("frp_server_host") or ""
     data["ssh_user"] = os.environ.get("BROWSERCTL_SSH_USER") or data.get("ssh_user") or "root"
     data["ssh_password"] = os.environ.get("BROWSERCTL_SSH_PASSWORD") or data.get("ssh_password") or ""
@@ -320,7 +325,6 @@ def _mask_secret(value):
     if len(s) <= 6:
         return "*" * len(s)
     return "%s…%s(len=%d)" % (s[:4], s[-2:], len(s))
-
 
 # ---- 日志脱敏（红线 #7 的代码级强制）----------------------------------------
 # 此前「密钥不打印」只是文档约定：闸机有 60+ 处 print / 日志写入，没有必经出口。
@@ -17826,6 +17830,7 @@ def _gate_lease_heartbeat_tick(st, now, port, secret, mode):
         "leaseSeq": seq,
         "sleepStopped": seq if mode == "sleeping" else 0,
         "awakeReady": seq if mode == "waking" and st.get("tunnel_ok") else 0,
+        "tunnelOk": bool(st.get("tunnel_ok")),
         "businessAt": business_at,
         "busyUntil": busy_until,
     }).encode("utf-8")
@@ -17918,6 +17923,7 @@ def _gate_heartbeat_tick():
             # 老服务端忽略本字段。
             "webpairEnabled": bool(st.get("webpair_enabled")),
             "leaseV1": 1,
+            "tunnelOk": bool(st.get("tunnel_ok")),
             "businessAt": _business_snapshot()[0],
             "busyUntil": _business_snapshot()[1],
             "awakeReady": int(st.get("lease_seq") or 0) if st.get("tunnel_ok") else 0,
@@ -18322,7 +18328,7 @@ def cmd_watch():
                 # frpc 活着但状态是「未就绪」(旧版 state 没字段 / 上次判定失败):
                 # 回读日志,如果其实已经注册成功(frpc 自己重试成功的情况),立即修正状态,
                 # 否则插件会一直显示"隧道未连通"却又不重建。
-                txt = _frpc_log_tail(max(0, _frpc_log_size() - 65536))
+                txt = _frpc_log_tail(max(0, _frpc_log_size() - 262144))
                 want = int(st.get("remote_port") or 0)
                 have = _last_success_port(txt)
                 if have and want and have != want:
@@ -18335,7 +18341,7 @@ def cmd_watch():
                 # tunnel_ok=True 也要校验端口:claim-port 换端口后,残留的旧 frpc 仍注册
                 # 旧端口,服务器注册表却是新端口 → 公网 502(state 却显示就绪)。
                 want = int(st.get("remote_port") or 0)
-                have = _last_success_port(_frpc_log_tail(max(0, _frpc_log_size() - 65536)))
+                have = _last_success_port(_frpc_log_tail(max(0, _frpc_log_size() - 262144)))
                 if have and want and have != want:
                     need.append("frpc")
             if str(st.get("tunnel_mode") or "active") in ("stopping", "sleeping"):
@@ -18413,7 +18419,7 @@ def cmd_watch():
                     with _ctl_release(lock):
                         st_l = read_state()  # 锁内重读:可能已被别的进程拉好
                         _want = int(st_l.get("remote_port") or 0)
-                        _have = _last_success_port(_frpc_log_tail(max(0, _frpc_log_size() - 65536)))
+                        _have = _last_success_port(_frpc_log_tail(max(0, _frpc_log_size() - 262144)))
                         if not st_l.get("frpc_pid") or _pid_verified_dead(st_l.get("frpc_pid")):
                             _mark_tunnel(False, "frpc 进程不存在,看门狗正在重拉", _want)
                             try:
@@ -18623,7 +18629,7 @@ def frpc_toml_path():
     return HERE / "browserctl_frpc.toml"
 
 
-def _frpc_log_tail(offset=0, limit=131072):
+def _frpc_log_tail(offset=0, limit=262144):
     """读 frpc 日志(从 offset 起,最多 limit 字节)。
 
     只取「本次 frpc 启动之后」写入的内容,用于判断隧道是否真的注册成功。"""
@@ -18649,9 +18655,23 @@ def _frpc_log_size():
         return 0
 
 
+# frpc 每次启动都会写这一行;就绪判定/端口判定只能看「本次启动之后」的日志,
+# 否则上一次 frpc 的 start proxy success 会冒充本次成功(2026-12-20 独立版实测:
+# 14:04:07 的新 frpc 还在 already exists,14:03:42 的旧成功行让闸机在 14:04:22
+# 就写了 tunnel_ok=true,比真正成功早 19 秒)。
+_FRPC_START_MARK = "start frpc service for config file"
+
+
+def _log_since_last_start(text):
+    """只截取最后一次 frpc 启动之后的日志;没有启动标记时退回原文(兼容旧日志)。"""
+    s = text or ""
+    i = s.rfind(_FRPC_START_MARK)
+    return s[i:] if i >= 0 else s
+
+
 def _tunnel_log_ready(text):
     """frpc 日志出现 start proxy success = 远端端口已在 frps 上监听成功。"""
-    return "start proxy success" in (text or "")
+    return "start proxy success" in _log_since_last_start(text)
 
 
 def _last_success_port(text):
@@ -18662,7 +18682,7 @@ def _last_success_port(text):
     也为真,唯独端口对不上 —— 服务器按新端口转发到 frps 上并不存在的 proxy,手机打开
     仍然 502,而 state 却显示隧道就绪(2026-11-06 实际踩到)。"""
     port = 0
-    for line in (text or "").splitlines():
+    for line in _log_since_last_start(text).splitlines():
         if "start proxy success" not in line:
             continue
         m = re.search(r"dsh_web_(\d+)", line)
@@ -18745,9 +18765,14 @@ def _wait_tunnel_ready(offset, timeout=FRPC_READY_TIMEOUT):
             seen = (seen + txt)[-65536:]
         if _tunnel_log_ready(txt):
             return True, seen
-        # frpc 已经明确报错:它自己会退避重试,再给 3 秒;仍无成功就判失败
-        if ("login to server failed" in txt or "start error" in txt
-                or "already exists" in txt):
+        # already exists = frps 上一条旧 KCP 连接还没被心跳超时释放(约 30 秒),
+        # frpc 自己会在约 33 秒后重试成功。这里必须等满 deadline,不能 3 秒判死:
+        # 用户看到失败再点一次「开始控制」会杀掉正在重试的 frpc,重新开始 33 秒窗口。
+        if "already exists" in txt:
+            time.sleep(0.5)
+            continue
+        # 其它明确错误:再给 3 秒;仍无成功就判失败
+        if "login to server failed" in txt or "start error" in txt:
             time.sleep(3.0)
             txt2 = _frpc_log_tail(offset)
             if txt2:
@@ -18985,7 +19010,7 @@ def ensure_tunnel(remote_port=REMOTE_PORT, wake_seq=None):
         return
     if pid and _pid_alive(pid) is True:
         # 已在运行:回读日志确认它真的注册成功过(进程活着不代表隧道可用)
-        recent = _frpc_log_tail(max(0, _frpc_log_size() - 65536))
+        recent = _frpc_log_tail(max(0, _frpc_log_size() - 262144))
         running_port = _last_success_port(recent)
         running_local = int(state.get("frpc_local_port") or old_local or 0)
         local_changed = bool(running_local and running_local != FWD_PORT)
@@ -19020,10 +19045,38 @@ def ensure_tunnel(remote_port=REMOTE_PORT, wake_seq=None):
             print("frpc 已在运行(pid=%d) → 远端端口 %d" % (pid, remote_port))
             return remote_port
         else:
+            # 当前 frpc 还停在 already exists:frps 的上一条 KCP 连接要等心跳超时
+            # (~30s)才释放,frpc 自己会在 ~33s 后重试成功。这里等它,不要抛错让
+            # 用户再点一次「开始控制」——第二次点击会杀掉正在重试的 frpc,重新计时。
+            if "already exists" in _log_since_last_start(recent) and int(remote_port) > 0:
+                deadline = time.time() + FRPC_READY_TIMEOUT
+                while time.time() < deadline:
+                    tail = _frpc_log_tail(max(0, _frpc_log_size() - 262144))
+                    if _last_success_port(tail) == int(remote_port):
+                        _mark_tunnel(True, "", remote_port)
+                        try:
+                            update_state(lambda s: {**s, "frpc_local_port": FWD_PORT})
+                        except Exception:
+                            pass
+                        print("frpc 已重试成功(pid=%d) → 远端端口 %d" % (pid, remote_port), flush=True)
+                        return remote_port
+                    time.sleep(0.5)
             err = ("frpc 进程在运行(pid=%d),但日志里没有 start proxy success,隧道可能没连上;\n"
                    "先执行 python browserctl.py stop 再 start,或查看 %s") % (pid, FRPC_LOG)
             _mark_tunnel(False, err, remote_port)
             raise SystemExit(err)
+    # 上一次 frpc 被 taskkill /F 后,frps 侧旧 KCP 连接要等心跳超时(~30s)才释放;
+    # 这里给足窗口再 spawn,避免 start 立即撞 "proxy already exists" 的 33 秒重试。
+    # 该字段只由 cmd_stop 在真正杀掉 frpc 时写入,普通启动/重启 DSH 不受影响。
+    try:
+        _stopped_at = float(read_state().get("frpc_stopped_at") or 0)
+    except (TypeError, ValueError):
+        _stopped_at = 0.0
+    if _stopped_at > 0:
+        _remain = FRPC_RELEASE_WAIT_SEC - (time.time() - _stopped_at)
+        if 0 < _remain <= FRPC_RELEASE_WAIT_SEC:
+            print("[提示] 等待 frps 释放旧 frpc 连接 %d 秒…" % int(_remain + 0.999), flush=True)
+            time.sleep(_remain)
     if not FRPC.exists():
         raise SystemExit("未找到 frpc.exe: %s" % FRPC)
     offset = _frpc_log_size()
@@ -19057,7 +19110,7 @@ def ensure_tunnel(remote_port=REMOTE_PORT, wake_seq=None):
         # 杀掉重复的、把 state 指向真正在服务的那份、判隧道就绪 ——
         # 用户不必再点一次「开始控制」,隧道也不会因为一次竞态就"假死"。
         want = int(remote_port or 0)
-        tail_all = _frpc_log_tail(max(0, _frpc_log_size() - 65536))
+        tail_all = _frpc_log_tail(max(0, _frpc_log_size() - 262144))
         if "already exists" in (log_text or "") and want > 0 and _last_success_port(tail_all) == want:
             keep = 0
             try:
@@ -19829,7 +19882,7 @@ def cmd_secrets_init():
     ssh_password = "" if ssh_key else ask("SSH 密码(建议改用密钥)", "ssh_password", True)
     frp_token = ask("FRP 认证 Token", "frp_token", True)
     data = {
-        "ssh_host": ssh_host or "",
+        "ssh_host": ssh_host or "103.236.91.7",
         "ssh_user": ssh_user or "root",
         "ssh_password": ssh_password,
         "ssh_key": ssh_key,
@@ -19848,10 +19901,10 @@ def _run(s, cmd):
     return code, out, err
 
 
-# 必须落在容器可见的挂载点里(宿主机挂载目录 => 容器路径)。
+# 必须落在容器可见的挂载点里:/ymz/1panel/www(宿主机) => /www(容器)。
 # 之前放 /opt/frp,容器内根本看不到 -> Lua 的注册表校验被静默跳过。
-DEVICE_REGISTRY_PATH = os.environ.get("BC_DEVICE_REGISTRY_PATH") or "/www/dsh/device_registry.json"
-DEVICE_REGISTRY_DIR = os.environ.get("BC_DEVICE_REGISTRY_DIR") or "/www/dsh"
+DEVICE_REGISTRY_PATH = "/ymz/1panel/www/dsh/device_registry.json"
+DEVICE_REGISTRY_DIR = "/ymz/1panel/www/dsh"
 LEGACY_REGISTRY_PATH = "/opt/frp/device_registry.json"
 
 
@@ -20670,12 +20723,15 @@ def cmd_stop(force=False):
         st = read_state()
         leftovers = []
         pop_keys = []   # 只 pop 真正清掉的 pid 键;提权残留的键必须留在 state 里
+        frpc_killed = False
         for key in ("frpc_pid", "fwd_pid", "watchdog_pid"):
             pid = st.get(key)
             # kb/06 #58:只有「确认活着」才去杀;None(沙箱 tasklist 被拒)不杀也不清
             # 记录——误杀误清都会造成重复拉起,保留记录等有权限的环境再处理。
             _tri = _pid_alive(pid) if pid else False
             if pid and _tri is True:
+                if key == "frpc_pid":
+                    frpc_killed = True
                 _run_hidden(["taskkill", "/PID", str(pid), "/T", "/F"],
                             capture_output=True, timeout=15)
                 if _pid_alive(pid) is True:
@@ -20740,8 +20796,12 @@ def cmd_stop(force=False):
         # 上次成功的残留,不清理的话插件无法区分「用户主动停」和「上次在跑只是 DSH
         # 重启了」,开机自动恢复隧道会违背用户的停止意愿。字段级写,不碰其它键。
         try:
+            # frpc_stopped_at 让下一次 ensure_tunnel 先等 frps 释放旧 KCP 连接
+            # (约 30s),避免瞬间 stop→start 撞 "proxy already exists"。
+            _stopped_at = time.time() if frpc_killed else 0.0
             update_state(lambda s: {**s, "tunnel_ok": False,
-                                    "tunnel_error": "已手动停止,点「开始控制」重新建立隧道"})
+                                    "tunnel_error": "已手动停止,点「开始控制」重新建立隧道",
+                                    **({"frpc_stopped_at": _stopped_at} if _stopped_at else {})})
         except Exception:
             pass
         # 停干净后释放 owner；只在记录属于「本目录」时才清（--force 跨副本清理时

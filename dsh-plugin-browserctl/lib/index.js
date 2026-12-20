@@ -4624,7 +4624,7 @@ function adminHeaders() {
   }
   return {};
 }
-var VERSION = true ? "1.1.28" : "dev";
+var VERSION = true ? "1.1.29" : "dev";
 var OFFICIAL_API_BASE = "https://remote.ymzcc.com/dsh-remote";
 var OAUTH_CLIENT_ID = "dsh-plugin-desktop";
 var PLUGIN_VERSION_API = OFFICIAL_API_BASE + "/api/plugin/version";
@@ -5427,7 +5427,7 @@ function decodeLogBuffer(buf) {
   }
   return out;
 }
-function readTextTail(file, maxBytes = 65536) {
+function readTextTail(file, maxBytes = 262144) {
   try {
     const info = statSync(file);
     if (!info.isFile() || info.size <= 0) return "";
@@ -5445,14 +5445,31 @@ function readTextTail(file, maxBytes = 65536) {
     return "";
   }
 }
+var FRPC_START_MARK = "start frpc service for config file";
+function logSinceLastStart(text) {
+  const s = String(text || "");
+  const i = s.lastIndexOf(FRPC_START_MARK);
+  return i >= 0 ? s.slice(i) : s;
+}
 function lastSuccessPort(text) {
   let port = 0;
-  for (const line of String(text || "").split("\n")) {
+  for (const line of logSinceLastStart(text).split("\n")) {
     if (!line.includes("start proxy success")) continue;
     const m = line.match(/dsh_web_(\d+)/);
     if (m) port = parseInt(m[1], 10) || 0;
   }
   return port;
+}
+function frpcWaitingRelease() {
+  try {
+    const st = readState();
+    const pid = Number(st.frpc_pid) || 0;
+    if (pid <= 0 || !pidAlive(pid)) return false;
+    const seg = logSinceLastStart(readTextTail(FRPC_LOG));
+    return /already exists/.test(seg) && lastSuccessPort(seg) === 0;
+  } catch {
+    return false;
+  }
 }
 var TRANSIENT_TUNNEL_RE = /正在启动|正在重拉|等待端口注册|正在按新端口重启|正在重建/;
 function tunnelReady() {
@@ -5489,7 +5506,13 @@ function tunnelReady() {
       const watchdogPid = Number(st.watchdog_pid) || 0;
       const watchdogUp = watchdogPid > 0 && pidAlive(watchdogPid);
       const frpcUp = pid > 0 && pidAlive(pid);
-      const logPort = want > 0 ? lastSuccessPort(readTextTail(FRPC_LOG)) : 0;
+      const logText = readTextTail(FRPC_LOG);
+      const logPort = want > 0 ? lastSuccessPort(logText) : 0;
+      const waitingRelease = logPort === 0 && frpcUp && /already exists/.test(logSinceLastStart(logText));
+      if (waitingRelease) {
+        const error2 = "\u96A7\u9053\u6B63\u5728\u91CD\u5EFA:\u65E7\u8FDE\u63A5\u6B63\u5728\u91CA\u653E(\u7EA6 30 \u79D2),\u8BF7\u7A0D\u5019;\u4E0D\u8981\u91CD\u590D\u91CD\u542F";
+        return { ok: false, error: error2, tunnel: { ...tunnel, ok: false, error: error2, pending: true } };
+      }
       const portMismatch = logPort > 0 && want > 0 && logPort !== want;
       const frpcStale = pid > 0 && !frpcUp;
       if (portMismatch || frpcStale) {
@@ -5726,20 +5749,28 @@ async function buildTunnel() {
       if (ready.ok) return { ok: true, alreadyRunning: true, forwarder: true, tunnel: ready.tunnel };
     }
   }
+  if (frpcWaitingRelease()) {
+    return {
+      ok: false,
+      started: true,
+      forwarder: await portOpen(gatePort()),
+      pending: true,
+      error: "\u96A7\u9053\u6B63\u5728\u91CD\u5EFA:\u65E7\u8FDE\u63A5\u6B63\u5728\u91CA\u653E(\u7EA6 30 \u79D2),\u8BF7\u7A0D\u5019;\u4E0D\u8981\u91CD\u590D\u91CD\u542F"
+    };
+  }
   const sec = readSecrets();
   if (sec.server_mode === "official" && sec.server_token) {
     const reused = await tryReuseLease();
     if (reused) return reused;
-    const claimTask = fetch(OFFICIAL_API_BASE + "/api/claim-port", {
+    const stopRes = await runBrowserctlAsync(["stop"], 12e3);
+    if (stopRes.timedOut || stopRes.error || stopRes.started === false) {
+      throw new Error("\u505C\u6B62\u65E7\u96A7\u9053\u5931\u8D25,\u5DF2\u53D6\u6D88\u672C\u6B21\u7AEF\u53E3\u7533\u8BF7\u4E0E\u542F\u52A8:" + String(stopRes.error || "\u8D85\u65F6"));
+    }
+    const claimRes = await fetch(OFFICIAL_API_BASE + "/api/claim-port", {
       method: "POST",
       headers: { authorization: "Bearer " + sec.server_token },
       signal: AbortSignal.timeout(8e3)
     }).then(async (r) => ({ ok: r.ok, status: r.status, j: await r.json().catch(() => ({})) })).catch((e) => ({ ok: false, status: 0, j: { error: String(e && e.message || e) } }));
-    const [stopRes, claimRes] = await Promise.all([
-      runBrowserctlAsync(["stop"], 8e3),
-      claimTask
-    ]);
-    if (stopRes.error) console.error("[browserctl] stop \u5931\u8D25:", stopRes.error);
     const j = claimRes.j || {};
     if (!claimRes.ok || !j.ok || !(Number(j.remotePort) > 0)) {
       throw new Error("\u65E0\u6CD5\u83B7\u53D6\u7AEF\u53E3:" + (j.error || "HTTP " + claimRes.status));

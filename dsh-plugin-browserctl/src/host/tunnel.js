@@ -72,7 +72,7 @@ function decodeLogBuffer(buf) {
  *  时会吐旧端口内容,而本函数的读数直接喂给 tunnelReady 的就绪判定
  *  (lastSuccessPort===want)——缓存省一次 64KB 读,却给就绪主路径引入误判风险,
  *  回归测试也抓到 flake。收益小风险大,放弃缓存,保持直读。 */
-function readTextTail(file, maxBytes = 65536) {
+function readTextTail(file, maxBytes = 262144) {
   try {
     const info = statSync(file)
     if (!info.isFile() || info.size <= 0) return ''
@@ -91,15 +91,40 @@ function readTextTail(file, maxBytes = 65536) {
   }
 }
 
+const FRPC_START_MARK = 'start frpc service for config file'
+
+// frpc 每次启动都写这一行;就绪/端口判定只能看「本次启动之后」的日志,
+// 否则上次 frpc 的 start proxy success 会冒充本次成功。2026-12-20 独立版实测:
+// 14:04:07 的新 frpc 还在凭 already exists 重试,14:03:42 的旧成功行却让闸机
+// 在 14:04:22 就写了 tunnel_ok=true,比真正成功早 19 秒 → 公网 ECONNREFUSED。
+function logSinceLastStart(text) {
+  const s = String(text || '')
+  const i = s.lastIndexOf(FRPC_START_MARK)
+  return i >= 0 ? s.slice(i) : s
+}
+
 /** 日志里最后一条 `start proxy success` 对应的远端端口;取不到返回 0。 */
 function lastSuccessPort(text) {
   let port = 0
-  for (const line of String(text || '').split('\n')) {
+  for (const line of logSinceLastStart(text).split('\n')) {
     if (!line.includes('start proxy success')) continue
     const m = line.match(/dsh_web_(\d+)/)
     if (m) port = parseInt(m[1], 10) || 0
   }
   return port
+}
+
+/** 当前 frpc 是否正卡在 frps 的「proxy already exists」重试窗口里。 */
+function frpcWaitingRelease() {
+  try {
+    const st = readState()
+    const pid = Number(st.frpc_pid) || 0
+    if (pid <= 0 || !pidAlive(pid)) return false
+    const seg = logSinceLastStart(readTextTail(FRPC_LOG))
+    return /already exists/.test(seg) && lastSuccessPort(seg) === 0
+  } catch {
+    return false
+  }
 }
 
 /** 这些措辞都是「闸机正在自愈」的瞬时态:面板应当自动重试,而不是直接报错让人再点一次。 */
@@ -162,7 +187,16 @@ function tunnelReady() {
       const watchdogPid = Number(st.watchdog_pid) || 0
       const watchdogUp = watchdogPid > 0 && pidAlive(watchdogPid)
       const frpcUp = pid > 0 && pidAlive(pid)
-      const logPort = want > 0 ? lastSuccessPort(readTextTail(FRPC_LOG)) : 0
+      const logText = readTextTail(FRPC_LOG)
+      const logPort = want > 0 ? lastSuccessPort(logText) : 0
+      // state.tunnel_ok 可能是旧快照(1.1.28 之前的闸机误判把 true 写早了):
+      // 本次 frpc 启动后还没有 success,且它在 already exists 重试 → 不是就绪,
+      // 旧 state 的 true 也不能当证据。给 pending 让二维码轮询等待,而不是出码。
+      const waitingRelease = logPort === 0 && frpcUp && /already exists/.test(logSinceLastStart(logText))
+      if (waitingRelease) {
+        const error = '隧道正在重建:旧连接正在释放(约 30 秒),请稍候;不要重复重启'
+        return { ok: false, error, tunnel: { ...tunnel, ok: false, error, pending: true } }
+      }
       const portMismatch = logPort > 0 && want > 0 && logPort !== want
       const frpcStale = pid > 0 && !frpcUp
       if (portMismatch || frpcStale) {
@@ -432,6 +466,12 @@ async function buildTunnel() {
       if (ready.ok) return { ok: true, alreadyRunning: true, forwarder: true, tunnel: ready.tunnel }
     }
   }
+  // 当前 frpc 还卡在 frps 的 already exists 重试窗口:旧 KCP 连接约 30s 后才释放。
+  // 此时再 stop/claim/start 会杀掉正在重试的 frpc,把 33 秒窗口从头开始。
+  if (frpcWaitingRelease()) {
+    return { ok: false, started: true, forwarder: await portOpen(gatePort()), pending: true,
+             error: '隧道正在重建:旧连接正在释放(约 30 秒),请稍候;不要重复重启' }
+  }
   const sec = readSecrets()
   if (sec.server_mode === 'official' && sec.server_token) {
     // ① 原端口复用(2026-12-03):租约还有效时绝不换端口——公网链接/手机收藏全部稳定,
@@ -439,23 +479,25 @@ async function buildTunnel() {
     //    只有公网探针判定租约真丢了(502/403)才落到 ② 的 claim 全新端口流程。
     const reused = await tryReuseLease()
     if (reused) return reused
-    // ② 官方模式:停旧隧道 + 申请新端口 并行执行,总耗时 ≈ 最长一段(通常是 claim 的公网往返)。
+    // ② 官方模式:先停旧隧道并等它真正结束,再申请新端口。
+    // 旧实现 stop 与 claim 并行,8s 超时又被静默忽略:stop 还没清杀完,插件已经写新端口
+    // 并 start,旧 stop 的收尾 taskkill 可能把刚拉起的 fwd/frpc 杀掉,表现为「端口已换、
+    // 隧道没起来」。串行后 stop 失败直接中止,不写 secrets/state、不发 claim、不 start。
     // 注意:绝不能在这里再并发发一个 /api/release-port —— claim-port 服务端内部已先释放
     // 旧端口再分配全新端口(原子完成,见 dsh-remote-server/src/app.js)。若 release 请求晚于
     // claim 到达服务端,会把刚 claim 到的新端口又从用户记录里删掉 → registry.json 缺该端口
     // → nginx 边缘验签失败,公网打不开;且该端口被放回端口池可能被他人占走。
     // 这正是 73e53d4 并行化后「有时能启动、有时开启隧道不成功、要重启 DSH 才好」的根因。
-    const claimTask = fetch(OFFICIAL_API_BASE + '/api/claim-port', {
+    const stopRes = await runBrowserctlAsync(['stop'], 12000)
+    if (stopRes.timedOut || stopRes.error || stopRes.started === false) {
+      throw new Error('停止旧隧道失败,已取消本次端口申请与启动:' + String(stopRes.error || '超时'))
+    }
+    const claimRes = await fetch(OFFICIAL_API_BASE + '/api/claim-port', {
       method: 'POST',
       headers: { authorization: 'Bearer ' + sec.server_token },
       signal: AbortSignal.timeout(8000),
     }).then(async r => ({ ok: r.ok, status: r.status, j: await r.json().catch(() => ({})) }))
       .catch(e => ({ ok: false, status: 0, j: { error: String((e && e.message) || e) } }))
-    const [stopRes, claimRes] = await Promise.all([
-      runBrowserctlAsync(['stop'], 8000),
-      claimTask,
-    ])
-    if (stopRes.error) console.error('[browserctl] stop 失败:', stopRes.error)
     const j = claimRes.j || {}
     if (!claimRes.ok || !j.ok || !(Number(j.remotePort) > 0)) {
       throw new Error('无法获取端口:' + (j.error || ('HTTP ' + claimRes.status)))
