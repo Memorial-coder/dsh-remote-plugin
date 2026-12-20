@@ -264,18 +264,18 @@ FRPC_READY_TIMEOUT = 60
 # 再 spawn frpc,能从源头避免 "proxy already exists"。
 FRPC_RELEASE_WAIT_SEC = 40
 
-SERVER_CONF = "/ymz/1panel/www/conf.d/remote.ymzcc.com.conf"
-SERVER_INDEX = "/ymz/1panel/www/sites/remote.ymzcc.com/index"
-SERVER_HTPASSWD = "/ymz/1panel/www/sites/remote.ymzcc.com/ssl/dsh.htpasswd"
-HTPASSWD_USER = "memorial"
-OPENRESTY = "1Panel-openresty-JLF2"
+SERVER_CONF = os.environ.get("BC_SERVER_CONF") or "/www/conf.d/remote.conf"
+SERVER_INDEX = os.environ.get("BC_SERVER_INDEX") or "/www/sites/default/index"
+SERVER_HTPASSWD = os.environ.get("BC_SERVER_HTPASSWD") or "/www/ssl/dsh.htpasswd"
+HTPASSWD_USER = os.environ.get("BC_HTPASSWD_USER") or "dsh"
+OPENRESTY = os.environ.get("BC_OPENRESTY") or "openresty"
 
 # ---- 凭据外置(源码中不再出现任何明文密钥) ----
 # 优先级:环境变量 > browserctl_secrets.json(0600, 已 gitignore) > 内置默认(仅非敏感项)
 SECRETS_FILE = HERE / "browserctl_secrets.json"
 KNOWN_HOSTS = HERE / ".ssh_known_hosts"
 SECRETS_TEMPLATE = {
-    "ssh_host": "103.236.91.7",
+    "ssh_host": "",
     "ssh_user": "root",
     "ssh_password": "",
     "ssh_key": "",
@@ -294,7 +294,7 @@ def load_secrets():
             data.update(json.loads(SECRETS_FILE.read_text(encoding="utf-8")))
     except Exception:
         pass
-    data["ssh_host"] = os.environ.get("BROWSERCTL_SSH_HOST") or data.get("ssh_host") or "103.236.91.7"
+    data["ssh_host"] = os.environ.get("BROWSERCTL_SSH_HOST") or data.get("ssh_host") or ""
     data["frp_server_host"] = os.environ.get("BROWSERCTL_FRP_HOST") or data.get("frp_server_host") or ""
     data["ssh_user"] = os.environ.get("BROWSERCTL_SSH_USER") or data.get("ssh_user") or "root"
     data["ssh_password"] = os.environ.get("BROWSERCTL_SSH_PASSWORD") or data.get("ssh_password") or ""
@@ -19882,7 +19882,7 @@ def cmd_secrets_init():
     ssh_password = "" if ssh_key else ask("SSH 密码(建议改用密钥)", "ssh_password", True)
     frp_token = ask("FRP 认证 Token", "frp_token", True)
     data = {
-        "ssh_host": ssh_host or "103.236.91.7",
+        "ssh_host": ssh_host or "",
         "ssh_user": ssh_user or "root",
         "ssh_password": ssh_password,
         "ssh_key": ssh_key,
@@ -19901,10 +19901,10 @@ def _run(s, cmd):
     return code, out, err
 
 
-# 必须落在容器可见的挂载点里:/ymz/1panel/www(宿主机) => /www(容器)。
+# 必须落在容器可见的挂载点里(宿主机挂载目录 => 容器路径)。
 # 之前放 /opt/frp,容器内根本看不到 -> Lua 的注册表校验被静默跳过。
-DEVICE_REGISTRY_PATH = "/ymz/1panel/www/dsh/device_registry.json"
-DEVICE_REGISTRY_DIR = "/ymz/1panel/www/dsh"
+DEVICE_REGISTRY_PATH = os.environ.get("BC_DEVICE_REGISTRY_PATH") or "/www/dsh/device_registry.json"
+DEVICE_REGISTRY_DIR = os.environ.get("BC_DEVICE_REGISTRY_DIR") or "/www/dsh"
 LEGACY_REGISTRY_PATH = "/opt/frp/device_registry.json"
 
 
