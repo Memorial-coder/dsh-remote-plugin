@@ -3026,7 +3026,25 @@ function renderSys(d,lat){
   }
   var tun=lk.tunnelOk?('<b class="good">正常'+(lk.remotePort?(' · 端口 '+esc(lk.remotePort)):'')+'</b>')
     :('<b class="bad">'+esc(lk.tunnelError?('未连接 · '+lk.tunnelError):'未连接')+'</b>');
-  var html='<div class="stats">'+cells+'</div>'
+  /* 版本过旧横幅+公告卡(2026-12-21 弹窗公告批次三):数据源=/sysinfo link 字段 */
+  var gu=lk.gateUpdate||null;
+  var pnN=lk.popupNotice||null;
+  var banners='';
+  if (gu&&gu.required){
+    banners+='<div class="card" style="border-color:#e5484d">'
+      +section('闸机需要更新',
+        '<div style="font-size:13px;line-height:1.7;color:#e5484d">'+esc(gu.message||('当前电脑闸机 '+(gu.current||'')+' 低于服务端最低支持线,远控已被锁定。请更新电脑上的闸机后重开远程面板。'))+'</div>'
+        +kv('当前版本',esc(gu.current||'—'))
+        +(gu.latest?kv('最新版本',esc(gu.latest)):'')
+        +(gu.url?'<a href="'+esc(gu.url)+'" target="_blank" rel="noopener" style="display:inline-block;margin-top:10px;padding:8px 14px;border-radius:9px;background:#fff;color:#111;text-decoration:none;font-weight:600;font-size:13px">下载最新版</a>':''))+'</div>';
+  }
+  if (pnN&&pnN.id){
+    banners+='<div class="card">'+section('公告',
+        '<div style="font-size:13px;line-height:1.7"><b>'+esc(pnN.title||'公告')+'</b>'
+        +(pnN.body?'<div style="margin-top:4px;color:#b8b8c0;white-space:pre-wrap;word-break:break-word">'+esc(pnN.body)+'</div>':'')
+        +(pnN.link?'<a href="'+esc(pnN.link)+'" target="_blank" rel="noopener" style="display:inline-block;margin-top:8px;color:#8ab4ff;font-size:13px">查看链接</a>':''))+'</div>';
+  }
+  var html=banners+'<div class="stats">'+cells+'</div>'
    +'<div class="card">'+section('远程链路',
       kv('下行（电脑→手机）',esc(fmtRate(rateDown)))
      +kv('上行（手机→电脑）',esc(fmtRate(rateUp)))
@@ -11254,6 +11272,50 @@ var __BC_P=(function(){
 </script>
 </body></html>"""
 
+
+def gate_page_html():
+    """GATE_HTML + 顶部公告条(2026-12-21 弹窗公告批次三)。
+
+    网关页(2FA)/配对页/webpair 页共用这个壳:心跳搭车的 popup_notice 落在 state
+    (serve._gate_popup_tick 维护),这里注入一条公告条;无公告时原样返回(零变化)。
+    ack/block 档不给关闭按钮(必读;在 App/官网完成确认后,下一次心跳即不再下发)。
+    任何异常都回落纯 GATE_HTML——公告绝不能挡住配对/验证(fail-open 红线)。"""
+    try:
+        pn = read_state().get("popup_notice")
+        if not isinstance(pn, dict) or not str(pn.get("id") or ""):
+            return GATE_HTML
+        from html import escape as _e
+        title = _e(str(pn.get("title") or "公告"))
+        body = _e(str(pn.get("body") or ""))
+        link = str(pn.get("link") or "")
+        must = str(pn.get("popup") or "normal") in ("ack", "block")
+        link_html = ""
+        if re.match(r"^https?://", link, re.I):
+            link_html = ("<a href='" + _e(link, quote=True)
+                         + "' target='_blank' rel='noopener' style='display:inline-block;"
+                           "margin-top:8px;padding:7px 14px;border-radius:9px;background:#f2f2f2;"
+                           "color:#111;text-decoration:none;font-size:12px;font-weight:600'>查看链接</a>")
+        close_btn = ""
+        if not must:
+            close_btn = ("<button onclick='var b=document.getElementById(\"bcNoticeBar\");"
+                         "if(b)b.remove();document.body.style.paddingTop=\"\";' aria-label='关闭公告' "
+                         "style='flex:0 0 auto;width:28px;height:28px;border:0;border-radius:8px;"
+                         "background:transparent;color:#666;font-size:16px;cursor:pointer'"
+                         ">&times;</button>")
+        bar = ("<div id='bcNoticeBar' style='position:fixed;top:0;left:0;right:0;z-index:99;"
+               "background:#161616;border-bottom:1px solid #303030;padding:10px 14px;"
+               "display:flex;gap:10px;align-items:flex-start;font-size:13px;line-height:1.6;"
+               "font-family:var(--font)'>"
+               "<span style='flex:0 0 auto;padding:2px 8px;border-radius:999px;border:1px solid #303030;"
+               "color:#666;font-size:11px;letter-spacing:.5px'>公告</span>"
+               "<div style='flex:1;min-width:0;color:#f2f2f2'><b>" + title + "</b>"
+               + (("<div style='color:#b8b8c0;white-space:pre-wrap;word-break:break-word'>" + body + "</div>") if body else "")
+               + link_html + "</div>" + close_btn + "</div>"
+               "<script>(function(){var b=document.body;if(b)b.style.paddingTop='54px';})();</script>")
+        return GATE_HTML.replace("<body>", "<body>" + bar, 1)
+    except Exception:
+        return GATE_HTML
+
 # ---- 闸机 HTTP Handler ----
 
 # ---- WS 压缩桥(permessage-deflate,2026-11-09) ----
@@ -11751,7 +11813,7 @@ class GateHandler(BaseHTTPRequestHandler):
         # 也不删 cookie(会话本身有效,验完码即用)。App 通道保持上方 403 原生错误页。
         if getattr(self, "_gate_need_verify", False):
             self._gate_need_verify = False
-            self._send(200, GATE_HTML, "text/html; charset=utf-8",
+            self._send(200, gate_page_html(), "text/html; charset=utf-8",
                        headers=[("Referrer-Policy", "no-referrer"),
                                 ("X-Robots-Tag", "noindex, nofollow")])
             return
@@ -13706,7 +13768,7 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
             self._send(302, "redirecting…", "text/html; charset=utf-8",
                        headers=headers + [("Location", "../..")])
             return
-        self._send(200, GATE_HTML, "text/html; charset=utf-8",
+        self._send(200, gate_page_html(), "text/html; charset=utf-8",
                    headers=headers)
 
     def _cookie_secure(self):
@@ -14480,7 +14542,7 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
             self._gate_file_download()
             return
         if path.rstrip("/") in (GATE_PREFIX.rstrip("/"), "/browserctl-test-gate"):
-            self._send(200, GATE_HTML)
+            self._send(200, gate_page_html())
             return
         # 2026-11-27:兜底 404 改 JSON+埋点。真机「取文件」报 Unexpected token 'o',
         # "not found" = 新面板页面与旧闸机的纯文本 404 来自不同代码版本的闸机
@@ -14715,7 +14777,7 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
             self._send(302, "redirecting…", "text/html; charset=utf-8",
                        headers=headers + [("Location", "../..")])
             return
-        self._send(200, GATE_HTML, "text/html; charset=utf-8", headers=headers)
+        self._send(200, gate_page_html(), "text/html; charset=utf-8", headers=headers)
 
     def _webpair_local_apply(self, action, uid):
         """同意/拒绝/移除后立即同步本地表（服务端仍是权威源，这只是消除心跳窗口）。
@@ -17645,6 +17707,24 @@ def _gate_link_info(now):
                 except (TypeError, ValueError):
                     continue
         info["activeSessions"] = active
+        # 版本过旧三面提示之二(2026-12-21 批次三):App 状态面板横幅数据源
+        # (一面=网关 403 强更页 auth._gate_update_deny;三面=首发现时手机推送)。
+        info["gateUpdate"] = {
+            "required": bool(_gate_update_required()),
+            "current": GATE_VERSION_NAME,
+            "latest": str(_gate_update.get("latest_version_name") or ""),
+            "message": str(_gate_update.get("force_update_message") or ""),
+            "url": str(_gate_update.get("download_url") or ""),
+        }
+        # 应用内弹窗公告搭车(批次三):状态面板公告卡数据源。
+        _pn = st.get("popup_notice")
+        if isinstance(_pn, dict) and _pn.get("id"):
+            info["popupNotice"] = {
+                "id": str(_pn.get("id") or "")[:64],
+                "title": str(_pn.get("title") or "")[:200],
+                "body": str(_pn.get("body") or "")[:800],
+                "link": str(_pn.get("link") or "")[:500],
+            }
     except Exception:
         pass
     return info
@@ -17755,6 +17835,7 @@ _DURATION_ACC_CAP = 3600.0         # 心跳连败时最多暂存 1 小时，防�
 GATE_VERSION_NAME = "1.0.0"
 GATE_VERSION_CODE = 10000
 _gate_update = {}
+_update_deny_pushed = False   # 版本过旧手机提醒每次闸机运行只发一次(批次三)
 
 
 def _gate_update_from_heartbeat(data):
@@ -17773,6 +17854,19 @@ def _gate_update_from_heartbeat(data):
         "download_url": str(cfg.get("download_url") or "")[:1000],
         "force_update_message": str(cfg.get("force_update_message") or "")[:500],
     }
+    # 版本过旧三面提示之三(2026-12-21 批次三):首发现低于最低支持线时手机推一条
+    # (announce 通道,_push_notify 内部尊重推送总开关);每次闸机运行只提醒一次。
+    global _update_deny_pushed
+    try:
+        if _gate_update_required() and not _update_deny_pushed:
+            _update_deny_pushed = True
+            _push_notify("announce", "闸机需要更新",
+                         str(_gate_update.get("force_update_message") or
+                             ("当前电脑闸机版本过低(当前 %s),远控将被服务端锁定,"
+                              "请更新电脑上的闸机后重开远程面板。"
+                              % (_gate_update.get("latest_version_name") or "最新版")))[:300])
+    except Exception:
+        pass
 
 
 def _gate_update_required():
@@ -17950,6 +18044,8 @@ def _gate_lease_heartbeat_tick(st, now, port, secret, mode):
     if 5 <= hb_every <= 300:
         _heartbeat_next = now + hb_every
     _gate_announce_tick(data.get("announce") if isinstance(data, dict) else None)
+    if isinstance(data, dict) and "popupNotice" in data:
+        _gate_popup_tick(data.get("popupNotice"))
     _webpair_sync_tick(data if isinstance(data, dict) else {})
     _apply_lease_command(data)
 
@@ -18058,6 +18154,8 @@ def _gate_heartbeat_tick():
         except Exception:
             _hb_data = {}
         _gate_announce_tick(_hb_data.get("announce") if isinstance(_hb_data, dict) else None)
+        if isinstance(_hb_data, dict) and "popupNotice" in _hb_data:
+            _gate_popup_tick(_hb_data.get("popupNotice"))
         _webpair_sync_tick(_hb_data if isinstance(_hb_data, dict) else {})
         _gate_update_from_heartbeat(_hb_data)
         # webpair 提速：服务端还有待同意申请时回 hbEvery(秒)，下一班心跳提前到 8s
@@ -18246,6 +18344,36 @@ def _gate_announce_tick(ann):
         body = str(ann.get("body") or "")
         _push_notify("announce", title, body)
         update_state(lambda st: st.update({"announce_last": seq}) or st)
+    except Exception:
+        pass
+
+
+def _gate_popup_tick(pn):
+    """应用内弹窗公告搭车(2026-12-21 批次三):popup_notice 落 state,供网关页/配对页
+    公告条(loginpage.gate_page_html)与 App 状态面板(/sysinfo link.popupNotice)读取。
+
+    服务端只回「该用户可见、开了应用内弹窗且未确认」的最新一条:
+    - dict → 收窄落盘(字段全截断,防脏数据撑爆 state);
+    - None → 服务端已无未确认公告(已读/过期/下架/改档) → 清除本地条。
+    只在心跳响应明确携带 popupNotice 键时才调用(旧官网无此字段→保持现状不清除)。
+    fail-open:任何异常静默,绝不影响心跳。"""
+    try:
+        if isinstance(pn, dict):
+            note = {
+                "id": str(pn.get("id") or "")[:64],
+                "title": str(pn.get("title") or "")[:200],
+                "body": str(pn.get("body") or "")[:2000],
+                "link": str(pn.get("link") or "")[:1000],
+                "popup": str(pn.get("popup") or "normal")[:16],
+                "createdAt": int(pn.get("createdAt") or 0),
+            }
+            if note["id"]:
+                update_state(lambda st: st.update({"popup_notice": note}) or st)
+        else:
+            def _rm(st):
+                st.pop("popup_notice", None)
+                return st
+            update_state(_rm)
     except Exception:
         pass
 
