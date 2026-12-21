@@ -11297,12 +11297,12 @@ def gate_page_html():
                            "color:#111;text-decoration:none;font-size:12px;font-weight:600'>查看链接</a>")
         close_btn = ""
         if not must:
-            close_btn = ("<button onclick='var b=document.getElementById(\"bcNoticeBar\");"
-                         "if(b)b.remove();document.body.style.paddingTop=\"\";' aria-label='关闭公告' "
+            close_btn = ("<button id='bcNoticeClose' type='button' aria-label='关闭公告' "
                          "style='flex:0 0 auto;width:28px;height:28px;border:0;border-radius:8px;"
                          "background:transparent;color:#666;font-size:16px;cursor:pointer'"
                          ">&times;</button>")
-        bar = ("<div id='bcNoticeBar' style='position:fixed;top:0;left:0;right:0;z-index:99;"
+        notice_id = _e(str(pn.get("id") or ""), quote=True)
+        bar = ("<div id='bcNoticeBar' data-bc-notice='" + notice_id + "' style='position:fixed;top:0;left:0;right:0;z-index:99;"
                "background:#161616;border-bottom:1px solid #303030;padding:10px 14px;"
                "display:flex;gap:10px;align-items:flex-start;font-size:13px;line-height:1.6;"
                "font-family:var(--font)'>"
@@ -11311,7 +11311,16 @@ def gate_page_html():
                "<div style='flex:1;min-width:0;color:#f2f2f2'><b>" + title + "</b>"
                + (("<div style='color:#b8b8c0;white-space:pre-wrap;word-break:break-word'>" + body + "</div>") if body else "")
                + link_html + "</div>" + close_btn + "</div>"
-               "<script>(function(){var b=document.body;if(b)b.style.paddingTop='54px';})();</script>")
+               # 条形高度按实测回填 body 顶部留白(公告多行时 54px 会盖住内容);
+               # 普通档关闭后按消息 id 记 localStorage,同一公告不再反复出现("可关,本地记忆")。
+               "<script>(function(){var b=document.getElementById('bcNoticeBar');if(!b)return;"
+               "var id=b.getAttribute('data-bc-notice')||'';"
+               "if(id){try{if(localStorage.getItem('bc_notice_closed')===id){b.remove();return}}catch(e){}}"
+               "function fit(){document.body.style.paddingTop=(b.offsetHeight+8)+'px'}"
+               "function close(){if(id){try{localStorage.setItem('bc_notice_closed',id)}catch(e){}}"
+               "document.body.style.paddingTop='';b.remove()}"
+               "var c=document.getElementById('bcNoticeClose');if(c)c.addEventListener('click',close);"
+               "fit();window.addEventListener('resize',fit);})();</script>")
         return GATE_HTML.replace("<body>", "<body>" + bar, 1)
     except Exception:
         return GATE_HTML
