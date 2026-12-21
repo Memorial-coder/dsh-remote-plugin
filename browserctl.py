@@ -11278,7 +11278,8 @@ def gate_page_html():
 
     网关页(2FA)/配对页/webpair 页共用这个壳:心跳搭车的 popup_notice 落在 state
     (serve._gate_popup_tick 维护),这里注入一条公告条;无公告时原样返回(零变化)。
-    ack/block 档不给关闭按钮(必读;在 App/官网完成确认后,下一次心跳即不再下发)。
+    设计⑦A/4.4:该页面向旧链接/未配对访客,一律按「普通档提示条」实现、不做阻断——
+    三种档位都有关闭钮(本页没有 ack 入口,若 ack/block 不给关会永远关不掉)。
     任何异常都回落纯 GATE_HTML——公告绝不能挡住配对/验证(fail-open 红线)。"""
     try:
         pn = read_state().get("popup_notice")
@@ -11288,19 +11289,17 @@ def gate_page_html():
         title = _e(str(pn.get("title") or "公告"))
         body = _e(str(pn.get("body") or ""))
         link = str(pn.get("link") or "")
-        must = str(pn.get("popup") or "normal") in ("ack", "block")
         link_html = ""
         if re.match(r"^https?://", link, re.I):
             link_html = ("<a href='" + _e(link, quote=True)
                          + "' target='_blank' rel='noopener' style='display:inline-block;"
                            "margin-top:8px;padding:7px 14px;border-radius:9px;background:#f2f2f2;"
                            "color:#111;text-decoration:none;font-size:12px;font-weight:600'>查看链接</a>")
-        close_btn = ""
-        if not must:
-            close_btn = ("<button id='bcNoticeClose' type='button' aria-label='关闭公告' "
-                         "style='flex:0 0 auto;width:28px;height:28px;border:0;border-radius:8px;"
-                         "background:transparent;color:#666;font-size:16px;cursor:pointer'"
-                         ">&times;</button>")
+        # 三种档位都给关闭钮（设计 4.4「普通档形态,可关,本地记忆」;该页无 ack 入口）
+        close_btn = ("<button id='bcNoticeClose' type='button' aria-label='关闭公告' "
+                     "style='flex:0 0 auto;width:28px;height:28px;border:0;border-radius:8px;"
+                     "background:transparent;color:#666;font-size:16px;cursor:pointer'"
+                     ">&times;</button>")
         notice_id = _e(str(pn.get("id") or ""), quote=True)
         bar = ("<div id='bcNoticeBar' data-bc-notice='" + notice_id + "' style='position:fixed;top:0;left:0;right:0;z-index:99;"
                "background:#161616;border-bottom:1px solid #303030;padding:10px 14px;"

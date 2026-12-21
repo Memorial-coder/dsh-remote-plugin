@@ -2126,7 +2126,7 @@ var NS = "browserctl";
 var IS_TEST = /-test$/.test(NS);
 var PANEL_EVT = "bc:panel:" + NS;
 var STYLE_ID = NS + "/styles";
-var VERSION = true ? "1.1.34" : "dev";
+var VERSION = true ? "1.1.35" : "dev";
 var ABOUT_LINKS = {
   website: "https://remote.ymzcc.com/dsh-remote/",
   github: "https://github.com/Memorial-coder/dsh-remote-plugin",
@@ -8966,6 +8966,12 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   const [apAckErr, setApAckErr] = (0, import_react21.useState)("");
   const [apAcking, setApAcking] = (0, import_react21.useState)(false);
   const apShownRef = (0, import_react21.useRef)({});
+  (0, import_react21.useEffect)(() => {
+    if (!open) return;
+    const keep = apMsg && apMsg.id;
+    apShownRef.current = {};
+    if (keep) apShownRef.current[keep] = 1;
+  }, [open]);
   const apSeenLocal = (m) => lsGet("dsh_popup_seen_" + NS + "_" + (m && m.id || "")) === "1";
   const apCandidateOf = (list, loggedIn) => {
     let best = null;

@@ -833,6 +833,15 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   const [apAckErr, setApAckErr] = useState('')
   const [apAcking, setApAcking] = useState(false)
   const apShownRef = useRef({})
+  // 面板 slot 常驻（不随面板关闭卸载）——每次「打开面板」重置会话内已弹记录，
+  // 未确认的普通档公告才会再次弹（设计③：每次打开该端就弹，直到已读）。
+  // 重置时若还有公告弹窗挂着（上次没点关闭就关面板），保留它自己，避免 dismiss 后立刻重弹。
+  useEffect(() => {
+    if (!open) return
+    const keep = apMsg && apMsg.id
+    apShownRef.current = {}
+    if (keep) apShownRef.current[keep] = 1
+  }, [open])
   const apSeenLocal = (m) => lsGet('dsh_popup_seen_' + NS + '_' + (m && m.id || '')) === '1'
   const apCandidateOf = (list, loggedIn) => {
     let best = null
