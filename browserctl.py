@@ -7043,14 +7043,56 @@ def _device_known(key):
         return key in _devices
 
 
-def device_ip_known_recent(ip, days=14):
-    """IP 是否出现在近 N 天的设备档案里(2026-12-14,#72 误报修复)。
+# 2026-12-21:设备档案的「近期出口 IP」历史。此前档案只有一个 ip 字段,只存
+# 最近一次带凭证请求的 IP;移动网络(NAT 池)每次换 IP 都会让 #72 的「自己人
+# 豁免」失效 —— 用户实测同一台手机三天 4 个 IP(.106→.163→.212→.253),
+# 每次换号后都要被自己的 App 探测弹几次「未授权访问」。改为按设备存近 14 天
+# 见过的 IP 列表(每项 {ip,last}),豁免按列表判定;上限 24 条防档案膨胀。
+DEVICE_IP_HISTORY_DAYS = 14
+DEVICE_IP_HISTORY_MAX = 24
 
-    用途:风控告警页的「自己人豁免」——设备档案按 dev 键累积、last_seen 随该
-    设备每次带 cookie 的请求刷新,所以主人手机/电脑的当前出口 IP 恒在档案里;
-    而拿到泄露链接的陌生人首次访问时 IP 必然不在。裸无 cookie 请求若来自
-    档案内 IP,几乎总是主人自己的新浏览器/预取/cookie 过期重连,走风控页+
-    推送+风险邮件只会吓到本人(2026-12-14 用户实测:自己手机点开也弹)。
+
+def _device_ip_remember(d, ip, ts=None):
+    """把一次出口 IP 记进设备档案的近期列表(调用方必须持 _devices_lock)。
+
+    旧档案只有单值 ip:首次迁移时用 last_seen 当作它的最后出现时间。
+    同 IP 只刷新 last,不重复堆条目;超期/超上限从旧端裁掉。
+    """
+    ip = str(ip or "").strip()
+    if not ip or not isinstance(d, dict):
+        return
+    ts = float(ts or time.time())
+    rows = d.get("ips")
+    if not isinstance(rows, list):
+        rows = []
+        old = str(d.get("ip") or "").strip()
+        if old:
+            rows.append({"ip": old, "last": float(d.get("last_seen") or ts)})
+    cutoff = ts - DEVICE_IP_HISTORY_DAYS * 86400
+    out = []
+    for r in rows:
+        if not isinstance(r, dict):
+            continue
+        rip = str(r.get("ip") or "").strip()
+        rlast = float(r.get("last") or 0)
+        if not rip or rip == ip or rlast < cutoff:
+            continue
+        out.append({"ip": rip, "last": rlast})
+    out.append({"ip": ip, "last": ts})
+    out.sort(key=lambda x: x["last"])
+    d["ips"] = out[-DEVICE_IP_HISTORY_MAX:]
+    d["ip"] = ip
+
+
+def device_ip_known_recent(ip, days=14):
+    """IP 是否出现在近 N 天的设备档案里(2026-12-14,#72 误报修复;
+    2026-12-21 改为按近期 IP 列表判定,不再只看单值 ip)。
+
+    用途:风控告警页的「自己人豁免」——设备档案按 dev 键累积,每次带 cookie
+    的请求以及 push-poll 都会刷新该设备的近期 IP 列表;主人手机/电脑换出口
+    IP 后仍按「近 14 天见过」豁免,而拿到泄露链接的陌生人首次访问时 IP 不在。
+    裸无 cookie 请求若来自档案内 IP,几乎总是主人自己的新浏览器/预取/cookie
+    过期重连,走风控页+推送+风险邮件只会吓到本人(2026-12-14 用户实测)。
     代价:主人局域网内的访客也会被豁免——可接受,那是另一种威胁模型。"""
     if not ip:
         return False
@@ -7058,13 +7100,42 @@ def device_ip_known_recent(ip, days=14):
     try:
         with _devices_lock:
             for d in _devices.values():
-                if str(d.get("ip") or "") != ip:
-                    continue
-                if now - float(d.get("last_seen") or 0) <= days * 86400:
-                    return True
+                rows = d.get("ips")
+                if isinstance(rows, list):
+                    for r in rows:
+                        if not isinstance(r, dict):
+                            continue
+                        if str(r.get("ip") or "") != ip:
+                            continue
+                        if now - float(r.get("last") or 0) <= days * 86400:
+                            return True
+                # 旧档案兜底(未走过 _device_ip_remember 的版本/手工数据)
+                if str(d.get("ip") or "") == ip:
+                    if now - float(d.get("last_seen") or 0) <= days * 86400:
+                        return True
     except Exception:
         return False
     return False
+
+
+def _device_touch_ip(dev, ip, ts=None):
+    """记录某设备的一次出口 IP(供 push-poll 这类无面板会话的请求调用)。
+
+    只动 IP 历史,不刷新 last_seen/在线状态:push-poll 每 15s 一次,若算活跃
+    会让所有装了 App 的设备永远「在线」。档案不存在时不新建(等正式请求建档)。
+    """
+    try:
+        key = _device_key({"dev": dev})
+        if not key:
+            return False
+        with _devices_lock:
+            d = _devices.get(key)
+            if not isinstance(d, dict):
+                return False
+            _device_ip_remember(d, ip, ts)
+        return True
+    except Exception:
+        return False
 
 def _device_ensure(key, info, online=True, last_seen=None):
     """登记/更新设备档案。info: session dict(ip/ua/name/kind/devid/dev).
@@ -7083,16 +7154,19 @@ def _device_ensure(key, info, online=True, last_seen=None):
                 "key": key, "name": info.get("name", ""),
                 "kind": info.get("kind", ""),
                 "ip": info.get("ip", ""), "ua": info.get("ua", ""),
+                "ips": [],
                 "first_seen": seen, "last_seen": seen,
                 "online": bool(online), "online_since": now if online else 0,
                 "total_online": 0, "times": 1,
                 # 不在建档时预生成 dev_key:新设备统一走 ECDSA(dev-bind POST)。
                 # 旧 HMAC 设备只在 enforce OFF 的 /dev-bind GET 时按需补发。
             }
+            _device_ip_remember(d, info.get("ip"), now if online else seen)
         else:
             d["name"] = info.get("name") or d.get("name", "")
-            d["ip"] = info.get("ip") or d.get("ip", "")
             d["ua"] = info.get("ua") or d.get("ua", "")
+            if info.get("ip"):
+                _device_ip_remember(d, info.get("ip"), now if online else seen)
             if online:
                 if not d.get("online"):
                     d["online"] = True
@@ -11689,6 +11763,17 @@ class GateHandler(BaseHTTPRequestHandler):
         if ("prefetch" in purpose.lower() or "browserctl-lease-probe" in ua):
             self._send(200, DENIED_HTML, headers=headers)
             return
+        # 2026-12-21:客户端「在线探活」不是访问行为。App 首页(旧版 startProbe)
+        # 对每台已配对电脑发 HEAD 根路径,不带 UA/凭证;外部监控与租约探针也常发
+        # HEAD。这类请求拿不到任何内容,却被下面的告警链路当成「未授权访问」推送,
+        # 实测把主人自己的手机 IP 报成陌生人(移动网络换 IP 后必弹)。这里只静默
+        # 告警面(事件/推送/指纹转发),拒绝语义与返回页面不变;新版 App 另带
+        # X-Dsh-Probe 头与 `DshRemote/<版本> probe` UA,双保险。
+        if ((self.command or "GET").upper() == "HEAD"
+                or (self.headers.get("X-Dsh-Probe") or "").strip()
+                or ("dshremote/" in ua.lower() and "probe" in ua.lower())):
+            self._send(200, DENIED_HTML, headers=headers)
+            return
         # 告警链路只对档案外陌生 IP(#72 误报修复);警告页本身主人也能看到
         # (用户要求「未授权就该有特别提示」),只是不登记不推送不转发。
         if not device_ip_known_recent(ip):
@@ -14764,10 +14849,23 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
         self._send_json(200, {"ok": True, "enabled": enabled, "system": system})
 
     def _gate_push_poll(self):
-        """App/本机长轮询拉取推送。需 bc-gate Cookie 或本机管理令牌。"""
-        if not (self._is_admin_call() or self._gate_ok()):
+        """App/本机长轮询拉取推送。需 bc-gate Cookie 或本机管理令牌。
+
+        2026-12-21:通过 Cookie 鉴权的轮询顺手把当前出口 IP 记进该设备的近期
+        IP 列表。手机移动网络换 IP 后,App 只轮询、不开面板,旧实现里档案 IP
+        一直停在旧值 → 首页 HEAD 探测被当成陌生人推送。这里只记 IP 历史,
+        不刷新 last_seen/在线状态,也不产生任何通知。"""
+        admin = self._is_admin_call()
+        if not (admin or self._gate_ok()):
             self._send_json(401, {"ok": False, "error": "未通过验证"})
             return
+        if not admin:
+            try:
+                _dev = self._gate_active_dev()
+                if _dev:
+                    _device_touch_ip(_dev, self._client_ip())
+            except Exception:
+                pass
         from urllib.parse import urlsplit, parse_qs
         try:
             q = parse_qs(urlsplit(self.path).query)
