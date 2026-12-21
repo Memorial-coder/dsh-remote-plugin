@@ -2152,6 +2152,11 @@ function lsSet(k, v) {
   } catch (e) {
   }
 }
+function versionCodeOf(v) {
+  const m = /^v?(\d+)\.(\d+)\.(\d+)$/i.exec(String(v || "").trim());
+  if (!m) return 0;
+  return Number(m[1]) * 1e4 + Number(m[2]) * 100 + Number(m[3]);
+}
 var STAR_ASK_KEY = "dsh_star_ask_closed_" + NS;
 var MSG_SEEN_KEY = "dsh_msg_seen_" + NS;
 function msgSeenTs() {
@@ -3256,6 +3261,52 @@ button.dshBrowserCtlLauncher {
   flex-wrap: wrap;
 }
 .dshBrowserCtlUpdActions > * { flex: 0 0 auto; }
+/* ===== \u5E94\u7528\u5185\u5F39\u7A97\u516C\u544A + \u63D2\u4EF6\u5F3A\u66F4\u65B0\u7A97(2026-12-21,\u6279\u6B21\u4E8C) ===== */
+/* \u516C\u544A\u5F39\u7A97\u590D\u7528 LoginPrompt \u9AA8\u67B6;\u6B63\u6587\u5141\u8BB8\u6362\u884C\u5C55\u793A,\u94FE\u63A5\u6309\u94AE\u7EB5\u5411\u6392 */
+.dshBrowserCtlApPop .dshBrowserCtlPanel { width: min(440px, 94vw); }
+.dshBrowserCtlApBody {
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 46vh;
+  overflow-y: auto;
+}
+.dshBrowserCtlApLinks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: stretch;
+}
+.dshBrowserCtlApErr {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--dsw-alias-status-danger-fg, #e5484d);
+}
+/* ack/block \u6863\u4E0E\u5F3A\u66F4\u7A97:\u4E0D\u7ED9\u4EFB\u4F55\u5173\u95ED\u5165\u53E3\u2014\u2014\u906E\u7F69\u70B9\u51FB\u65E0\u6548\u3001\u53F3\u4E0A X \u9690\u85CF
+   (BaseModal \u7684\u5173\u95ED\u94AE\u5728 .dshBrowserCtlHeader \u91CC\u6392\u6700\u540E,\u501F\u7ED3\u6784\u9009\u62E9\u5668\u9690\u85CF);
+   Esc \u8D70 onClose \u6052\u7A7A\u51FD\u6570,\u5929\u7136\u65E0\u6548\u3002 */
+.dshBrowserCtlNoClose .dshBrowserCtlOverlayMask,
+.dshBrowserCtlForceUpd .dshBrowserCtlOverlayMask { pointer-events: none; }
+.dshBrowserCtlNoClose .dshBrowserCtlHeader > :last-child,
+.dshBrowserCtlForceUpd .dshBrowserCtlHeader > :last-child { display: none; }
+.dshBrowserCtlForceUpd .dshBrowserCtlPanel { width: min(480px, 94vw); }
+.dshBrowserCtlApCmd {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.7;
+  word-break: break-all;
+  color: var(--dsw-alias-label-secondary, inherit);
+}
+.dshBrowserCtlApCmd code {
+  display: block;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--dsw-alias-fill-tertiary, rgba(120, 120, 128, 0.16));
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+  user-select: all;
+}
 .dshBrowserCtlUpdActions .dshBrowserCtlUpdateApplyWrap { flex: 1 1 auto; }
 .dshBrowserCtlUpdActions button {
   min-width: 0;
@@ -8271,7 +8322,8 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   const [unlagAvailable, setUnlagAvailable] = (0, import_react21.useState)(false);
   const restartBaselineRef = (0, import_react21.useRef)(null);
   const guideVisible = !guideHidden && pairedKnown && !hasPaired && !(cfgMode === "official" && !acctMe);
-  const pluginUpdPrompt = !!(pluginUpdatePending && open && !IS_TEST && (!updateInfo || updPromptClosed !== String(updateInfo.latest)));
+  const pluginForceUpd = !!(open && !IS_TEST && updateInfo && Number(updateInfo.minSupportedCode) > 0 && versionCodeOf(VERSION) > 0 && versionCodeOf(VERSION) < Number(updateInfo.minSupportedCode));
+  const pluginUpdPrompt = !!(pluginUpdatePending && open && !IS_TEST && !pluginForceUpd && (!updateInfo || updPromptClosed !== String(updateInfo.latest)));
   const pluginUpdNotes = (updateInfo && Array.isArray(updateInfo.notes) ? updateInfo.notes : []).slice(0, 3);
   const pluginUpdUrl = updateInfo && updateInfo.downloadUrl || "";
   const dismissPluginUpdate = () => {
@@ -8336,7 +8388,12 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
     try {
       const r = await fetch(API_P + "/browserctl/api/server/messages", { cache: "no-store" });
       const j = await r.json().catch(() => ({}));
-      if (j && j.ok) setMsgData({ messages: Array.isArray(j.messages) ? j.messages : [], loggedIn: !!j.loggedIn, unread: Number(j.unread) || 0 });
+      if (j && j.ok) {
+        const list = Array.isArray(j.messages) ? j.messages : [];
+        const loggedIn = !!j.loggedIn;
+        setMsgData({ messages: list, loggedIn, unread: Number(j.unread) || 0 });
+        apAnnounceCheck(list, loggedIn);
+      }
     } catch {
     }
   };
@@ -8905,6 +8962,68 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
     } catch (_) {
     }
   }, [open]);
+  const [apMsg, setApMsg] = (0, import_react21.useState)(null);
+  const [apAckErr, setApAckErr] = (0, import_react21.useState)("");
+  const [apAcking, setApAcking] = (0, import_react21.useState)(false);
+  const apShownRef = (0, import_react21.useRef)({});
+  const apSeenLocal = (m) => lsGet("dsh_popup_seen_" + NS + "_" + (m && m.id || "")) === "1";
+  const apCandidateOf = (list, loggedIn) => {
+    let best = null;
+    let bestTs = 0;
+    const now = Date.now();
+    for (const m of list || []) {
+      if (!m || !m.popup || m.popup === "off" || m.acked) continue;
+      if (apShownRef.current[m.id]) continue;
+      if (!loggedIn && apSeenLocal(m)) continue;
+      if (m.publishAt && Number(m.publishAt) > now) continue;
+      if (m.expiresAt && Number(m.expiresAt) <= now) continue;
+      const ts = Number(m.publishAt) || Number(m.createdAt) || 0;
+      if (!best || ts > bestTs) {
+        best = m;
+        bestTs = ts;
+      }
+    }
+    return best;
+  };
+  const apShowNext = (list, loggedIn) => {
+    const m = apCandidateOf(list, loggedIn);
+    if (m) {
+      apShownRef.current[m.id] = 1;
+      setApMsg(m);
+      setApAckErr("");
+    }
+    return !!m;
+  };
+  const apAnnounceCheck = (list, loggedIn) => {
+    if (pluginForceUpd) return;
+    apShowNext(list, loggedIn);
+  };
+  const apDismiss = (m) => {
+    if (m && !msgData.loggedIn) lsSet("dsh_popup_seen_" + NS + "_" + (m.id || ""), "1");
+    setApMsg(null);
+  };
+  const apAck = async () => {
+    const m = apMsg;
+    if (!m || apAcking) return;
+    setApAcking(true);
+    setApAckErr("");
+    try {
+      const r = await fetch(API_P + "/browserctl/api/server/messages/ack?id=" + encodeURIComponent(m.id), { method: "POST", cache: "no-store" });
+      const j = await r.json().catch(() => ({}));
+      if (j && j.ok) {
+        m.acked = true;
+        setApMsg(null);
+        apShowNext(msgData.messages, msgData.loggedIn);
+        loadMsgs();
+      } else {
+        setApAckErr(j && j.error || t("apAckFail"));
+      }
+    } catch (e) {
+      setApAckErr(t("apAckFailNet"));
+    } finally {
+      setApAcking(false);
+    }
+  };
   const gating = !!busy;
   const wpPending = wpData && Array.isArray(wpData.pending) ? wpData.pending : [];
   const webpairAct = async (body, tag) => {
@@ -9549,6 +9668,64 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
                 children: t("updateDownload")
               }
             ) })
+          ] })
+        ] })
+      }
+    ),
+    apMsg && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
+      BaseModal,
+      {
+        t,
+        title: apMsg.title || t("apTitle"),
+        onClose: apMsg.popup === "normal" ? () => apDismiss(apMsg) : () => {
+        },
+        overlayClassName: apMsg.popup === "normal" ? "dshBrowserCtlApPop" : "dshBrowserCtlApPop dshBrowserCtlNoClose",
+        z: MODAL_Z_PROMPT,
+        children: /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "dshBrowserCtlLoginPromptBody", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { className: "dshBrowserCtlLoginPromptText dshBrowserCtlApBody", children: apMsg.body || "" }),
+          Array.isArray(apMsg.links) && apMsg.links.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { className: "dshBrowserCtlApLinks", children: apMsg.links.map((l, i) => /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "secondary", size: "sm", onClick: () => {
+            try {
+              window.open(l.url, "_blank");
+            } catch (_) {
+            }
+          }, children: l && l.label || t("apViewLink") }, i)) }),
+          apAckErr && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { className: "dshBrowserCtlApErr", children: apAckErr }),
+          /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "dshBrowserCtlLoginPromptActions dshBrowserCtlUpdActions", children: [
+            apMsg.popup === "normal" && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "secondary", size: "sm", onClick: () => apDismiss(apMsg), children: t("apLater") }),
+            /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "primary", size: "sm", disabled: apAcking, onClick: apAck, children: t("apAck") })
+          ] })
+        ] })
+      }
+    ),
+    pluginForceUpd && updateInfo && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
+      BaseModal,
+      {
+        t,
+        title: t("forceUpdTitle"),
+        onClose: () => {
+        },
+        overlayClassName: "dshBrowserCtlForceUpd",
+        z: MODAL_Z_PROMPT,
+        children: /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "dshBrowserCtlLoginPromptBody", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { className: "dshBrowserCtlLoginPromptText", children: t("forceUpdDesc").replace("{cur}", String(updateInfo.current || VERSION)).replace("{min}", String(updateInfo.minSupportedCode)) }),
+          pluginUpdNotes.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("ul", { className: "dshBrowserCtlUpdNotes", children: pluginUpdNotes.map((n, i) => /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("li", { children: n }, i)) }),
+          updateInfo.install && updateInfo.install.form !== "local" && /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("p", { className: "dshBrowserCtlApCmd", children: [
+            t("forceUpdCopy"),
+            "\uFF1A",
+            /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("code", { children: [
+              PLUGIN_ADD_CMD,
+              updateInfo.profile ? " --profile " + updateInfo.profile : ""
+            ] })
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "dshBrowserCtlLoginPromptActions dshBrowserCtlUpdActions", children: [
+            updateInfo.install && updateInfo.install.form === "local" && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(UpdateApplyButton, { t, latest: String(updateInfo.latest), variant: "primary", onApplied: () => {
+            } }),
+            pluginUpdUrl && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "secondary", size: "sm", onClick: () => {
+              try {
+                window.open(pluginUpdUrl, "_blank");
+              } catch (_) {
+              }
+            }, children: t("updateDownload") })
           ] })
         ] })
       }
@@ -10399,6 +10576,15 @@ var zh_default = {
     pairUsesTimes: "\u6B21",
     pluginUpdDesc: "\u5F53\u524D\u7248\u672C v{cur},\u5B98\u7F51\u5DF2\u53D1\u5E03 v{v}\u3002\u66F4\u65B0\u540E\u53EF\u83B7\u5F97\u6700\u65B0\u4FEE\u590D\u4E0E\u65B0\u529F\u80FD\u3002",
     pluginUpdTitle: "\u53D1\u73B0\u63D2\u4EF6\u65B0\u7248\u672C v{v}",
+    apTitle: "\u516C\u544A",
+    apLater: "\u7A0D\u540E\u518D\u8BF4",
+    apAck: "\u6211\u5DF2\u8BFB",
+    apAckFail: "\u786E\u8BA4\u5931\u8D25\uFF0C\u8BF7\u91CD\u8BD5",
+    apAckFailNet: "\u786E\u8BA4\u5931\u8D25\uFF1A\u7F51\u7EDC\u5F02\u5E38\uFF0C\u8BF7\u91CD\u8BD5",
+    apViewLink: "\u67E5\u770B\u94FE\u63A5",
+    forceUpdTitle: "\u63D2\u4EF6\u7248\u672C\u8FC7\u4F4E\uFF0C\u9700\u8981\u66F4\u65B0",
+    forceUpdDesc: "\u5F53\u524D\u63D2\u4EF6 v{cur} \u5DF2\u4F4E\u4E8E\u6700\u4F4E\u652F\u6301\u7EBF\uFF08{min}\uFF09\u3002\u4E3A\u4FDD\u969C\u8FDE\u63A5\u5B89\u5168\u4E0E\u529F\u80FD\u5B8C\u6574\uFF0C\u8BF7\u66F4\u65B0\u5230\u6700\u65B0\u7248\u540E\u518D\u4F7F\u7528\uFF1B\u6B64\u7A97\u53E3\u5728\u66F4\u65B0\u5B8C\u6210\u524D\u4E0D\u4F1A\u5173\u95ED\u3002",
+    forceUpdCopy: "\u5B89\u88C5\u547D\u4EE4\uFF08\u5305\u5B89\u88C5\u5F62\u6001\u5728\u7EC8\u7AEF\u6267\u884C\uFF09",
     pushComposerHint: "\u53D1\u9001\u540E,\u624B\u673A App \u4E0E\u672C\u673A\u901A\u77E5\u4E2D\u5FC3\u90FD\u4F1A\u5F39\u51FA\u8FD9\u6761\u6D88\u606F",
     pushComposerTitle: "\u53D1\u9001\u6D88\u606F",
     pushDesc: "\u628A\u8BBE\u5907\u8FDE\u5165\u3001\u88AB\u8E22\u3001\u9ED1\u540D\u5355\u30012FA\u3001\u914D\u5BF9\u7B49\u5B89\u5168\u4E8B\u4EF6,\u4EE5\u53CA\u7CFB\u7EDF\u6D88\u606F\u5B9E\u65F6\u63A8\u9001\u5230\u4F60\u7684\u624B\u673A\u3002",
@@ -10902,6 +11088,15 @@ var en_default = {
     pairUsesTimes: "uses",
     pluginUpdDesc: "You are on v{cur}; v{v} has been released with the latest fixes and features.",
     pluginUpdTitle: "New plugin version v{v}",
+    apTitle: "Announcement",
+    apLater: "Later",
+    apAck: "Got it",
+    apAckFail: "Acknowledge failed, please retry",
+    apAckFailNet: "Acknowledge failed: network error, please retry",
+    apViewLink: "Open link",
+    forceUpdTitle: "Plugin update required",
+    forceUpdDesc: "Plugin v{cur} is below the minimum supported build ({min}). Please update to the latest version before continuing; this window stays open until the update is done.",
+    forceUpdCopy: "Install command (run in a terminal for package installs)",
     pushComposerHint: "The message pops up on the phone App and in this PC's notification centre",
     pushComposerTitle: "Send a message",
     pushDesc: "Realtime push of security events \u2014 device connect / kick / blacklist / 2FA / pairing \u2014 plus system messages to your phone.",

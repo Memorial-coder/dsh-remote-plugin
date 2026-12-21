@@ -301,6 +301,10 @@ const updateCheck = async (req, res, url) => {
             hasUpdate: cmpVersion(latest, VERSION) > 0,
             downloadUrl: rel.downloadUrl || '',
             notes: Array.isArray(rel.notes) ? rel.notes : [],
+            // 插件强更线（2026-12-21，弹窗公告批次二）：官网 plugin-config 的
+            // min_supported_version_code 透传（GitHub 兜底源为 0=不强制）。
+            // client 按 x*10000+y*100+z 折算自身版本，低于此线打开面板强弹更新窗。
+            minSupportedCode: Number(rel.minCode) || 0,
             app,
             // 安装形态(local=解压目录/link,package=npm/github)+ 本次结果来源,供前端分形态给更新指引
             install: detectInstallForm(),

@@ -4688,6 +4688,8 @@ var CSRF_PROTECTED = /* @__PURE__ */ new Set([
   "/browserctl/api/blacklist-remove",
   "/browserctl/api/server/login",
   "/browserctl/api/server/logout",
+  // 弹窗公告显式确认(2026-12-21 批次二):POST 写操作,进 CSRF 清单(csrf-coverage.cjs 双向断言)
+  "/browserctl/api/server/messages/ack",
   "/browserctl/api/server/messages/read",
   "/browserctl/api/server/oauth/begin",
   "/browserctl/api/server/oauth/open",
@@ -7633,6 +7635,38 @@ var serverMessagesRead = async (req, res, url) => {
   }
   return;
 };
+var serverMessagesAck = async (req, res, url) => {
+  if ((req.method || "GET") !== "POST") {
+    sendJson(res, 405, { ok: false, error: "POST only" });
+    return;
+  }
+  const id = String(url.searchParams.get("id") || "").trim();
+  if (!/^[A-Za-z0-9]+$/.test(id)) {
+    sendJson(res, 400, { ok: false, error: "\u6D88\u606F ID \u4E0D\u5408\u6CD5" });
+    return;
+  }
+  const sec = readSecrets();
+  if (!sec.server_token) {
+    sendJson(res, 200, { ok: false, loggedIn: false });
+    return;
+  }
+  try {
+    const r = await fetch(OFFICIAL_API_BASE + "/api/messages/" + id + "/ack", {
+      method: "POST",
+      headers: { authorization: "Bearer " + sec.server_token },
+      signal: AbortSignal.timeout(8e3)
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.ok) {
+      sendJson(res, 200, { ok: false, error: j && j.error || "HTTP " + r.status });
+      return;
+    }
+    sendJson(res, 200, { ok: true, id: j.id || id, acked: true });
+  } catch (e) {
+    sendJson(res, 502, { ok: false, error: "\u65E0\u6CD5\u8FDE\u63A5\u5B98\u65B9\u670D\u52A1\u5668:" + String(e && e.message || e) });
+  }
+  return;
+};
 var ROUTES4 = {
   "/browserctl/api/server/oauth/begin": oauthBegin,
   "/browserctl/api/server/oauth/open": oauthOpen,
@@ -7641,7 +7675,8 @@ var ROUTES4 = {
   "/browserctl/api/server/login": serverLogin,
   "/browserctl/api/server/me": serverMe,
   "/browserctl/api/server/messages": serverMessages,
-  "/browserctl/api/server/messages/read": serverMessagesRead
+  "/browserctl/api/server/messages/read": serverMessagesRead,
+  "/browserctl/api/server/messages/ack": serverMessagesAck
 };
 
 // src/host/routes/plugin.js
@@ -7774,7 +7809,17 @@ async function fetchLatestRelease(opts) {
       const zipSha256 = zipMeta.sha256;
       if (!du && zipSize) du = String(Array.isArray(j && j.zips) && j.zips[0] && j.zips[0].url || "");
       if (du && du.startsWith("/")) du = siteOrigin + du;
-      const rel = { latest, downloadUrl: du, notes: splitNotes(j && j.release_notes), source: "official-api", zipSize, zipSha256 };
+      const rel = {
+        latest,
+        downloadUrl: du,
+        notes: splitNotes(j && j.release_notes),
+        source: "official-api",
+        zipSize,
+        zipSha256,
+        // 插件强更线(2026-12-21 批次二):官网 plugin-config 的 min_supported_version_code
+        // (0=不强制);GitHub 兜底源没有这个字段,恒 0。
+        minCode: Math.max(0, Number(j && j.min_supported_version_code || 0)) || 0
+      };
       if (zipSha256) return rel;
       officialWithoutSha = rel;
     }
@@ -7798,7 +7843,8 @@ async function fetchLatestRelease(opts) {
         notes: splitNotes(j && j.body),
         source: "github",
         zipSize: zip ? Number(zip.size) || 0 : 0,
-        zipSha256: normalizeReleaseSha256(zip && zip.digest)
+        zipSha256: normalizeReleaseSha256(zip && zip.digest),
+        minCode: 0
       };
       if (officialWithoutSha && cmpVersion(officialWithoutSha.latest, latest) > 0) return officialWithoutSha;
       return rel;
@@ -8213,6 +8259,10 @@ var updateCheck = async (req, res, url) => {
     hasUpdate: cmpVersion(latest, VERSION) > 0,
     downloadUrl: rel.downloadUrl || "",
     notes: Array.isArray(rel.notes) ? rel.notes : [],
+    // 插件强更线（2026-12-21，弹窗公告批次二）：官网 plugin-config 的
+    // min_supported_version_code 透传（GitHub 兜底源为 0=不强制）。
+    // client 按 x*10000+y*100+z 折算自身版本，低于此线打开面板强弹更新窗。
+    minSupportedCode: Number(rel.minCode) || 0,
     app,
     // 安装形态(local=解压目录/link,package=npm/github)+ 本次结果来源,供前端分形态给更新指引
     install: detectInstallForm(),

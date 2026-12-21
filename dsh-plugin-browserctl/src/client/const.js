@@ -37,6 +37,15 @@ export const MS_AUTHENTICATOR_URL = 'https://www.microsoft.com/zh-cn/security/au
 export function lsGet(k) { try { return window.localStorage.getItem(k) || '' } catch (e) { return '' } }
 export function lsSet(k, v) { try { window.localStorage.setItem(k, v) } catch (e) {} }
 
+// 版本号 x.y.z → 折算码 x*10000+y*100+z（与服务端 app/plugin-config 契约一致）。
+// 'dev'/不可解析返回 0——调用方必须把 0 当「未知，不参与强更判定」处理，
+// 否则 dev 版会被误判成远古版本而恒弹强更窗（2026-12-21 批次二）。
+export function versionCodeOf(v) {
+  const m = /^v?(\d+)\.(\d+)\.(\d+)$/i.exec(String(v || '').trim())
+  if (!m) return 0
+  return (Number(m[1]) * 10000) + (Number(m[2]) * 100) + Number(m[3])
+}
+
 // 底部「求 star」条被关掉后记住(键带 NS:双装时正式版/测试版各记各的)。
 // 关掉 = 永久不再出现;想让它回来,清掉 localStorage 里这个键即可。
 export const STAR_ASK_KEY = 'dsh_star_ask_closed_' + NS

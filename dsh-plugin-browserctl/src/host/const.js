@@ -181,6 +181,8 @@ const CSRF_PROTECTED = new Set([
   '/browserctl/api/blacklist-remove',
   '/browserctl/api/server/login',
   '/browserctl/api/server/logout',
+  // 弹窗公告显式确认(2026-12-21 批次二):POST 写操作,进 CSRF 清单(csrf-coverage.cjs 双向断言)
+  '/browserctl/api/server/messages/ack',
   '/browserctl/api/server/messages/read',
   '/browserctl/api/server/oauth/begin',
   '/browserctl/api/server/oauth/open',

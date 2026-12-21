@@ -3,7 +3,7 @@
 // HOOK_OVERRIDE={3:tabId} 逐页签渲染,顺序即契约,绝不可重排)。
 
 import { useState, useEffect, useRef } from 'react'
-import { IS_TEST, NS, lsGet, lsSet, msgIsSeen, API_P, VERSION, ABOUT_LINKS, LEGAL_LINKS, STAR_ASK_KEY, PANEL_EVT, hostVersionMismatch, HOT_RELOAD_SINCE, cmpVer3 } from './const.js'
+import { IS_TEST, NS, lsGet, lsSet, msgIsSeen, API_P, VERSION, ABOUT_LINKS, LEGAL_LINKS, STAR_ASK_KEY, PANEL_EVT, hostVersionMismatch, HOT_RELOAD_SINCE, cmpVer3, versionCodeOf, PLUGIN_ADD_CMD } from './const.js'
 import { useQr, useCountdown, useCtlStatus } from './hooks.js'
 import { Svg } from './icons.jsx'
 import { Button, BaseModal, MODAL_Z_PROMPT, MODAL_STACK } from './ui.jsx'
@@ -109,9 +109,17 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   const restartBaselineRef = useRef(null)
   const guideVisible = !guideHidden && pairedKnown && !hasPaired
     && !(cfgMode === 'official' && !acctMe)
+  // 插件强更线(2026-12-21,弹窗公告批次二):官网 plugin-config 的 min_supported_version_code
+  // 高于自身折算码 → 打开面板强更新窗(不可忽略此版本/不可关闭)。与 App 强更同语义。
+  // VERSION='dev'/不可解析时折算码为 0 → 不参与判定(绝不能把 dev 版当远古版本恒弹)。
+  // 测试副本沿用现有守卫:更新类自动弹窗全禁(工作区被覆盖就丢开发态)。
+  const pluginForceUpd = !!(open && !IS_TEST && updateInfo
+    && Number(updateInfo.minSupportedCode) > 0
+    && versionCodeOf(VERSION) > 0
+    && versionCodeOf(VERSION) < Number(updateInfo.minSupportedCode))
   // 插件有新版本 → 弹提示弹窗(与「未登录提示」同款居中面板,不是横幅)
   // 测试副本不弹:清单版本永远 ≥ 正式版,对测试版弹「更新到正式版」是误导
-  const pluginUpdPrompt = !!(pluginUpdatePending && open && !IS_TEST
+  const pluginUpdPrompt = !!(pluginUpdatePending && open && !IS_TEST && !pluginForceUpd
     && (!updateInfo || updPromptClosed !== String(updateInfo.latest)))
   const pluginUpdNotes = (updateInfo && Array.isArray(updateInfo.notes) ? updateInfo.notes : []).slice(0, 3)
   const pluginUpdUrl = (updateInfo && updateInfo.downloadUrl) || ''
@@ -171,7 +179,14 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
     try {
       const r = await fetch(API_P + '/browserctl/api/server/messages', { cache: 'no-store' })
       const j = await r.json().catch(() => ({}))
-      if (j && j.ok) setMsgData({ messages: Array.isArray(j.messages) ? j.messages : [], loggedIn: !!j.loggedIn, unread: Number(j.unread) || 0 })
+      if (j && j.ok) {
+        const list = Array.isArray(j.messages) ? j.messages : []
+        const loggedIn = !!j.loggedIn
+        setMsgData({ messages: list, loggedIn, unread: Number(j.unread) || 0 })
+        // 弹窗公告判定(2026-12-21 批次二):开面板/轮询数据回来时挑一条未确认的弹;
+        // apShownRef 防同会话重弹,强更窗在场时让位(见链尾 apAnnounceCheck)。
+        apAnnounceCheck(list, loggedIn)
+      }
     } catch {}
   }
   useEffect(() => { if (open) loadMsgs() }, [open, reloadToken])
@@ -808,6 +823,68 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
     if (typeof window === 'undefined') return
     try { window.dispatchEvent(new CustomEvent(PANEL_EVT, { detail: { open: false } })) } catch (_) {}
   }, [open])
+
+  // ============ 应用内弹窗公告(2026-12-21,弹窗公告批次二;追加链尾不动 hook#3=tab 契约)============
+  // 与 App/官网同构:popup=off/normal/ack/block;候选=发布时间最新一条未确认的;
+  // apShownRef 本次页面会话去重(关掉下次开面板再弹,直到已读/确认);强更窗在场时让位。
+  // 未登录只弹 normal 档且已读记 localStorage(服务端 ack 需要账号归属)。
+  // fail-open 红线:数据拉取失败/异常一律不弹,绝不因公告把面板拦住。
+  const [apMsg, setApMsg] = useState(null)
+  const [apAckErr, setApAckErr] = useState('')
+  const [apAcking, setApAcking] = useState(false)
+  const apShownRef = useRef({})
+  const apSeenLocal = (m) => lsGet('dsh_popup_seen_' + NS + '_' + (m && m.id || '')) === '1'
+  const apCandidateOf = (list, loggedIn) => {
+    let best = null
+    let bestTs = 0
+    const now = Date.now()
+    for (const m of (list || [])) {
+      if (!m || !m.popup || m.popup === 'off' || m.acked) continue
+      if (apShownRef.current[m.id]) continue
+      if (!loggedIn && apSeenLocal(m)) continue
+      if (m.publishAt && Number(m.publishAt) > now) continue
+      if (m.expiresAt && Number(m.expiresAt) <= now) continue
+      const ts = Number(m.publishAt) || Number(m.createdAt) || 0
+      if (!best || ts > bestTs) { best = m; bestTs = ts }
+    }
+    return best
+  }
+  const apShowNext = (list, loggedIn) => {
+    const m = apCandidateOf(list, loggedIn)
+    if (m) { apShownRef.current[m.id] = 1; setApMsg(m); setApAckErr('') }
+    return !!m
+  }
+  const apAnnounceCheck = (list, loggedIn) => {
+    if (pluginForceUpd) return   // 强更新窗优先,公告弹窗让位(关掉强更不可能——更新完自动消失)
+    apShowNext(list, loggedIn)
+  }
+  const apDismiss = (m) => {
+    // 未登录的 normal 档:服务端无 ack 归属,已读记 localStorage(NS 隔离双装)
+    if (m && !msgData.loggedIn) lsSet('dsh_popup_seen_' + NS + '_' + (m.id || ''), '1')
+    setApMsg(null)
+  }
+  const apAck = async () => {
+    const m = apMsg
+    if (!m || apAcking) return
+    setApAcking(true); setApAckErr('')
+    try {
+      const r = await fetch(API_P + '/browserctl/api/server/messages/ack?id=' + encodeURIComponent(m.id), { method: 'POST', cache: 'no-store' })
+      const j = await r.json().catch(() => ({}))
+      if (j && j.ok) {
+        m.acked = true
+        setApMsg(null)
+        // 确认成功后链弹下一条未确认公告(显式确认过的顺延补看;稍后再说不链弹)
+        apShowNext(msgData.messages, msgData.loggedIn)
+        loadMsgs()
+      } else {
+        setApAckErr((j && j.error) || t('apAckFail'))
+      }
+    } catch (e) {
+      setApAckErr(t('apAckFailNet'))
+    } finally {
+      setApAcking(false)
+    }
+  }
 
   const gating = !!busy
   // webpair 待同意申请数（分段角标 + 顶部页签计数共用）
@@ -1582,6 +1659,73 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
                 )}
               </div>
             </div>
+        </BaseModal>
+      )}
+      {/* 应用内弹窗公告(2026-12-21 批次二):normal 可关;ack/block 无关闭入口(遮罩/X/Esc 全部无效),
+          只能点「我已读」——确认走 host 代理 /server/messages/ack,失败留在弹窗里可重试 */}
+      {apMsg && (
+        <BaseModal
+          t={t}
+          title={apMsg.title || t('apTitle')}
+          onClose={apMsg.popup === 'normal' ? () => apDismiss(apMsg) : () => {}}
+          overlayClassName={apMsg.popup === 'normal' ? 'dshBrowserCtlApPop' : 'dshBrowserCtlApPop dshBrowserCtlNoClose'}
+          z={MODAL_Z_PROMPT}
+        >
+          <div className="dshBrowserCtlLoginPromptBody">
+            <p className="dshBrowserCtlLoginPromptText dshBrowserCtlApBody">{apMsg.body || ''}</p>
+            {(Array.isArray(apMsg.links) && apMsg.links.length > 0) && (
+              <div className="dshBrowserCtlApLinks">
+                {apMsg.links.map((l, i) => (
+                  <Button key={i} variant="secondary" size="sm" onClick={() => { try { window.open(l.url, '_blank') } catch (_) {} }}>
+                    {(l && l.label) || t('apViewLink')}
+                  </Button>
+                ))}
+              </div>
+            )}
+            {apAckErr && <p className="dshBrowserCtlApErr">{apAckErr}</p>}
+            <div className="dshBrowserCtlLoginPromptActions dshBrowserCtlUpdActions">
+              {apMsg.popup === 'normal' && (
+                <Button variant="secondary" size="sm" onClick={() => apDismiss(apMsg)}>{t('apLater')}</Button>
+              )}
+              <Button variant="primary" size="sm" disabled={apAcking} onClick={apAck}>{t('apAck')}</Button>
+            </div>
+          </div>
+        </BaseModal>
+      )}
+      {/* 插件强更新窗(2026-12-21 批次二):低于 min_supported_version_code 时打开面板强弹。
+          不可关闭(遮罩/X/Esc 全部无效);本地目录形态给一键自更新,包安装形态给安装命令;
+          测试副本不弹(与「忽略此版本」更新弹窗同一守卫口径)。 */}
+      {pluginForceUpd && updateInfo && (
+        <BaseModal
+          t={t}
+          title={t('forceUpdTitle')}
+          onClose={() => {}}
+          overlayClassName="dshBrowserCtlForceUpd"
+          z={MODAL_Z_PROMPT}
+        >
+          <div className="dshBrowserCtlLoginPromptBody">
+            <p className="dshBrowserCtlLoginPromptText">
+              {t('forceUpdDesc').replace('{cur}', String(updateInfo.current || VERSION)).replace('{min}', String(updateInfo.minSupportedCode))}
+            </p>
+            {pluginUpdNotes.length > 0 && (
+              <ul className="dshBrowserCtlUpdNotes">
+                {pluginUpdNotes.map((n, i) => <li key={i}>{n}</li>)}
+              </ul>
+            )}
+            {updateInfo.install && updateInfo.install.form !== 'local' && (
+              <p className="dshBrowserCtlApCmd">{t('forceUpdCopy')}：<code>{PLUGIN_ADD_CMD}{updateInfo.profile ? ' --profile ' + updateInfo.profile : ''}</code></p>
+            )}
+            <div className="dshBrowserCtlLoginPromptActions dshBrowserCtlUpdActions">
+              {updateInfo.install && updateInfo.install.form === 'local' && (
+                <UpdateApplyButton t={t} latest={String(updateInfo.latest)} variant="primary" onApplied={() => {}} />
+              )}
+              {pluginUpdUrl && (
+                <Button variant="secondary" size="sm" onClick={() => { try { window.open(pluginUpdUrl, '_blank') } catch (_) {} }}>
+                  {t('updateDownload')}
+                </Button>
+              )}
+            </div>
+          </div>
         </BaseModal>
       )}
     </div>

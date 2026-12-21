@@ -1034,6 +1034,52 @@ button.dshBrowserCtlLauncher {
   flex-wrap: wrap;
 }
 .dshBrowserCtlUpdActions > * { flex: 0 0 auto; }
+/* ===== 应用内弹窗公告 + 插件强更新窗(2026-12-21,批次二) ===== */
+/* 公告弹窗复用 LoginPrompt 骨架;正文允许换行展示,链接按钮纵向排 */
+.dshBrowserCtlApPop .dshBrowserCtlPanel { width: min(440px, 94vw); }
+.dshBrowserCtlApBody {
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 46vh;
+  overflow-y: auto;
+}
+.dshBrowserCtlApLinks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-items: stretch;
+}
+.dshBrowserCtlApErr {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--dsw-alias-status-danger-fg, #e5484d);
+}
+/* ack/block 档与强更窗:不给任何关闭入口——遮罩点击无效、右上 X 隐藏
+   (BaseModal 的关闭钮在 .dshBrowserCtlHeader 里排最后,借结构选择器隐藏);
+   Esc 走 onClose 恒空函数,天然无效。 */
+.dshBrowserCtlNoClose .dshBrowserCtlOverlayMask,
+.dshBrowserCtlForceUpd .dshBrowserCtlOverlayMask { pointer-events: none; }
+.dshBrowserCtlNoClose .dshBrowserCtlHeader > :last-child,
+.dshBrowserCtlForceUpd .dshBrowserCtlHeader > :last-child { display: none; }
+.dshBrowserCtlForceUpd .dshBrowserCtlPanel { width: min(480px, 94vw); }
+.dshBrowserCtlApCmd {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.7;
+  word-break: break-all;
+  color: var(--dsw-alias-label-secondary, inherit);
+}
+.dshBrowserCtlApCmd code {
+  display: block;
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--dsw-alias-fill-tertiary, rgba(120, 120, 128, 0.16));
+  font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
+  font-size: 12px;
+  user-select: all;
+}
 .dshBrowserCtlUpdActions .dshBrowserCtlUpdateApplyWrap { flex: 1 1 auto; }
 .dshBrowserCtlUpdActions button {
   min-width: 0;
