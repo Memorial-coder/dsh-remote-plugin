@@ -840,6 +840,9 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
     const now = Date.now()
     for (const m of (list || [])) {
       if (!m || !m.popup || m.popup === 'off' || m.acked) continue
+      // 设计⑦A/批次二口径：未登录只弹普通档（ack/block 需要账号归属的已读回执；
+      // 未登录点「我已读」无服务端归属，强弹会永远关不掉）——2026-12-21 复查补漏。
+      if (!loggedIn && m.popup !== 'normal') continue
       if (apShownRef.current[m.id]) continue
       if (!loggedIn && apSeenLocal(m)) continue
       if (m.publishAt && Number(m.publishAt) > now) continue
@@ -866,6 +869,10 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   const apAck = async () => {
     const m = apMsg
     if (!m || apAcking) return
+    // 未登录：服务端没有 ack 归属（host 代理会回 ok:false/loggedIn:false）。
+    // 未登录只会弹普通档（见 apCandidateOf），点「我已读」按本地已读处理，
+    // 绝不能弹「确认失败」卡死——与「稍后再说」同一条 apDismiss(localStorage)。
+    if (!msgData.loggedIn) { apDismiss(m); return }
     setApAcking(true); setApAckErr('')
     try {
       const r = await fetch(API_P + '/browserctl/api/server/messages/ack?id=' + encodeURIComponent(m.id), { method: 'POST', cache: 'no-store' })

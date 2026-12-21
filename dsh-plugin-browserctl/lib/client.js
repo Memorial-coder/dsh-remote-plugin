@@ -2126,7 +2126,7 @@ var NS = "browserctl";
 var IS_TEST = /-test$/.test(NS);
 var PANEL_EVT = "bc:panel:" + NS;
 var STYLE_ID = NS + "/styles";
-var VERSION = true ? "1.1.33" : "dev";
+var VERSION = true ? "1.1.34" : "dev";
 var ABOUT_LINKS = {
   website: "https://remote.ymzcc.com/dsh-remote/",
   github: "https://github.com/Memorial-coder/dsh-remote-plugin",
@@ -8973,6 +8973,7 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
     const now = Date.now();
     for (const m of list || []) {
       if (!m || !m.popup || m.popup === "off" || m.acked) continue;
+      if (!loggedIn && m.popup !== "normal") continue;
       if (apShownRef.current[m.id]) continue;
       if (!loggedIn && apSeenLocal(m)) continue;
       if (m.publishAt && Number(m.publishAt) > now) continue;
@@ -9005,6 +9006,10 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   const apAck = async () => {
     const m = apMsg;
     if (!m || apAcking) return;
+    if (!msgData.loggedIn) {
+      apDismiss(m);
+      return;
+    }
     setApAcking(true);
     setApAckErr("");
     try {
