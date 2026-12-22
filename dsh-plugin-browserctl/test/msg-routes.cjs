@@ -36,15 +36,16 @@ async function main() {
   async function doFetch(url, opts = {}) {
     CALLS.push({ url: String(url), method: opts.method || 'GET', auth: !!(opts.headers && opts.headers.authorization) })
     if (MODE === 'neterr') throw new Error('ECONNREFUSED')
-    if (String(url).endsWith('/api/messages/read')) {
+    const p = String(url).split('?')[0]   // 2026-12-22 分端确认:URL 带 ?client=plugin,按路径比对
+    if (p.endsWith('/api/messages/read')) {
       return { ok: true, status: 200, json: async () => ({ ok: true, unread: 0 }) }
     }
-    if (String(url).endsWith('/api/messages')) {
+    if (p.endsWith('/api/messages')) {
       if (MODE === 'err401') return { ok: false, status: 401, json: async () => ({ error: '未登录或登录已过期' }) }
       if (MODE === 'err500') return { ok: false, status: 500, json: async () => ({ error: 'boom' }) }
       return { ok: true, status: 200, json: async () => ({ ok: true, messages: [{ id: 'm2', kind: 'personal', title: '定向', body: 'hi', link: null, createdAt: 2, read: false }], unread: 1 }) }
     }
-    if (String(url).endsWith('/api/messages/public')) {
+    if (p.endsWith('/api/messages/public')) {
       if (MODE === 'err500' || MODE === 'neterr') throw new Error('ECONNREFUSED')
       return { ok: true, status: 200, json: async () => ({ ok: true, messages: [{ id: 'm1', kind: 'official', title: '公告', body: 'all', link: null, createdAt: 1, read: false }] }) }
     }
@@ -83,7 +84,7 @@ async function main() {
   if (!j.ok) console.log('  (debug) status=' + res.statusCode + ' body=' + res.body.slice(0, 200))
   check('未登录 → 200 + loggedIn:false', res.statusCode === 200 && j.ok === true && j.loggedIn === false)
   check('未登录 → 返回公开公告 m1', j.messages && j.messages[0] && j.messages[0].id === 'm1')
-  check('未登录 → 只打了 public 接口', CALLS.every(c => !c.url.endsWith('/api/messages')) === false || CALLS.filter(c => c.url.endsWith('/api/messages')).length === 0)
+  check('未登录 → 只打了 public 接口', CALLS.filter(c => String(c.url).split('?')[0].endsWith('/api/messages')).length === 0)
 
   // 2) 登录 → Bearer 拉定向+全员
   MODE = 'logged'
@@ -93,7 +94,7 @@ async function main() {
   await handler(mkReq('/browserctl/api/server/messages'), res)
   j = JSON.parse(res.body)
   check('已登录 → 200 + loggedIn:true + unread:1', res.statusCode === 200 && j.loggedIn === true && j.unread === 1)
-  check('已登录 → 带 Bearer 调 /api/messages', CALLS.some(c => c.url.endsWith('/api/messages') && c.auth))
+  check('已登录 → 带 Bearer 调 /api/messages?client=plugin', CALLS.some(c => String(c.url).split('?')[0].endsWith('/api/messages') && String(c.url).includes('client=plugin') && c.auth))
   check('已登录 → 返回定向消息 m2', j.messages && j.messages[0] && j.messages[0].id === 'm2')
 
   // 3) token 过期(401) → 退回公开公告

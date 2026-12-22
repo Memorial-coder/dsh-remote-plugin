@@ -4624,7 +4624,7 @@ function adminHeaders() {
   }
   return {};
 }
-var VERSION = true ? "1.1.35" : "dev";
+var VERSION = true ? "1.1.36" : "dev";
 var OFFICIAL_API_BASE = "https://remote.ymzcc.com/dsh-remote";
 var OAUTH_CLIENT_ID = "dsh-plugin-desktop";
 var PLUGIN_VERSION_API = OFFICIAL_API_BASE + "/api/plugin/version";
@@ -7584,7 +7584,7 @@ var serverMessages = async (req, res, url) => {
   const sec = readSecrets();
   if (sec.server_token) {
     try {
-      const r = await fetch(OFFICIAL_API_BASE + "/api/messages", {
+      const r = await fetch(OFFICIAL_API_BASE + "/api/messages?client=plugin", {
         headers: { authorization: "Bearer " + sec.server_token },
         signal: AbortSignal.timeout(8e3)
       });
@@ -7651,7 +7651,7 @@ var serverMessagesAck = async (req, res, url) => {
     return;
   }
   try {
-    const r = await fetch(OFFICIAL_API_BASE + "/api/messages/" + id + "/ack", {
+    const r = await fetch(OFFICIAL_API_BASE + "/api/messages/" + id + "/ack?client=plugin", {
       method: "POST",
       headers: { authorization: "Bearer " + sec.server_token },
       signal: AbortSignal.timeout(8e3)

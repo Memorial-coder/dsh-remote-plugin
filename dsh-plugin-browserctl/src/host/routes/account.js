@@ -278,7 +278,9 @@ const serverMessages = async (req, res, url) => {
           const sec = readSecrets()
           if (sec.server_token) {
             try {
-              const r = await fetch(OFFICIAL_API_BASE + '/api/messages', {
+              // 分端确认(2026-12-22):带 client=plugin → 服务端只按「插件端」的 ack 算 acked
+              // (插件已读归插件已读,手机 App 已读归手机 App,互不顶替)
+              const r = await fetch(OFFICIAL_API_BASE + '/api/messages?client=plugin', {
                 headers: { authorization: 'Bearer ' + sec.server_token },
                 signal: AbortSignal.timeout(8000),
               })
@@ -339,7 +341,8 @@ const serverMessagesAck = async (req, res, url) => {
           const sec = readSecrets()
           if (!sec.server_token) { sendJson(res, 200, { ok: false, loggedIn: false }); return }
           try {
-            const r = await fetch(OFFICIAL_API_BASE + '/api/messages/' + id + '/ack', {
+            // 分端确认(2026-12-22):client=plugin → 只记「插件端」的确认,不影响 App/官网
+            const r = await fetch(OFFICIAL_API_BASE + '/api/messages/' + id + '/ack?client=plugin', {
               method: 'POST',
               headers: { authorization: 'Bearer ' + sec.server_token },
               signal: AbortSignal.timeout(8000),
