@@ -4624,7 +4624,7 @@ function adminHeaders() {
   }
   return {};
 }
-var VERSION = true ? "1.1.36" : "dev";
+var VERSION = true ? "1.1.37" : "dev";
 var OFFICIAL_API_BASE = "https://remote.ymzcc.com/dsh-remote";
 var OAUTH_CLIENT_ID = "dsh-plugin-desktop";
 var PLUGIN_VERSION_API = OFFICIAL_API_BASE + "/api/plugin/version";
@@ -5179,8 +5179,22 @@ import path4 from "node:path";
 // src/host/dsh-identity.js
 import { existsSync as existsSync2 } from "node:fs";
 import path3 from "node:path";
+import { fileURLToPath as fileURLToPath2 } from "node:url";
 var _webServer = null;
 var _patched = false;
+function dataRootFromModulePath() {
+  try {
+    let dir = path3.dirname(fileURLToPath2(import.meta.url));
+    for (let i = 0; i < 8; i++) {
+      const parent = path3.dirname(dir);
+      if (parent === dir) break;
+      dir = parent;
+      if (existsSync2(path3.join(dir, ".credentials.yaml")) && existsSync2(path3.join(dir, "profiles"))) return dir;
+    }
+  } catch {
+  }
+  return "";
+}
 function tryPatch() {
   if (_patched || !_webServer) return;
   const patch = {};
@@ -5203,9 +5217,10 @@ function tryPatch() {
         dataRoot = path3.resolve(home);
       }
     }
+    if (!dataRoot) dataRoot = dataRootFromModulePath();
     if (dataRoot) {
       const cred = path3.join(dataRoot, ".credentials.yaml");
-      if (path3.basename(dataRoot).startsWith(".") && existsSync2(cred)) {
+      if (existsSync2(cred)) {
         patch.BC_DSH_CRED = cred;
       }
     }

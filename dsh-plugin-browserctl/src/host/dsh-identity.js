@@ -26,9 +26,36 @@
  */
 import { existsSync } from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 
 let _webServer = null
 let _patched = false
+
+/**
+ * 2026-12-23（用户 546944171，官方 DSH 0.3.0-rc.4）:DSH_HOME 可以指向
+ * D:\DSH 这种不以「.」开头的自定义数据根（官方 home-paths:显式路径/DSH_HOME
+ * 优先于默认 ~/.dsh，不限定目录名）。此时宿主进程没给 DSH_HOME，或给了但旧
+ * `basename(dataRoot).startsWith('.')` 防呆把它挡掉，都会让 BC_DSH_CRED 不注入
+ * → 闸机回退 ~/.dsh 找不到凭据 → bootstrap/claim 报「未找到 DSH 凭据文件」
+ * → DSH 401「Connect to this Host」，App 把 401 当配对失效反复重载。
+ *
+ * 从插件真实安装位置兜底反推：<数据根>/profiles/<id>/node_modules/
+ * dsh-plugin-browserctl/lib/index.js。同时要求祖先目录有 profiles/ 才算数，
+ * 避免认到碰巧存在的无关 .credentials.yaml。
+ */
+function dataRootFromModulePath() {
+  try {
+    let dir = path.dirname(fileURLToPath(import.meta.url))
+    for (let i = 0; i < 8; i++) {
+      const parent = path.dirname(dir)
+      if (parent === dir) break
+      dir = parent
+      if (existsSync(path.join(dir, '.credentials.yaml')) &&
+          existsSync(path.join(dir, 'profiles'))) return dir
+    }
+  } catch { /* ignore */ }
+  return ''
+}
 
 function tryPatch() {
   if (_patched || !_webServer) return
@@ -61,10 +88,12 @@ function tryPatch() {
         dataRoot = path.resolve(home)
       }
     }
+    if (!dataRoot) dataRoot = dataRootFromModulePath()
     if (dataRoot) {
       const cred = path.join(dataRoot, '.credentials.yaml')
-      // basename 以「.」开头做一层防呆(数据目录是隐藏目录约定),不满足就不注入。
-      if (path.basename(dataRoot).startsWith('.') && existsSync(cred)) {
+      // 2026-12-23:数据根是可配置的(DSH_HOME 可为 D:\DSH)，不能再按
+      // 「basename 以 . 开头」的隐藏目录约定防呆；只认凭据文件真实存在。
+      if (existsSync(cred)) {
         patch.BC_DSH_CRED = cred
       }
     }
