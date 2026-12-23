@@ -1084,9 +1084,6 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
                 onClick={() => (msgPopOpen ? closeMsgPop() : setMsgPopOpen(true))}
               />
               {msgShowDot && <span className="dshBrowserCtlBadgeDot" />}
-              {msgPopOpen && (
-                <MsgCenter t={t} loggedInHint={t('msgGuestHint')} onClose={closeMsgPop} anchorRef={bellRef} />
-              )}
             </span>
           </Tooltip>
           <Tooltip label={t('settingsTitle')}>
@@ -1105,6 +1102,13 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
             />
           </Tooltip>
         </header>
+        {/* 通知中心是 fixed 浮层,不能挂在 <header> 里:页头用后代选择器
+            (.dshBrowserCtlHeader p / button) 收标题、副标题与图标按钮的样式,
+            弹层里的详情正文 <p> 会被连带成 nowrap+ellipsis 压成一行。
+            挂到页头外、面板内(与其它浮层同层)即可避开泄漏;锚点仍用 bellRef。 */}
+        {msgPopOpen && (
+          <MsgCenter t={t} loggedInHint={t('msgGuestHint')} onClose={closeMsgPop} anchorRef={bellRef} />
+        )}
         <div
           className="dshBrowserCtlStatus"
           data-ok={(busy === 'start' || busy === 'rebuild' || (retrying && !ctlDown) || (ctlBuilding && ctl.tunnelPending))

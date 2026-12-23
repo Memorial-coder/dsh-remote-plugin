@@ -9183,8 +9183,7 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
               onClick: () => msgPopOpen ? closeMsgPop() : setMsgPopOpen(true)
             }
           ),
-          msgShowDot && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlBadgeDot" }),
-          msgPopOpen && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(MsgCenter, { t, loggedInHint: t("msgGuestHint"), onClose: closeMsgPop, anchorRef: bellRef })
+          msgShowDot && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlBadgeDot" })
         ] }) }),
         /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(import_dsh_client_ui_primitives5.Tooltip, { label: t("settingsTitle"), children: /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("span", { className: "dshBrowserCtlAboutBtn", children: [
           /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "ghost", size: "sm", "aria-label": t("settingsTitle"), icon: Svg.gear, onClick: () => setSettingsOpen(true) }),
@@ -9201,6 +9200,7 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
           }
         ) })
       ] }),
+      msgPopOpen && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(MsgCenter, { t, loggedInHint: t("msgGuestHint"), onClose: closeMsgPop, anchorRef: bellRef }),
       /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(
         "div",
         {
