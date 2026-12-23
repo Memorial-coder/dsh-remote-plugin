@@ -2126,7 +2126,7 @@ var NS = "browserctl";
 var IS_TEST = /-test$/.test(NS);
 var PANEL_EVT = "bc:panel:" + NS;
 var STYLE_ID = NS + "/styles";
-var VERSION = true ? "1.1.38" : "dev";
+var VERSION = true ? "1.1.39" : "dev";
 var ABOUT_LINKS = {
   website: "https://remote.ymzcc.com/dsh-remote/",
   github: "https://github.com/Memorial-coder/dsh-remote-plugin",
