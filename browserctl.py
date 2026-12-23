@@ -943,32 +943,41 @@ def mint_cookie(days=COOKIE_LIFETIME_DAYS):
 
 
 # ---- 代持 Cookie 保活(2026-12-19,DSH 0.3 密钥轮换根治) ----
-# DSH 0.3 会随时轮换/重写 .credentials.yaml 的 browser-session secret(实测当晚
-# 19:13/20:15/21:35 多次),state 里代持的 dsh-auth 用旧密钥铸 → GUI 验签必败;
-# 反代又用 state 值整体替换请求同名 cookie → 全员 401「连接到此 Host」,直到
-# 有人手动点停止/开始。fwd housekeeping 每 2s 调本 tick:凭据文件 mtime 变化
-# (或首拍)就用**当前密钥**重铸并字段级写回 state,把失效窗压到 ~2s。
+# DSH 0.3 会随时轮换 .credentials.yaml 的 browser-session secret,state 里代持的
+# dsh-auth 用旧密钥铸 → GUI 验签必败;反代又用 state 值整体替换请求同名 cookie
+# → 全员 401「连接到此 Host」,直到有人手动点停止/开始。fwd housekeeping 每 2s
+# 调本 tick:密钥变化(或首拍)就用**当前密钥**重铸并字段级写回 state,把失效窗压到 ~2s。
 # 安全阀:只在 BC_DSH_CRED 已注入的进程里跑——没有注入的进程回退 ~/.dsh(可能
 # 是另一份 app 的凭据),重铸只会写错密钥,绝不执行。
-_cookie_refresh_mtime = [0.0]
+#
+# 2026-12-23:改用「browser-session secret 的 sha256」当判据,不再看凭据文件 mtime。
+# 原实现任何凭据写入(DSH 每新增一条 device-credentials 都会重写整份 YAML)都会
+# 触发重铸;新 cookie 的 issuedAt/签名不同 → DSH 把旧式 v1 cookie 视为新设备并再
+# 写一条 device-credentials → mtime 又变 → 再重铸,形成死循环(实测 17 小时多出
+# 5800+ 条、.credentials.yaml 涨到 1.2MB)。只比较密钥指纹即可切断这条反馈环。
+_cookie_refresh_key_sig = [None]
 
 
 def _dsh_cookie_refresh_tick():
     if not os.environ.get("BC_DSH_CRED"):
         return
     try:
-        mt = os.path.getmtime(CRED)
-    except OSError:
+        sig = hashlib.sha256(load_secret()).digest()
+    except SystemExit as e:
+        print("[gate] 代持 cookie 重铸失败(凭据读取): %s" % str(e)[:160], flush=True)
         return
-    if mt == _cookie_refresh_mtime[0]:
+    except Exception as e:
+        print("[gate] 代持 cookie 重铸失败: %r" % (e,), flush=True)
         return
-    _cookie_refresh_mtime[0] = mt
+    if sig == _cookie_refresh_key_sig[0]:
+        return
     try:
         name, value, payload = mint_cookie()
         update_state(lambda s: {**s, "cookie_name": name, "cookie_value": value,
                                 "cookie_expires": payload["expiresAt"]})
-        print("[gate] 代持 dsh cookie 已按当前密钥重铸(mtime=%s)" %
-              time.strftime("%H:%M:%S", time.localtime(mt)), flush=True)
+        _cookie_refresh_key_sig[0] = sig
+        print("[gate] 代持 dsh cookie 已按当前密钥重铸(secret=%s)" %
+              hashlib.sha256(sig).hexdigest()[:8], flush=True)
     except SystemExit as e:
         print("[gate] 代持 cookie 重铸失败(凭据读取): %s" % str(e)[:160], flush=True)
     except Exception as e:
@@ -18451,7 +18460,11 @@ def _reqlog_record(self, t0, is_ws=False):
 
 
 def _reqlog_flush_tick():
-    """周期触发：每 REQLOG_FLUSH_EVERY 秒把缓冲批量上报。失败回填(有界)，不丢但不无限涨。"""
+    """周期触发：每 REQLOG_FLUSH_EVERY 秒把缓冲批量上报。失败回填(有界)，不丢但不无限涨。
+
+    2026-12-23：只摘 REQLOG_MAX_BATCH 条并消费掉；成功就继续下一批，失败才原地回填。
+    旧实现一次 clear 整个缓冲、只发前 300 条，成功时会把余下上千条静默丢掉。
+    """
     global _reqlog_last_flush
     now = time.time()
     if now - _reqlog_last_flush < REQLOG_FLUSH_EVERY:
@@ -18467,14 +18480,13 @@ def _reqlog_flush_tick():
         with _reqlog_lock:
             if not _reqlog_buf:
                 return
-            batch = list(_reqlog_buf)
-            _reqlog_buf.clear()
+            batch = [_reqlog_buf.popleft() for _ in range(min(len(_reqlog_buf), REQLOG_MAX_BATCH))]
         if not batch:
             return
         payload = json.dumps({
             "port": port,
             "secret": secret,
-            "requests": batch[:REQLOG_MAX_BATCH],
+            "requests": batch,
         }).encode("utf-8")
         req = urllib.request.Request(
             "https://%s/dsh-remote/api/gate/requests" % public_host(),
