@@ -6837,6 +6837,18 @@ def _newest(paths):
     return best
 
 
+def _dsh_attachments_root():
+    r"""当前 app 的 DSH 附件库根：<DSH_HOME>/attachments（默认 ~/.dsh）。
+
+    2026-12-23: DSH_HOME 可自定义（D:\DSH 等）；旧代码写死 Path.home()/'.dsh'。
+    数据根取 CRED（插件宿主注入 BC_DSH_CRED 后的 <数据根>/.credentials.yaml），
+    与凭据读取/密钥轮换走同一份「本 app」身份；没有 CRED 的旧环境仍是 ~/.dsh。"""
+    try:
+        return Path(CRED).parent / "attachments"
+    except Exception:
+        return Path.home() / ".dsh" / "attachments"
+
+
 def _resolve_download_candidate(name):
     """按文件名找要发给手机的文件。优先级:App 发布目录(规范 APK 存放处) >
     本副本目录 + 父目录兄弟项目树(DSH 会话工作区在同级,最新 mtime 者胜) >
@@ -6863,7 +6875,7 @@ def _resolve_download_candidate(name):
     hit = _newest(hits)
     if hit:
         return hit
-    att_root = Path.home() / ".dsh" / "attachments" / "v1" / "files"
+    att_root = _dsh_attachments_root() / "v1" / "files"
     if att_root.is_dir():
         hits = []
         try:
@@ -6909,9 +6921,14 @@ def _path_in_denied_roots(p):
         rel = s[len(home) + 1:]
         first = rel.split(os.sep, 1)[0]
         if first.startswith("."):
-            # 家目录点目录默认是凭据/应用私有数据;.dsh 只放行 attachments 附件库
-            if not (first == ".dsh"
-                    and rel.startswith(".dsh" + os.sep + "attachments" + os.sep)):
+            # 家目录点目录默认是凭据/应用私有数据;只放行「本 app 的 DSH 数据根/
+            # attachments」、不限目录名(2026-12-23: 自定义 DSH_HOME 可能在
+            # ~/.dsh-harness 这类点目录里;默认 CRED 时仍是 .dsh/attachments)。
+            try:
+                att = os.path.normpath(str(_dsh_attachments_root())).lower()
+            except Exception:
+                att = ""
+            if not (att and s.startswith(att + os.sep)):
                 return True
         if first == "appdata":
             return True

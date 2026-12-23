@@ -27,6 +27,7 @@
 import { existsSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import os from 'node:os'
 
 let _webServer = null
 let _patched = false
@@ -57,8 +58,45 @@ function dataRootFromModulePath() {
   return ''
 }
 
+/** 官方 home-paths 的 ~ 展开规则（只认单独的 ~ / ~/ / ~\，其它形式原样）。 */
+function expandDshHomePath(raw) {
+  const s = String(raw || '').trim()
+  if (!s) return ''
+  if (s === '~') return os.homedir()
+  if (s.startsWith('~/') || s.startsWith('~\\')) return path.join(os.homedir(), s.slice(2))
+  return s
+}
+
+/**
+ * 本 app 的数据根候选（按可信度/优先级）。
+ * 2026-12-23 复查:不能只取「第一个有 env 的候选」——profileDir 可能过期或
+ * DSH_HOME 带 ~，前者找不到凭据时也应继续看后面的 DSH_HOME / 安装位置。
+ * 官方优先级是 显式配置 > $DSH_HOME > ~/.dsh；本函数只补能观察到的三类线索。
+ * elevate.js 也用它来找 <数据根>/dsh-runtimes。
+ */
+export function dshDataRootCandidates() {
+  const out = []
+  const add = (v) => {
+    if (!v) return
+    let abs
+    try { abs = path.resolve(v) } catch { return }
+    if (!out.includes(abs)) out.push(abs)
+  }
+  const profileDir = expandDshHomePath(process.env.DSH_PROFILE_DIR)
+  if (profileDir) add(path.resolve(profileDir, '..', '..'))
+  add(expandDshHomePath(process.env.DSH_HOME))
+  add(dataRootFromModulePath())
+  return out
+}
+
 function tryPatch() {
-  if (_patched || !_webServer) return
+  if (!_webServer) return
+  // 2026-12-23 复查:_patched 不能在「只拿到一半」时当成功锁死:
+  // - 首次 apply 时 .credentials.yaml 还没生成(首次登录) → 只种了 BC_DSH_PORT;
+  // - 或 getOrigin() 尚未就绪 → 只种了 BC_DSH_CRED。
+  // 以前这里 `_patched` 为 true 就直接 return，缺的那一半以后永远补不上。
+  // 现在 port + cred 都在才走快速路径，否则每次 ensure 重试补全。
+  if (_patched && process.env.BC_DSH_PORT && process.env.BC_DSH_CRED) return
   const patch = {}
   try {
     const origin = String(_webServer.getOrigin() || '')
@@ -74,28 +112,16 @@ function tryPatch() {
     // 旧默认 ~/.dsh,多 DSH 机器上必然铸错 app 的 Cookie(kb/34 双雷的第 2 层)。
     // 改从 profileContext 事实链推导:DSH_PROFILE_DIR 本身 = <home>/profiles/<name>,
     // 上两级 = 数据根;home 有官方 env(DSH_HOME)兜底,再退 ~/.dsh。
-    const profileDir = String(process.env.DSH_PROFILE_DIR || '')
-    let dataRoot = ''
-    if (profileDir) {
-      dataRoot = path.resolve(profileDir, '..', '..')
-    } else {
-      // 只有 DSH_HOME(独立版实测宿主进程 env 里有它):凭据恒在**数据根**
-      // <home>/.credentials.yaml——上面 DSH_PROFILE_DIR 分支的 ../.. 落点也是它,
-      // 所以这里必须直接用 home 本身,绝不能再拼 profiles/<name>(那是 profile 目录,
-      // 不是数据根;且 basename 防呆会把它挡掉)。custom profile 名不影响落点。
-      const home = String(process.env.DSH_HOME || '').trim()
-      if (home) {
-        dataRoot = path.resolve(home)
-      }
-    }
-    if (!dataRoot) dataRoot = dataRootFromModulePath()
-    if (dataRoot) {
+    // 数据根候选（高→低）：DSH_PROFILE_DIR 上两级、DSH_HOME、插件安装位置反推。
+    // 候选逐一验 .credentials.yaml 是否存在，找到才算数（没凭据时不注入，
+    // 保持「闸机回退旧默认 ~/.dsh」的历史行为）。
+    // 用 DSH_HOME 时必须直接用 home 本身，不能再拼 profiles/<name>（那是 profile
+    // 目录不是数据根；custom profile 名不影响落点）。DSH_HOME 经 expandDshHomePath。
+    for (const dataRoot of dshDataRootCandidates()) {
       const cred = path.join(dataRoot, '.credentials.yaml')
       // 2026-12-23:数据根是可配置的(DSH_HOME 可为 D:\DSH)，不能再按
       // 「basename 以 . 开头」的隐藏目录约定防呆；只认凭据文件真实存在。
-      if (existsSync(cred)) {
-        patch.BC_DSH_CRED = cred
-      }
+      if (existsSync(cred)) { patch.BC_DSH_CRED = cred; break }
     }
   } catch { /* ignore */ }
   // 什么都没拿到(既无端口也无凭据)就不动 process.env,闸机走旧链;

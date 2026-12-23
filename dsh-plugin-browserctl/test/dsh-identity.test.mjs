@@ -11,6 +11,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
+import os from 'node:os'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -111,5 +112,87 @@ test('安装位置反推要同时看到 profiles/ 和 .credentials.yaml，不认
   await withEnv({}, async () => {
     await loadAndPatch(pathToFileURL(copied).href)
     assert.equal(process.env.BC_DSH_CRED, undefined)
+  })
+})
+
+test('凭据文件晚于首次 tryPatch 出现：ensureDshIdentityEnv 要补注入', async () => {
+  const root = makeDataRoot('late-cred', false)
+  await withEnv({ DSH_HOME: root }, async () => {
+    const mod = await loadAndPatch(pathToFileURL(srcFile).href)
+    assert.equal(process.env.BC_DSH_PORT, '59321')
+    assert.equal(process.env.BC_DSH_CRED, undefined)
+    writeFileSync(path.join(root, '.credentials.yaml'), 'client-connection: {}\n')
+    mod.ensureDshIdentityEnv()
+    assert.equal(process.env.BC_DSH_CRED, path.join(root, '.credentials.yaml'))
+  })
+})
+
+test('getOrigin 晚就绪：ensureDshIdentityEnv 要补 BC_DSH_PORT', async () => {
+  const root = makeDataRoot('late-port')
+  await withEnv({ DSH_HOME: root }, async () => {
+    seq += 1
+    const mod = await import(pathToFileURL(srcFile).href + '?case=' + seq)
+    let ready = false
+    mod.rememberWebServer({
+      getOrigin: () => {
+        if (!ready) throw new Error('listen 未就绪')
+        return 'http://127.0.0.1:59321'
+      },
+    })
+    assert.equal(process.env.BC_DSH_CRED, path.join(root, '.credentials.yaml'))
+    assert.equal(process.env.BC_DSH_PORT, undefined)
+    ready = true
+    mod.ensureDshIdentityEnv()
+    assert.equal(process.env.BC_DSH_PORT, '59321')
+    assert.equal(process.env.BC_DSH_ORIGIN, 'http://127.0.0.1:59321')
+  })
+})
+
+test('DSH_PROFILE_DIR 的根没有凭据时，继续回落到 DSH_HOME', async () => {
+  const wrongRoot = makeDataRoot('wrong-profile-root', false)
+  const realRoot = makeDataRoot('right-home')
+  const profileDir = path.join(wrongRoot, 'profiles', 'desktop')
+  await withEnv({ DSH_PROFILE_DIR: profileDir, DSH_HOME: realRoot }, async () => {
+    await loadAndPatch(pathToFileURL(srcFile).href)
+    assert.equal(process.env.BC_DSH_CRED, path.join(realRoot, '.credentials.yaml'))
+  })
+})
+
+test('DSH_PROFILE_DIR 两侧空白会被 trim', async () => {
+  const root = makeDataRoot('trim-profile-root')
+  const profileDir = path.join(root, 'profiles', 'desktop')
+  await withEnv({ DSH_PROFILE_DIR: '  ' + profileDir + '  ' }, async () => {
+    await loadAndPatch(pathToFileURL(srcFile).href)
+    assert.equal(process.env.BC_DSH_CRED, path.join(root, '.credentials.yaml'))
+  })
+})
+
+test('DSH_HOME 支持 ~ 展开（与官方 home-paths 同口径）', async () => {
+  const fakeHome = path.join(tmpRoot, 'fake-home')
+  const root = path.join(fakeHome, 'dsh-harness')
+  mkdirSync(path.join(root, 'profiles', 'desktop'), { recursive: true })
+  writeFileSync(path.join(root, '.credentials.yaml'), 'client-connection: {}\n')
+  const realHomedir = os.homedir
+  os.homedir = () => fakeHome
+  try {
+    await withEnv({ DSH_HOME: '~/dsh-harness' }, async () => {
+      await loadAndPatch(pathToFileURL(srcFile).href)
+      assert.equal(process.env.BC_DSH_CRED, path.join(root, '.credentials.yaml'))
+    })
+  } finally {
+    os.homedir = realHomedir
+  }
+})
+
+test('自定义 DSH_HOME 的 dsh-runtimes 会进入 Python 解释器候选', async () => {
+  const root = makeDataRoot('python-runtime-root')
+  const exe = process.platform === 'win32' ? 'python.exe' : 'python3'
+  const base = path.join(root, 'dsh-runtimes', 'runtime-a', 'dependencies', 'python')
+  mkdirSync(base, { recursive: true })
+  writeFileSync(path.join(base, exe), '')
+  await withEnv({ DSH_HOME: root }, async () => {
+    const elevate = await import(pathToFileURL(path.join(here, '..', 'src', 'host', 'elevate.js')).href)
+    const cmds = elevate._pythonCandidates().map(c => c.cmd)
+    assert.ok(cmds.includes(path.join(base, exe)), '应包含 <DSH_HOME>/dsh-runtimes 下的 python')
   })
 })

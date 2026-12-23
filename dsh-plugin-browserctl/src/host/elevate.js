@@ -7,11 +7,12 @@ import { spawn, spawnSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { ROOT, SCRIPT_PATH, coreNotFoundError } from './const.js'
-import { ensureDshIdentityEnv } from './dsh-identity.js'
+import { ensureDshIdentityEnv, dshDataRootCandidates } from './dsh-identity.js'
 
 // ---- Python 解释器定位 ------------------------------------------------------
 // 很多用户机器上**没有装 Python**。但 DSH 自己就带了一个运行时:
-//   ~/.dsh/dsh-runtimes/<runtime>/dependencies/python/python.exe
+//   <DSH_HOME>/dsh-runtimes/<runtime>/dependencies/python/python.exe
+//   （默认 ~/.dsh；自定义数据根在 D:\DSH 这类路径，见 dsh-identity.js）
 // 而 browserctl.py 只依赖标准库(无第三方包),所以直接复用 DSH 自带解释器即可,
 // 用户不需要额外安装任何东西。找不到时才回退到 PATH,并给出可操作的提示。
 // 结果缓存:只探测一次,避免每次 start/stop 都去试错(探测要起进程,有开销)。
@@ -28,9 +29,17 @@ function _pythonCandidates() {
   list.push({ cmd: path.join(root, 'python', exe), pre: [] })
   list.push({ cmd: path.join(root, 'python', 'bin', 'python3'), pre: [] })
   // 3) DSH 自带运行时 —— 没装 Python 的机器主要靠这条
+  // 2026-12-23:官方用 dshHomePath('dsh-runtimes', ...)，在 <DSH_HOME> 下；
+  // 不能只认 ~/.dsh。候选来自 dsh-identity 的同一套数据根推导（含 profile/env/
+  // 安装位置），最后再兜底默认 ~/.dsh。
   const home = process.env.USERPROFILE || process.env.HOME || ''
-  if (home) {
-    const rtDir = path.join(home, '.dsh', 'dsh-runtimes')
+  const runtimeDirs = dshDataRootCandidates().map((r) => path.join(r, 'dsh-runtimes'))
+  if (home) runtimeDirs.push(path.join(home, '.dsh', 'dsh-runtimes'))
+  const seen = new Set()
+  for (const rtDir of runtimeDirs) {
+    const key = rtDir.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
     try {
       for (const d of readdirSync(rtDir)) {
         const base = path.join(rtDir, d, 'dependencies', 'python')
@@ -62,7 +71,8 @@ function _pythonUsable(cand) {
 const PY_NOT_FOUND =
   '找不到可用的 Python 解释器。本插件需要 Python 3.8+,但通常**无需手动安装**——DSH 自带运行时。\n' +
   '已尝试:环境变量 BROWSERCTL_PYTHON、包内 python/、DSH 运行时 ' +
-  '(~/.dsh/dsh-runtimes/*/dependencies/python)、PATH 上的 python/python3/py。\n' +
+  '($DSH_HOME/dsh-runtimes/*/dependencies/python，默认 ~/.dsh)、' +
+  'PATH 上的 python/python3/py。\n' +
   '解决办法(任选其一):\n' +
   '  1. 安装 Python 3.10+ 并勾选 "Add python.exe to PATH"(https://www.python.org/downloads/);\n' +
   '  2. 设置环境变量 BROWSERCTL_PYTHON 指向 python.exe 的完整路径;\n' +
@@ -302,4 +312,4 @@ function runAntivirusFixWithDeps(timeoutMs = 180000, deps = null) {
   })
 }
 
-export { PY_NOT_FOUND, resolvePython, runElevated, runAntivirusFix, runAntivirusFixWithDeps }
+export { PY_NOT_FOUND, resolvePython, runElevated, runAntivirusFix, runAntivirusFixWithDeps, _pythonCandidates }

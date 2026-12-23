@@ -4624,7 +4624,7 @@ function adminHeaders() {
   }
   return {};
 }
-var VERSION = true ? "1.1.37" : "dev";
+var VERSION = true ? "1.1.38" : "dev";
 var OFFICIAL_API_BASE = "https://remote.ymzcc.com/dsh-remote";
 var OAUTH_CLIENT_ID = "dsh-plugin-desktop";
 var PLUGIN_VERSION_API = OFFICIAL_API_BASE + "/api/plugin/version";
@@ -5180,6 +5180,7 @@ import path4 from "node:path";
 import { existsSync as existsSync2 } from "node:fs";
 import path3 from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
+import os from "node:os";
 var _webServer = null;
 var _patched = false;
 function dataRootFromModulePath() {
@@ -5195,8 +5196,34 @@ function dataRootFromModulePath() {
   }
   return "";
 }
+function expandDshHomePath(raw) {
+  const s = String(raw || "").trim();
+  if (!s) return "";
+  if (s === "~") return os.homedir();
+  if (s.startsWith("~/") || s.startsWith("~\\")) return path3.join(os.homedir(), s.slice(2));
+  return s;
+}
+function dshDataRootCandidates() {
+  const out = [];
+  const add = (v) => {
+    if (!v) return;
+    let abs;
+    try {
+      abs = path3.resolve(v);
+    } catch {
+      return;
+    }
+    if (!out.includes(abs)) out.push(abs);
+  };
+  const profileDir = expandDshHomePath(process.env.DSH_PROFILE_DIR);
+  if (profileDir) add(path3.resolve(profileDir, "..", ".."));
+  add(expandDshHomePath(process.env.DSH_HOME));
+  add(dataRootFromModulePath());
+  return out;
+}
 function tryPatch() {
-  if (_patched || !_webServer) return;
+  if (!_webServer) return;
+  if (_patched && process.env.BC_DSH_PORT && process.env.BC_DSH_CRED) return;
   const patch = {};
   try {
     const origin = String(_webServer.getOrigin() || "");
@@ -5207,21 +5234,11 @@ function tryPatch() {
   } catch {
   }
   try {
-    const profileDir = String(process.env.DSH_PROFILE_DIR || "");
-    let dataRoot = "";
-    if (profileDir) {
-      dataRoot = path3.resolve(profileDir, "..", "..");
-    } else {
-      const home = String(process.env.DSH_HOME || "").trim();
-      if (home) {
-        dataRoot = path3.resolve(home);
-      }
-    }
-    if (!dataRoot) dataRoot = dataRootFromModulePath();
-    if (dataRoot) {
+    for (const dataRoot of dshDataRootCandidates()) {
       const cred = path3.join(dataRoot, ".credentials.yaml");
       if (existsSync2(cred)) {
         patch.BC_DSH_CRED = cred;
+        break;
       }
     }
   } catch {
@@ -5262,8 +5279,13 @@ function _pythonCandidates() {
   list.push({ cmd: path4.join(root, "python", exe), pre: [] });
   list.push({ cmd: path4.join(root, "python", "bin", "python3"), pre: [] });
   const home = process.env.USERPROFILE || process.env.HOME || "";
-  if (home) {
-    const rtDir = path4.join(home, ".dsh", "dsh-runtimes");
+  const runtimeDirs = dshDataRootCandidates().map((r) => path4.join(r, "dsh-runtimes"));
+  if (home) runtimeDirs.push(path4.join(home, ".dsh", "dsh-runtimes"));
+  const seen = /* @__PURE__ */ new Set();
+  for (const rtDir of runtimeDirs) {
+    const key = rtDir.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
     try {
       for (const d of readdirSync(rtDir)) {
         const base = path4.join(rtDir, d, "dependencies", "python");
@@ -5295,7 +5317,7 @@ function _pythonUsable(cand) {
     return false;
   }
 }
-var PY_NOT_FOUND = '\u627E\u4E0D\u5230\u53EF\u7528\u7684 Python \u89E3\u91CA\u5668\u3002\u672C\u63D2\u4EF6\u9700\u8981 Python 3.8+,\u4F46\u901A\u5E38**\u65E0\u9700\u624B\u52A8\u5B89\u88C5**\u2014\u2014DSH \u81EA\u5E26\u8FD0\u884C\u65F6\u3002\n\u5DF2\u5C1D\u8BD5:\u73AF\u5883\u53D8\u91CF BROWSERCTL_PYTHON\u3001\u5305\u5185 python/\u3001DSH \u8FD0\u884C\u65F6 (~/.dsh/dsh-runtimes/*/dependencies/python)\u3001PATH \u4E0A\u7684 python/python3/py\u3002\n\u89E3\u51B3\u529E\u6CD5(\u4EFB\u9009\u5176\u4E00):\n  1. \u5B89\u88C5 Python 3.10+ \u5E76\u52FE\u9009 "Add python.exe to PATH"(https://www.python.org/downloads/);\n  2. \u8BBE\u7F6E\u73AF\u5883\u53D8\u91CF BROWSERCTL_PYTHON \u6307\u5411 python.exe \u7684\u5B8C\u6574\u8DEF\u5F84;\n  3. \u786E\u8BA4 DSH \u5B89\u88C5\u5B8C\u6574(\u81EA\u5E26\u8FD0\u884C\u65F6\u76EE\u5F55\u672A\u88AB\u6E05\u7406),\u7136\u540E\u91CD\u542F DSH\u3002';
+var PY_NOT_FOUND = '\u627E\u4E0D\u5230\u53EF\u7528\u7684 Python \u89E3\u91CA\u5668\u3002\u672C\u63D2\u4EF6\u9700\u8981 Python 3.8+,\u4F46\u901A\u5E38**\u65E0\u9700\u624B\u52A8\u5B89\u88C5**\u2014\u2014DSH \u81EA\u5E26\u8FD0\u884C\u65F6\u3002\n\u5DF2\u5C1D\u8BD5:\u73AF\u5883\u53D8\u91CF BROWSERCTL_PYTHON\u3001\u5305\u5185 python/\u3001DSH \u8FD0\u884C\u65F6 ($DSH_HOME/dsh-runtimes/*/dependencies/python\uFF0C\u9ED8\u8BA4 ~/.dsh)\u3001PATH \u4E0A\u7684 python/python3/py\u3002\n\u89E3\u51B3\u529E\u6CD5(\u4EFB\u9009\u5176\u4E00):\n  1. \u5B89\u88C5 Python 3.10+ \u5E76\u52FE\u9009 "Add python.exe to PATH"(https://www.python.org/downloads/);\n  2. \u8BBE\u7F6E\u73AF\u5883\u53D8\u91CF BROWSERCTL_PYTHON \u6307\u5411 python.exe \u7684\u5B8C\u6574\u8DEF\u5F84;\n  3. \u786E\u8BA4 DSH \u5B89\u88C5\u5B8C\u6574(\u81EA\u5E26\u8FD0\u884C\u65F6\u76EE\u5F55\u672A\u88AB\u6E05\u7406),\u7136\u540E\u91CD\u542F DSH\u3002';
 function resolvePython() {
   if (_pyResolved) return _pyResolved;
   for (const c of _pythonCandidates()) {
@@ -6181,7 +6203,7 @@ async function buildTunnel(options = {}) {
 // src/host/gate-readers.js
 import crypto3 from "node:crypto";
 import { closeSync as closeSync4, existsSync as existsSync5, openSync as openSync4, readFileSync as readFileSync6, readSync as readSync3, statSync as statSync2 } from "node:fs";
-import os from "node:os";
+import os2 from "node:os";
 import path6 from "node:path";
 function applyOfficialSession(j) {
   const sec = readSecretsForWrite();
@@ -6309,7 +6331,7 @@ function diagRedact(input) {
 function exportDir() {
   let base = String(process.env.USERPROFILE || process.env.HOME || ".");
   try {
-    base = os.homedir();
+    base = os2.homedir();
   } catch {
   }
   const candidates = [
@@ -7697,14 +7719,14 @@ var ROUTES4 = {
 // src/host/routes/plugin.js
 import { spawn as spawn5 } from "node:child_process";
 import net2 from "node:net";
-import os3 from "node:os";
+import os4 from "node:os";
 import { existsSync as existsSync7, mkdirSync as mkdirSync2, readFileSync as readFileSync9, rmSync as rmSync2, statSync as statSync3, writeFileSync as writeFileSync2 } from "node:fs";
 import path10 from "node:path";
 
 // src/host/update.js
 import { spawn as spawn4 } from "node:child_process";
 import crypto5 from "node:crypto";
-import os2 from "node:os";
+import os3 from "node:os";
 import { copyFileSync, existsSync as existsSync6, mkdirSync, mkdtempSync, readdirSync as readdirSync2, readFileSync as readFileSync8, realpathSync, renameSync as renameSync2, rmSync } from "node:fs";
 import path9 from "node:path";
 function cmpVersion(a, b) {
@@ -7963,7 +7985,7 @@ async function copyTreeInto(srcDir, dstDir, result, skipNames = null) {
   collectTreeFiles(srcDir, dstDir, rows, result, skipNames);
   if (result.errors.length) return false;
   if (!rows.length) return true;
-  const backupRoot = mkdtempSync(path9.join(os2.tmpdir(), "dshremote-update-backup-"));
+  const backupRoot = mkdtempSync(path9.join(os3.tmpdir(), "dshremote-update-backup-"));
   const token = String(process.pid) + "-" + Date.now() + "-" + Math.random().toString(16).slice(2);
   const staged = [];
   const backups = [];
@@ -8356,7 +8378,7 @@ var updateApply = async (req, res, url) => {
       fail(502, { ok: false, error: "\u66F4\u65B0\u6E90\u6CA1\u6709\u53EF\u7528\u7684 zip \u76F4\u94FE" });
       return;
     }
-    const tmpDir = path10.join(os3.tmpdir(), "dshremote-update-" + Date.now());
+    const tmpDir = path10.join(os4.tmpdir(), "dshremote-update-" + Date.now());
     mkdirSync2(tmpDir, { recursive: true });
     const zipPath = path10.join(tmpDir, "update.zip");
     let buf = null;
@@ -8573,7 +8595,7 @@ var updateImport = async (req, res, url) => {
     sendJson(res, code, obj);
   };
   try {
-    const tmpDir = path10.join(os3.tmpdir(), "dshremote-import-" + Date.now());
+    const tmpDir = path10.join(os4.tmpdir(), "dshremote-import-" + Date.now());
     mkdirSync2(tmpDir, { recursive: true });
     applyProgress = { phase: "validating", pct: 20, done: 0, total: buf.length, error: "", at: Date.now() };
     const zipPath = path10.join(tmpDir, "import.zip");
@@ -8746,12 +8768,12 @@ var ticketExportDiag = async (req, res, url) => {
   };
   try {
     parts.push("---- \u7CFB\u7EDF\u4FE1\u606F ----");
-    parts.push("\u4E3B\u673A\u540D: " + (os3.hostname() || "-"));
-    parts.push("\u7CFB\u7EDF: " + os3.type() + " " + os3.release() + " (" + os3.arch() + ")");
-    const cpus = os3.cpus() || [];
+    parts.push("\u4E3B\u673A\u540D: " + (os4.hostname() || "-"));
+    parts.push("\u7CFB\u7EDF: " + os4.type() + " " + os4.release() + " (" + os4.arch() + ")");
+    const cpus = os4.cpus() || [];
     parts.push("CPU: " + (cpus[0] && cpus[0].model || "-") + " \xD7" + cpus.length);
-    parts.push("\u5185\u5B58: \u53EF\u7528 " + Math.round(os3.freemem() / 1048576) + " MB / \u5171 " + Math.round(os3.totalmem() / 1048576) + " MB");
-    parts.push("\u5F00\u673A\u65F6\u957F: " + Math.round(os3.uptime() / 3600) + " \u5C0F\u65F6");
+    parts.push("\u5185\u5B58: \u53EF\u7528 " + Math.round(os4.freemem() / 1048576) + " MB / \u5171 " + Math.round(os4.totalmem() / 1048576) + " MB");
+    parts.push("\u5F00\u673A\u65F6\u957F: " + Math.round(os4.uptime() / 3600) + " \u5C0F\u65F6");
     parts.push("\u63D2\u4EF6\u8FD0\u884C\u65F6: Node " + process.version);
     if (Number(st.watchdog_last_respawn) > 0) parts.push("\u770B\u95E8\u72D7\u6700\u8FD1\u91CD\u62C9: " + fmtSec(st.watchdog_last_respawn));
     if (Number(st.tunnel_ts) > 0) parts.push("\u96A7\u9053\u72B6\u6001\u66F4\u65B0: " + fmtSec(st.tunnel_ts));
@@ -9027,7 +9049,7 @@ var ROUTES6 = {
 // src/host/routes/dsh-restart.js
 import { spawn as spawn6 } from "node:child_process";
 import { mkdirSync as mkdirSync3, rmSync as rmSync3, writeFileSync as writeFileSync3 } from "node:fs";
-import os4 from "node:os";
+import os5 from "node:os";
 import path11 from "node:path";
 var DETACHED_PROCESS = 8;
 var CREATE_NEW_PROCESS_GROUP = 512;
@@ -9075,7 +9097,7 @@ var dshRestart = async (req, res, url) => {
     sendJson(res, 501, { ok: false, error: "\u4EC5\u652F\u6301\u5728 DSH \u684C\u9762\u7AEF\u5185\u91CD\u542F\uFF08\u5F00\u53D1\u547D\u4EE4\u884C\u73AF\u5883\u8BF7\u624B\u52A8\u91CD\u542F\uFF09" });
     return;
   }
-  const tmpDir = path11.join(os4.tmpdir(), "dshremote-restart-" + ppid + "-" + Date.now());
+  const tmpDir = path11.join(os5.tmpdir(), "dshremote-restart-" + ppid + "-" + Date.now());
   const helperPath = path11.join(tmpDir, "restart.ps1");
   const launcherPath = path11.join(tmpDir, "launch.ps1");
   try {
