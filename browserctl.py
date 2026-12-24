@@ -452,6 +452,8 @@ def _redact_exc(exc, limit=240):
 # 内嵌而非 import docs/tools/gate_semantics.py：browserctl.py 是单文件部署单元。
 GATE_SEMANTICS = {
     200: {"retry": False, "backoff": "none", "terminal": False, "action": "", "why": "正常"},
+    206: {"retry": False, "backoff": "none", "terminal": False, "action": "",
+          "why": "部分内容（单段 Range 命中）"},
     302: {"retry": False, "backoff": "none", "terminal": False, "action": "", "why": "跳转（配对成功后进面板）"},
     401: {"retry": False, "backoff": "none", "terminal": True,
           "action": "重扫配对二维码或输入 2FA 验证码",
@@ -474,6 +476,9 @@ GATE_SEMANTICS = {
     415: {"retry": False, "backoff": "none", "terminal": True,
           "action": "该文件类型不支持此操作（缩略图仅支持常见图片格式），换支持的文件",
           "why": "媒体类型不支持（2026-11-28 files/thumb 登记补漏,b445e29 引入时漏登记致 gate_semantics_selftest 红）"},
+    416: {"retry": False, "backoff": "none", "terminal": True,
+          "action": "检查下载范围，或改为完整下载",
+          "why": "Range 非法/越界/多段；响应带 Content-Range: bytes */total"},
     500: {"retry": True, "backoff": "slow", "terminal": False,
           "action": "稍后重试；反复出现请查看电脑端 browserctl_fwd.log",
           "why": "闸机内部错误（区别于 502/503 的链路问题）"},
@@ -5548,6 +5553,100 @@ def totp_replay_hit(code):
         return code in _used_codes
 
 
+# ---- 2FA 一次性恢复码（2026-12-24） ----
+# 8 个 XXXXXXXX 只展示一次；state 只存每个码的 PBKDF2-HMAC-SHA256 摘要与使用时间，
+# 使用=在 update_state 的读改写事务里置 usedAt（跨进程锁内原子消费，不可重放）。
+TOTP_RECOVERY_COUNT = 8
+TOTP_RECOVERY_ITERATIONS = 120000
+TOTP_RECOVERY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+
+def totp_recovery_normalize(raw):
+    """只保留大小写字母和数字，返回 8 位规范码；不是 8 位返回空串。"""
+    s = str(raw or "").strip().upper()
+    out = "".join(ch for ch in s if ("A" <= ch <= "Z") or ("0" <= ch <= "9"))
+    return out if len(out) == 8 else ""
+
+
+def totp_recovery_generate():
+    """返回 (落盘记录, 只应展示一次的明文码列表)。明文绝不进 state。"""
+    salt = _secrets.token_bytes(16)
+    codes = []
+    plain = []
+    for _ in range(TOTP_RECOVERY_COUNT):
+        norm = "".join(_secrets.choice(TOTP_RECOVERY_ALPHABET) for _ in range(8))
+        digest = hashlib.pbkdf2_hmac("sha256", norm.encode("ascii"), salt,
+                                     TOTP_RECOVERY_ITERATIONS, 32).hex()
+        codes.append({"hash": digest, "usedAt": 0})
+        plain.append(norm[:4] + "-" + norm[4:])
+    rec = {
+        "version": 1,
+        "salt": salt.hex(),
+        "iterations": TOTP_RECOVERY_ITERATIONS,
+        "createdAt": int(time.time()),
+        "codes": codes,
+    }
+    return rec, plain
+
+
+def totp_recovery_remaining(rec):
+    if not isinstance(rec, dict) or not isinstance(rec.get("codes"), list):
+        return 0
+    return sum(1 for c in rec["codes"]
+               if isinstance(c, dict) and not c.get("usedAt"))
+
+
+def totp_recovery_remaining_in_state(st):
+    return totp_recovery_remaining((st or {}).get("totp_recovery") if isinstance(st, dict) else {})
+
+
+def totp_recovery_consume(raw):
+    """原子验证并消费一个恢复码；返回 {ok, remaining}，绝不回传摘要/盐。"""
+    norm = totp_recovery_normalize(raw)
+    outcome = {"ok": False, "remaining": 0}
+    if not norm:
+        try:
+            outcome["remaining"] = totp_recovery_remaining_in_state(gate_state())
+        except Exception:
+            pass
+        return outcome
+
+    def _mut(s):
+        rec = s.get("totp_recovery")
+        if not isinstance(rec, dict) or not isinstance(rec.get("codes"), list):
+            outcome["remaining"] = 0
+            return s
+        try:
+            salt = bytes.fromhex(str(rec.get("salt") or ""))
+            iterations = int(rec.get("iterations") or 0)
+        except Exception:
+            salt, iterations = b"", 0
+        if len(salt) < 8 or iterations < 1000 or iterations > 1000000:
+            outcome["remaining"] = totp_recovery_remaining(rec)
+            return s
+        for entry in rec["codes"]:
+            if not isinstance(entry, dict) or entry.get("usedAt"):
+                continue
+            try:
+                got = hashlib.pbkdf2_hmac("sha256", norm.encode("ascii"), salt,
+                                          iterations, 32).hex()
+                expected = str(entry.get("hash") or "")
+                if expected and hmac.compare_digest(got, expected):
+                    entry["usedAt"] = int(time.time())
+                    outcome["ok"] = True
+                    break
+            except Exception:
+                continue
+        outcome["remaining"] = totp_recovery_remaining(rec)
+        return s
+
+    try:
+        update_state(_mut)
+    except Exception:
+        outcome["ok"] = False
+    return outcome
+
+
 def totp_uri(secret_b32, account=""):
     """验证器扫码命名(2026-12-17)：主题=DSH remote panel（与官网账号 2FA 的 DSH remote 区分），
     副标题=绑定账号邮箱(调用方传 secrets.server_email，缺省 panel)。label 两段 URL 编码。"""
@@ -6977,6 +7076,94 @@ def _content_disposition(name):
     ascii_name = name.encode("ascii", "replace").decode("ascii").replace('"', "'")
     return 'attachment; filename="%s"; filename*=UTF-8\'\'%s' % (
         ascii_name, urllib.parse.quote(name, safe=""))
+
+
+def _download_validators(st):
+    """下载响应的强验证器：ETag 与 Last-Modified（If-Range 用）。
+
+    只读 stat，不读文件内容。ETag 由 size + mtime_ns + inode 组成（强验证器，
+    文件被替换/改写后必变），客户端下次可带它走 If-Range 续传。
+    """
+    from email.utils import formatdate
+    etag = '"%x-%x-%x"' % (int(st.st_size), int(st.st_mtime_ns),
+                           int(getattr(st, "st_ino", 0) or 0))
+    return etag, formatdate(st.st_mtime, usegmt=True)
+
+
+def _http_range_parse(value, total):
+    """解析单个 bytes Range，返回闭区间 (start, end)；非法/越界/多段返回 None。
+
+    仅接受 bytes=start-end / start- / -suffix 单段（RFC 9110）。end 超出文件尾
+    按规范钳到 total-1（不算越界）；start 超出文件尾或整体不合语法返回 None
+    （调用方按 416 处理，绝不发送错误字节）。
+    """
+    if not value or total < 0:
+        return None
+    try:
+        unit, sep, spec = value.strip().partition("=")
+        if not sep or unit.strip().lower() != "bytes":
+            return None
+        spec = spec.strip()
+        if not spec or "," in spec:
+            return None
+        first, dash, last = spec.partition("-")
+        if not dash or "-" in last:
+            return None
+        first = first.strip()
+        last = last.strip()
+        if not first:                       # -suffix：最后 last 字节
+            if not last or not last.isdigit():
+                return None
+            suffix = int(last)
+            if suffix <= 0 or total <= 0:
+                return None
+            return max(0, total - suffix), total - 1
+        if not first.isdigit():
+            return None
+        start = int(first)
+        if not last:                        # start-：到文件尾
+            end = total - 1
+        elif last.isdigit():
+            end = int(last)
+        else:
+            return None
+        if total <= 0 or start >= total or end < start:
+            return None
+        if end >= total:
+            end = total - 1
+        return start, end
+    except (ValueError, OverflowError):
+        return None
+
+
+def _if_range_matches(value, etag, last_modified):
+    """If-Range 判断：强 ETag 精确相等；HTTP-date 按秒精确匹配。
+
+    弱 ETag（W/...）按 RFC 9110 不能用于 If-Range 强比较，一律不匹配
+    （调用方据此忽略 Range 并回退完整 200）。
+    """
+    if not value:
+        return False
+    v = value.strip()
+    if v[:2].lower() == "w/":
+        return False
+    if v.startswith('"') and v.endswith('"'):
+        return v == etag
+    from email.utils import parsedate_to_datetime
+    try:
+        got = parsedate_to_datetime(v)
+        want = parsedate_to_datetime(last_modified)
+        if got is None or want is None:
+            return False
+        if got.tzinfo is None:
+            from datetime import timezone
+            got = got.replace(tzinfo=timezone.utc)
+        if want.tzinfo is None:
+            from datetime import timezone
+            want = want.replace(tzinfo=timezone.utc)
+        return int(got.timestamp()) == int(want.timestamp())
+    except (TypeError, ValueError, IndexError, OverflowError, OSError):
+        return False
 
 
 # ---- 消息推送(手机 App 长轮询) ----
@@ -10938,9 +11125,9 @@ function showRecover(firstErr){
   box.style.cssText='margin:14px 0;padding:16px;border:1px solid #e5e5e5;border-radius:14px;background:#fff;text-align:left';
   var t=document.createElement('div');
   t.style.cssText='font-size:14px;line-height:1.6;color:#333;margin-bottom:10px';
-  t.textContent='本机设备凭证已被撤销（例如刚点过「全部踢下线」）。输入一次动态码即可恢复，不需要重新扫码配对。';
-  var inp=document.createElement('input');inp.id='bc-code';inp.inputMode='numeric';inp.maxLength=6;
-  inp.placeholder='6 位动态码';inp.autocomplete='one-time-code';
+  t.textContent='本机设备凭证已被撤销（例如刚点过「全部踢下线」）。输入一次动态码即可恢复，不需要重新扫码配对；也可以在输入框里填一个未使用的 8 位恢复码（XXXX-XXXX）。';
+  var inp=document.createElement('input');inp.id='bc-code';inp.inputMode='text';inp.maxLength=20;
+  inp.placeholder='6 位动态码 / XXXX-XXXX 恢复码';inp.autocomplete='one-time-code';
   inp.style.cssText='width:100%;height:50px;font-size:24px;letter-spacing:8px;text-align:center;border:1px solid #d9d9d9;border-radius:12px;margin-bottom:10px;box-sizing:border-box';
   var btn=document.createElement('button');btn.id='bc-rec-btn';btn.textContent='验证并恢复';
   btn.style.cssText='width:100%;height:50px;font-size:16px;border:0;border-radius:12px;background:#1677ff;color:#fff';
@@ -10950,8 +11137,13 @@ function showRecover(firstErr){
   box.style.display='block';
   document.body.appendChild(box);
   function go(){
-    var c=(inp.value||'').replace(/\D/g,'');
-    if(c.length!==6){msg.textContent='请输入 6 位动态码';return}
+    var raw=(inp.value||'').trim().toUpperCase();
+    var digits=raw.replace(/\D/g,'');
+    var recovery=raw.replace(/[^A-Z0-9]/g,'');
+    var c='';
+    if(digits.length===6)c=digits;
+    else if(recovery.length===8)c=raw;
+    else {msg.textContent='请输入 6 位动态码，或 8 位一次性恢复码（XXXX-XXXX）';return}
     btn.disabled=true;btn.textContent='验证中…';
     bind(c,KNOWNDEV).then(function(j){
       D.dev=(j.dev?String(j.dev).slice(0,10)+'…':'(无)');render();
@@ -11132,6 +11324,13 @@ font-family:ui-monospace,Consolas,monospace;letter-spacing:.8px;cursor:pointer;b
     <div class="msg" id="msg"></div>
     <button id="go">验证并进入</button>
     <div class="hint">验证通过后,本设备 30 天内免重复验证;可在面板里随时踢下线。</div>
+    <button id="recToggle" type="button" style="margin-top:10px;border:0;background:transparent;color:#8ab4ff;font:inherit;font-size:12px;text-decoration:underline;cursor:pointer">使用恢复码</button>
+    <div id="recBox" style="display:none">
+      <input id="recoveryCode" type="text" maxlength="9" inputmode="text" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX" aria-label="8 位一次性恢复码" style="width:100%;height:52px;border:1px solid var(--line-2);border-radius:12px;background:var(--bg-3);color:var(--ink);font-family:var(--mono);font-size:20px;letter-spacing:2px;text-align:center;outline:none">
+      <button id="recGo" type="button" style="width:100%;height:46px;margin-top:10px;border:none;border-radius:10px;background:var(--ink);color:var(--bg);font-family:inherit;font-size:14px;font-weight:600;cursor:pointer">使用恢复码并进入</button>
+      <div class="hint">每个恢复码只能使用一次；用后作废并显示剩余数量。关闭或重置 2FA 后旧码全部失效。</div>
+      <button id="useTotp" type="button" style="margin-top:10px;border:0;background:transparent;color:#8ab4ff;font:inherit;font-size:12px;text-decoration:underline;cursor:pointer">改用 6 位动态码</button>
+    </div>
     <div class="hint" id="iosHint" style="display:none;color:#e2b96a"></div>
   </div>
 </div>
@@ -11221,6 +11420,62 @@ var __BC_P=(function(){
   input.addEventListener('blur',render);
   input.addEventListener('keydown',e=>{if(e.key==='Enter')submit(input.value)});
   go.addEventListener('click',()=>submit(input.value));
+  const recToggle=document.getElementById('recToggle'),recBox=document.getElementById('recBox'),
+        recInput=document.getElementById('recoveryCode'),recGo=document.getElementById('recGo'),
+        useTotp=document.getElementById('useTotp'),subEl=document.querySelector('.sub');
+  let subOriginal=subEl?subEl.textContent:'';
+  function recoveryMode(on){
+    recBox.style.display=on?'block':'none';
+    recToggle.style.display=on?'none':'';
+    group.style.display=on?'none':'';
+    go.style.display=on?'none':'';
+    if(subEl)subEl.textContent=on?'输入一个未使用的 8 位恢复码（XXXX-XXXX）':subOriginal;
+    msg.textContent='';
+    if(on){try{recInput.focus()}catch(e){}}
+  }
+  recToggle.addEventListener('click',()=>recoveryMode(true));
+  useTotp.addEventListener('click',()=>recoveryMode(false));
+  function recoveryNotice(n){
+    try{
+      var d=document.createElement('div');
+      d.textContent='验证成功，剩余恢复码 '+n+' 个';
+      d.style.cssText='position:fixed;left:50%;top:18px;transform:translateX(-50%);z-index:2147483647;padding:10px 18px;border-radius:999px;background:#111;color:#fff;font-size:13px;border:1px solid #333';
+      document.body.appendChild(d);
+      setTimeout(function(){if(d.parentNode)d.parentNode.removeChild(d)},6000);
+    }catch(e){}
+  }
+  function recoveryFail(text){
+    busy=false;
+    recGo.disabled=false;recGo.textContent='使用恢复码并进入';
+    msg.textContent=text;
+    try{recInput.focus()}catch(e){}
+  }
+  function submitRecovery(){
+    if(busy)return;
+    const raw=(recInput.value||'').toUpperCase().replace(/[^A-Z0-9]/g,'');
+    if(raw.length!==8){msg.textContent='请输入完整的 8 位恢复码（XXXX-XXXX）';recInput.focus();return}
+    busy=true;msg.textContent='';recGo.disabled=true;recGo.textContent='正在校验…';
+    fetch(__BC_P+'/browserctl-gate/verify',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({code:raw,kind:'recovery'})})
+      .then(r=>r.json())
+      .then(j=>{
+        if(j.ok){
+          if(typeof j.recovery_remaining==='number')recoveryNotice(j.recovery_remaining);
+          onOk();return;
+        }
+        var text=j.error||'恢复码验证失败';
+        if((j.fail_left|0)>0)text+='（还可尝试 '+(j.fail_left|0)+' 次）';
+        recInput.value='';
+        recoveryFail(text);
+      })
+      .catch(()=>recoveryFail('网络错误，请重试'));
+  }
+  recGo.addEventListener('click',submitRecovery);
+  recInput.addEventListener('keydown',e=>{if(e.key==='Enter')submitRecovery()});
+  recInput.addEventListener('input',function(){
+    var pos=this.selectionStart;
+    this.value=this.value.toUpperCase();
+    try{this.setSelectionRange(pos,pos)}catch(e){}
+  });
   render();
   window.__verifyHook=null;
   function verify(code){
@@ -11349,7 +11604,6 @@ def gate_page_html():
         return GATE_HTML.replace("<body>", "<body>" + bar, 1)
     except Exception:
         return GATE_HTML
-
 # ---- 闸机 HTTP Handler ----
 
 # ---- WS 压缩桥(permessage-deflate,2026-11-09) ----
@@ -11768,6 +12022,8 @@ class GateHandler(BaseHTTPRequestHandler):
         for _c in getattr(self, "_pending_set_cookies", []):
             self.send_header("Set-Cookie", _c)
         self.end_headers()
+        if (self.command or "").upper() == "HEAD":
+            return  # HEAD 只回头不回体,写体会破坏响应语义
         try:
             self.wfile.write(data)
         except (ConnectionError, TimeoutError):
@@ -11779,6 +12035,13 @@ class GateHandler(BaseHTTPRequestHandler):
             pass
 
     def _send_json(self, code, obj, headers=None):
+        # 恢复码验证成功后的一次性提示：首个成功 JSON 捎带剩余数量（随后清掉，不跨请求）。
+        rem = getattr(self, "_gate_recovery_remaining", None)
+        if rem is not None:
+            if code == 200 and isinstance(obj, dict) and obj.get("ok") is True:
+                obj = dict(obj)
+                obj["recovery_remaining"] = int(rem)
+            self._gate_recovery_remaining = None
         # 动态码恢复路径(dev-bind)种回的 bc-gate cookie:首个 JSON 响应捎带下发,
         # 让无 cookie 浏览器在恢复当次就拿到设备身份(见 _gate_bind_recover_code 尾部)。
         rc = getattr(self, "_gate_recover_cookie", None)
@@ -15843,15 +16106,28 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
         if not brute_check(ip):
             self._send_json(429, {"ok": False, "error": "错误次数过多,已冻结 15 分钟"})
             return False
-        if totp_replay_hit(code):
-            self._send_json(409, {"ok": False, "error": "该动态码刚刚已使用,请等下一个动态码(约 30 秒)后再试"})
-            return False
-        if not totp_verify(secret, code):
-            brute_fail(ip)
-            verify_global_fail_bump()
-            self._send_json(401, {"ok": False, "error": "动态码错误", "need_code": True})
-            return False
-        brute_clear(ip)
+        if not (len(code) == 6 and code.isdigit()):
+            rr = totp_recovery_consume(code)
+            if not rr.get("ok"):
+                brute_fail(ip)
+                verify_global_fail_bump()
+                self._send_json(401, {"ok": False, "error": "恢复码错误或已使用",
+                                      "need_code": True})
+                return False
+            brute_clear(ip)
+            self._gate_recovery_remaining = int(rr.get("remaining") or 0)
+            _append_event("recover", "恢复码验证通过 IP=%s 剩余=%d"
+                          % (ip, self._gate_recovery_remaining))
+        else:
+            if totp_replay_hit(code):
+                self._send_json(409, {"ok": False, "error": "该动态码刚刚已使用,请等下一个动态码(约 30 秒)后再试"})
+                return False
+            if not totp_verify(secret, code):
+                brute_fail(ip)
+                verify_global_fail_bump()
+                self._send_json(401, {"ok": False, "error": "动态码错误", "need_code": True})
+                return False
+            brute_clear(ip)
         # 动态码恢复是用户显式重新授权:保留原 dev 并移出已踢名单,不能换新
         # dev——这里不像 /verify 会重发 bc-gate cookie,换了身份会让旧 cookie
         # 永远对不上,表现为「输完动态码还是 401」。
@@ -16244,35 +16520,98 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
         ok = _app_apk_delete(filename)
         self._send_json(200, {"ok": ok})
 
+    def _gate_download_response(self, f, st, ctype, disposition, cache_control):
+        """按 Range/If-Range 流式发送下载响应（调用方已完成鉴权/白名单/大小闸）。
+
+        f 为已打开的二进制文件，st 是其 fstat()。200/206 都按固定大小分块从
+        磁盘读，不把大文件整包读进内存；HEAD 只回头不写体。
+        """
+        total = int(st.st_size)
+        etag, lastmod = _download_validators(st)
+        rng_all = self.headers.get_all("Range") or []
+        rng = ",".join(rng_all) if rng_all else None   # 多行 Range 等价于多段，416
+        if rng is not None:
+            if_range = self.headers.get("If-Range")
+            if if_range is not None and not _if_range_matches(if_range, etag, lastmod):
+                rng = None        # 验证器不匹配：忽略 Range，回退完整 200
+        start, end = 0, total - 1
+        status = 200
+        if rng is not None:
+            got = _http_range_parse(rng, total)
+            if got is None:
+                self._gate_download_416(total, etag, lastmod)
+                return
+            start, end = got
+            status = 206
+        length = (end - start + 1) if total > 0 else 0
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Accept-Ranges", "bytes")
+        self.send_header("Content-Length", str(length))
+        if status == 206:
+            self.send_header("Content-Range", "bytes %d-%d/%d" % (start, end, total))
+        self.send_header("ETag", etag)
+        self.send_header("Last-Modified", lastmod)
+        self.send_header("Content-Disposition", disposition)
+        self.send_header("Cache-Control", cache_control)
+        self.end_headers()
+        self._responded = True
+        if (self.command or "").upper() == "HEAD":
+            return
+        if length <= 0:
+            return
+        try:
+            f.seek(start)
+            remaining = length
+            while remaining > 0:
+                chunk = f.read(min(262144, remaining))
+                if not chunk:
+                    break
+                self.wfile.write(chunk)
+                remaining -= len(chunk)
+        except ConnectionError:
+            pass
+        except OSError:
+            pass
+
+    def _gate_download_416(self, total, etag, lastmod):
+        """Range 非法/越界/多段：416 + Content-Range: bytes */total，不发文件字节。"""
+        self._send(416, "range not satisfiable\n", "text/plain; charset=utf-8",
+                   headers=[("Content-Range", "bytes */%d" % total),
+                            ("Accept-Ranges", "bytes"),
+                            ("ETag", etag),
+                            ("Last-Modified", lastmod)])
+
     def _gate_app_apk_download(self, filename):
-        """公共 APK 下载(无鉴权)。分块流式发送,不整包读进内存(上限 200MB)。"""
+        """公共 APK 下载(无鉴权)。支持单段 Range/If-Range；分块流式发送不读整包。"""
         safe_name = Path(filename).name
         if ".." in safe_name or "/" in safe_name or "\\" in safe_name:
             self._send(403, "forbidden", "text/plain")
             return
         target = APP_DIR / safe_name
-        if not target.exists() or target.suffix.lower() != ".apk":
+        if not target.is_file() or target.suffix.lower() != ".apk":
             self._send(404, "not found", "text/plain")
             return
         try:
-            size = target.stat().st_size
-            self.send_response(200)
-            self.send_header("Content-Type", "application/vnd.android.package-archive")
-            self.send_header("Content-Length", str(size))
-            self.send_header("Content-Disposition",
-                             'attachment; filename="%s"' % safe_name)
-            self.send_header("Cache-Control", "public, max-age=3600")
-            self.end_headers()
-            with open(target, "rb") as f:
-                while True:
-                    chunk = f.read(262144)
-                    if not chunk:
-                        break
-                    self.wfile.write(chunk)
+            f = open(target, "rb")
+        except OSError:
+            self._send(404, "not found", "text/plain")
+            return
+        try:
+            st = os.fstat(f.fileno())
+            self._gate_download_response(
+                f, st, "application/vnd.android.package-archive",
+                'attachment; filename="%s"' % safe_name,
+                "public, max-age=3600")
         except ConnectionError:
             pass  # 客户端中途取消下载属正常(含 ConnectionAbortedError)
         except OSError:
             pass
+        finally:
+            try:
+                f.close()
+            except OSError:
+                pass
 
     def _gate_file_download(self):
         """按文件名/路径把本机文件发给远控端(面板文件卡片上的「下载」按钮用)。
@@ -16320,37 +16659,30 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
                                       "error": "电脑上没找到这个文件（可能已被移动或删除）"})
                 return
         try:
-            size = target.stat().st_size
+            f = open(target, "rb")
         except OSError:
             self._send_json(404, {"ok": False, "error": "文件读取失败"})
             return
-        if size > 512 * 1024 * 1024:
-            self._send_json(413, {"ok": False,
-                                  "error": "文件超过 512MB，暂不支持手机下载"})
-            return
-        _append_event("file_dl", "发送 name=%s %dB" % (safe_name[:80], size))
-        ctype = _DL_MIME.get(target.suffix.lower(), "application/octet-stream")
         try:
-            self.send_response(200)
-            self.send_header("Content-Type", ctype)
-            self.send_header("Content-Length", str(size))
-            self.send_header("Content-Disposition", _content_disposition(safe_name))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self._responded = True  # 手工发头路径也要标记,异常兜底不再重复回包
-            if self.command == "HEAD":
-                return  # HEAD 只回头不回体,写体会破坏响应语义
-            with open(target, "rb") as f:
-                while True:
-                    chunk = f.read(262144)
-                    if not chunk:
-                        break
-                    self.wfile.write(chunk)
+            st = os.fstat(f.fileno())
+            size = int(st.st_size)
+            if size > 512 * 1024 * 1024:
+                self._send_json(413, {"ok": False,
+                                      "error": "文件超过 512MB，暂不支持手机下载"})
+                return
+            _append_event("file_dl", "发送 name=%s %dB" % (safe_name[:80], size))
+            ctype = _DL_MIME.get(target.suffix.lower(), "application/octet-stream")
+            self._gate_download_response(f, st, ctype,
+                                         _content_disposition(safe_name), "no-store")
         except ConnectionError:
             pass  # 客户端中途取消下载属正常(含 ConnectionAbortedError)
         except OSError:
             pass
-
+        finally:
+            try:
+                f.close()
+            except OSError:
+                pass
     def _gate_verify(self):
         ip = self._client_ip()
         # 全局熔断优先于单 IP 限速:跨 IP 汇总失败数超阈值(200 次/15min)说明
@@ -16384,28 +16716,50 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
             self._send_json(400, {"ok": False, "error": "2FA 未启用"})
             return
         code = str(data.get("code", "")).strip()
-        if totp_replay_hit(code):
-            self._send_json(409, {"ok": False,
-                                  "error": "该动态码刚刚已使用,请等下一个动态码(约 30 秒)后再试"})
-            return
-        if not totp_verify(secret, code):
-            brute_fail(ip)
-            verify_global_fail_bump()  # 全局熔断计数:跨 IP 汇总(见防爆破区常量)
-            # 防呆排查 F4:带剩余次数;接近冻结时提示校时(TOTP ±30s 窗口,时钟漂移
-            # 的正常用户会「每次都输对还是错」连错到冻结,此前无任何提示)。
-            snap = brute_snapshot(ip)
-            hint = ""
-            if snap.get("locked_left"):
-                hint = "，已触发冻结"
-            elif snap.get("fail_left"):
-                hint = "，还可尝试 %d 次" % snap["fail_left"]
-                if snap["fail_left"] <= 2:
-                    hint += "；若手机时间不准请先校时"
-            self._send_json(401, {"ok": False, "error": "动态码错误" + hint,
-                                  "fail_left": int(snap.get("fail_left") or 0),
-                                  "locked_left": int(snap.get("locked_left") or 0)})
-            return
-        brute_clear(ip)
+        recovery_remaining = None
+        use_recovery = (str(data.get("kind", "")).strip().lower() in ("recovery", "recover", "backup")
+                        or not (len(code) == 6 and code.isdigit()))
+        if use_recovery:
+            rr = totp_recovery_consume(code)
+            if not rr.get("ok"):
+                brute_fail(ip)
+                verify_global_fail_bump()
+                snap = brute_snapshot(ip)
+                hint = ""
+                if snap.get("locked_left"):
+                    hint = "，已触发冻结"
+                elif snap.get("fail_left"):
+                    hint = "，还可尝试 %d 次" % snap["fail_left"]
+                self._send_json(401, {"ok": False, "error": "恢复码错误或已使用" + hint,
+                                      "fail_left": int(snap.get("fail_left") or 0),
+                                      "locked_left": int(snap.get("locked_left") or 0)})
+                return
+            brute_clear(ip)
+            recovery_remaining = int(rr.get("remaining") or 0)
+            _append_event("verify", "恢复码验证通过 IP=%s 剩余=%d" % (ip, recovery_remaining))
+        else:
+            if totp_replay_hit(code):
+                self._send_json(409, {"ok": False,
+                                      "error": "该动态码刚刚已使用,请等下一个动态码(约 30 秒)后再试"})
+                return
+            if not totp_verify(secret, code):
+                brute_fail(ip)
+                verify_global_fail_bump()  # 全局熔断计数:跨 IP 汇总(见防爆破区常量)
+                # 防呆排查 F4:带剩余次数;接近冻结时提示校时(TOTP ±30s 窗口,时钟漂移
+                # 的正常用户会「每次都输对还是错」连错到冻结,此前无任何提示)。
+                snap = brute_snapshot(ip)
+                hint = ""
+                if snap.get("locked_left"):
+                    hint = "，已触发冻结"
+                elif snap.get("fail_left"):
+                    hint = "，还可尝试 %d 次" % snap["fail_left"]
+                    if snap["fail_left"] <= 2:
+                        hint += "；若手机时间不准请先校时"
+                self._send_json(401, {"ok": False, "error": "动态码错误" + hint,
+                                      "fail_left": int(snap.get("fail_left") or 0),
+                                      "locked_left": int(snap.get("locked_left") or 0)})
+                return
+            brute_clear(ip)
         # 时长余额拦截(阶段4):余额用尽时阻止新设备验证。
         # 仅拦「新建会话」;30 天设备信任 Cookie 的签发不动(fail-open:异常放行)。
         if not _gate_balance_allowed():
@@ -16455,10 +16809,12 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
         except Exception:
             pass
         cookie = gate_mint_cookie(st["link_secret"], dev, ip, ua)
-        self._send_json(200, {"ok": True}, headers=[
+        ok_body = {"ok": True}
+        if recovery_remaining is not None:
+            ok_body["recovery_remaining"] = recovery_remaining
+        self._send_json(200, ok_body, headers=[
             ("Set-Cookie", "%s=%s; Max-Age=%d; Path=/; HttpOnly; SameSite=Lax%s"
              % (GATE_COOKIE, cookie, _gate_max_age(), self._cookie_secure()))])
-
     _BLACKLIST_MAX_ROWS = 1000
 
     @staticmethod
@@ -18767,16 +19123,25 @@ def ensure_watchdog():
             print("看门狗 pid 写入失败: %r" % (e,), flush=True)
 
 
-def totp_set(enabled, reset=False):
+def totp_set_with_recovery(enabled, reset=False):
     # 字段级写(kb/06 第 24 条):只动 totp_secret/totp_enabled/gate_kick_seq/
     # gate_kicked_devs 四个键;旧的整份快照回写会覆盖并发写者的其它字段。
     # 密钥生成放进 mutator:若并发已生成过 totp_secret 就不重复造。
+    generated = []
     def _mut(s):
         s = dict(s)
-        if enabled and (not s.get("totp_secret") or reset):
+        changed_secret = bool(enabled and (not s.get("totp_secret") or reset))
+        if changed_secret:
             s["totp_secret"] = base64.b32encode(os.urandom(20)).decode().rstrip("=")
         if not enabled and reset:
             s.pop("totp_secret", None)
+        if not enabled:
+            # 关闭 2FA（不论是否 reset）立即作废全部恢复码：重新启用时必须换新的一组。
+            s.pop("totp_recovery", None)
+        elif changed_secret or reset or totp_recovery_remaining(s.get("totp_recovery")) <= 0:
+            rec, plain = totp_recovery_generate()
+            s["totp_recovery"] = rec
+            generated[:] = plain
         s["totp_enabled"] = bool(enabled)
         s["gate_kick_seq"] = s.get("gate_kick_seq", 0) + 1  # 踢全部既有会话
         if enabled:
@@ -18787,7 +19152,11 @@ def totp_set(enabled, reset=False):
     _append_event("totp", "2FA %s%s" % ("启用" if enabled else "禁用",
                                         "(重置密钥)" if reset else ""),
                   state_key="totp")
-    return st
+    return st, generated
+
+
+def totp_set(enabled, reset=False):
+    return totp_set_with_recovery(enabled, reset)[0]
 
 
 def _unblock_downloaded(path):
@@ -20755,7 +21124,7 @@ def _write_json_file_atomic(path, payload):
 #     旧快照只能更新运行态(pid/隧道状态等),永远盖不掉新配置;
 #   - gate_kick_seq 这类单调动作序号取大,同样禁止回退。
 # 配置 = 用户/系统决策(开关/密钥/端口分配);运行态 = 进程事实(pid/隧道快照/锁)。
-CONFIG_KEYS = ("settings", "totp_enabled", "totp_secret", "link_secret",
+CONFIG_KEYS = ("settings", "totp_enabled", "totp_secret", "totp_recovery", "link_secret",
                "remote_port", "server_mode",
                "app_verify_enabled", "app_sig_fps")
 MONOTONIC_KEYS = ("gate_kick_seq",)
@@ -21365,14 +21734,15 @@ def main():
         cmd_push(args.action, args.system)
     elif args.command == "totp":
         st = read_state()
+        recovery_codes = []
         if args.totp_action == "enable":
-            st = totp_set(True)
+            st, recovery_codes = totp_set_with_recovery(True)
             print("2FA 已启用")
         elif args.totp_action == "disable":
             st = totp_set(False)
             print("2FA 已禁用(所有会话已踢下线)")
         elif args.totp_action == "reset":
-            st = totp_set(True, reset=True)
+            st, recovery_codes = totp_set_with_recovery(True, reset=True)
             print("2FA 密钥已重置(旧密钥与全部会话失效)")
         elif args.totp_action == "uri":
             if not st.get("totp_secret"):
@@ -21383,6 +21753,11 @@ def main():
             print("2FA 状态:", "已启用" if st.get("totp_enabled") else "未启用")
             if st.get("totp_secret"):
                 print(totp_uri(st["totp_secret"], _totp_account_hint()))
+        if recovery_codes:
+            print("一次性恢复码（仅显示这一次，请离线保存；每个只能使用一次）：")
+            for _code in recovery_codes:
+                print("  %s" % _code)
+            print("当前剩余恢复码: %d 个" % totp_recovery_remaining_in_state(st))
 
 
 if __name__ == "__main__":
