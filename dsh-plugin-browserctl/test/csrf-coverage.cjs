@@ -22,6 +22,8 @@ const READ_ONLY = new Set([
   '/browserctl/api/ticket/reveal',
   '/browserctl/api/server/me',
   '/browserctl/api/server/messages',
+  // 2026-12-24：我的工单只读列表（分页/状态筛选），不写官方数据。
+  '/browserctl/api/server/tickets',
   // 2026-12-17:一键自更新的进度轮询——纯读 host 半的进度快照,无副作用不发放凭据
   '/browserctl/api/update-apply/status',
 ])

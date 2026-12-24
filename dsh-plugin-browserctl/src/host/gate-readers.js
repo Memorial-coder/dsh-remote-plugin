@@ -199,6 +199,34 @@ function exportDir() {
   return base
 }
 
+const TOTP_RECOVERY_COUNT = 8
+const TOTP_RECOVERY_ITERATIONS = 120000
+const TOTP_RECOVERY_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'
+
+/** 和 gate/authcore.py totp_recovery_generate 同一落盘格式与 PBKDF2 口径。 */
+function totpRecoveryGenerate() {
+  const salt = crypto.randomBytes(16)
+  const codes = []
+  const plain = []
+  for (let i = 0; i < TOTP_RECOVERY_COUNT; i++) {
+    let norm = ''
+    for (let j = 0; j < 8; j++) norm += TOTP_RECOVERY_ALPHABET[crypto.randomInt(TOTP_RECOVERY_ALPHABET.length)]
+    const hash = crypto.pbkdf2Sync(norm, salt, TOTP_RECOVERY_ITERATIONS, 32, 'sha256').toString('hex')
+    codes.push({ hash, usedAt: 0 })
+    plain.push(norm.slice(0, 4) + '-' + norm.slice(4))
+  }
+  return {
+    record: { version: 1, salt: salt.toString('hex'), iterations: TOTP_RECOVERY_ITERATIONS,
+      createdAt: Math.floor(Date.now() / 1000), codes },
+    codes: plain,
+  }
+}
+
+function totpRecoveryRemaining(rec) {
+  if (!rec || typeof rec !== 'object' || !Array.isArray(rec.codes)) return 0
+  return rec.codes.filter(c => c && typeof c === 'object' && !c.usedAt).length
+}
+
 function totpWrite(enabled, reset) {
   // M6:字段级写——2FA 开关只涉及 totp_enabled/totp_secret/gate_kick_seq/gate_kicked_devs,
   // 不回写整快照(避免盖掉闸机刚落的其它字段)。patch 值 undefined = 删除该键。
@@ -212,17 +240,31 @@ function totpWrite(enabled, reset) {
     totp_enabled: !!enabled,
     gate_kick_seq: (cur.gate_kick_seq || 0) + 1,
   }
-  if (enabled && (reset || !cur.totp_secret)) {
+  const needNewSecret = !!(enabled && (reset || !cur.totp_secret))
+  if (needNewSecret) {
     patch.totp_secret = base32Encode(crypto.randomBytes(20))
   }
-  if (!enabled && reset) patch.totp_secret = undefined
+  let recoveryCodes = []
+  if (!enabled) {
+    // 关闭 2FA（不论是否同时 reset）立即作废恢复码；重新启用会另发一组。
+    patch.totp_recovery = undefined
+    if (reset) patch.totp_secret = undefined
+  } else if (needNewSecret || reset || totpRecoveryRemaining(cur.totp_recovery) <= 0) {
+    const made = totpRecoveryGenerate()
+    patch.totp_recovery = made.record
+    recoveryCodes = made.codes
+  }
   if (enabled) patch.gate_kicked_devs = undefined // 2FA 启用后由动态码把关,清空"2FA 关闭时"的已踢名单
   try {
     writeStateFields(patch)
   } catch (e) {
     return { ok: false, error: String(e) }
   }
-  return { ok: true, enabled: !!enabled, secret: (readState().totp_secret) || null }
+  const fresh = readState()
+  const out = { ok: true, enabled: !!enabled, secret: fresh.totp_secret || null,
+    recoveryRemaining: enabled ? totpRecoveryRemaining(fresh.totp_recovery) : 0 }
+  if (recoveryCodes.length) out.recoveryCodes = recoveryCodes
+  return out
 }
 
 const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'
@@ -315,4 +357,4 @@ function totpUri(secret) {
   return 'otpauth://totp/' + label + '?secret=' + secret +
     '&issuer=' + encodeURIComponent(issuer) + '&algorithm=SHA1&digits=6&period=30'}
 
-export { applyOfficialSession, uidPanelBase, effectivePanelUrl, toUidUrl, secretLink, TICKET_DIAG_LOG_SPECS, tailLogText, diagRedact, exportDir, totpWrite, readSessions, readEvents, readDevices, totpUri }
+export { applyOfficialSession, uidPanelBase, effectivePanelUrl, toUidUrl, secretLink, TICKET_DIAG_LOG_SPECS, tailLogText, diagRedact, exportDir, totpWrite, readSessions, readEvents, readDevices, totpUri, totpRecoveryGenerate, totpRecoveryRemaining }

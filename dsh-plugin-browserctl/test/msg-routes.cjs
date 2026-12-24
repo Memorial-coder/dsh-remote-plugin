@@ -37,6 +37,9 @@ async function main() {
     CALLS.push({ url: String(url), method: opts.method || 'GET', auth: !!(opts.headers && opts.headers.authorization) })
     if (MODE === 'neterr') throw new Error('ECONNREFUSED')
     const p = String(url).split('?')[0]   // 2026-12-22 分端确认:URL 带 ?client=plugin,按路径比对
+    if (/\/api\/messages\/[A-Za-z0-9]+\/read$/.test(p)) {
+      return { ok: true, status: 200, json: async () => ({ ok: true, id: 'm2', unread: 0 }) }
+    }
     if (p.endsWith('/api/messages/read')) {
       return { ok: true, status: 200, json: async () => ({ ok: true, unread: 0 }) }
     }
@@ -48,6 +51,12 @@ async function main() {
     if (p.endsWith('/api/messages/public')) {
       if (MODE === 'err500' || MODE === 'neterr') throw new Error('ECONNREFUSED')
       return { ok: true, status: 200, json: async () => ({ ok: true, messages: [{ id: 'm1', kind: 'official', title: '公告', body: 'all', link: null, createdAt: 1, read: false }] }) }
+    }
+    if (p.endsWith('/api/tickets')) {
+      return { ok: true, status: 200, json: async () => ({ ok: true, tickets: [{ id: 'T-20261224-abcdef', title: '测试工单', status: 'replied', statusLabel: '已回复', unread: true }], total: 1, page: 1, pageSize: 20, hasMore: false }) }
+    }
+    if (/\/api\/tickets\/T-\d{8}-[a-f0-9]{6}$/.test(p)) {
+      return { ok: true, status: 200, json: async () => ({ ok: true, ticket: { id: 'T-20261224-abcdef', title: '测试工单', statusLabel: '已回复', posts: [{ id: 'P-1', role: 'admin', body: '已修复', at: 1 }] } }) }
     }
     return { ok: false, status: 404, json: async () => ({ error: 'no route' }) }
   }
@@ -67,7 +76,7 @@ async function main() {
   check('host 路由已注册 /browserctl/api', typeof handler === 'function')
 
   // 鉴权:apiAuthorized 要求回环 socket 且无转发头(layout 同款桩)
-  const mkReq = (p, extra = {}) => ({ url: p, headers: { host: '127.0.0.1:61497', ...extra }, socket: { remoteAddress: '127.0.0.1' } })
+  const mkReq = (p, extra = {}, method = 'GET') => ({ url: p, method, headers: { host: '127.0.0.1:61497', ...extra }, socket: { remoteAddress: '127.0.0.1' } })
   const mkRes = () => {
     const res = { statusCode: 0, headers: null, body: '' }
     res.writeHead = (c, h) => { res.statusCode = c; res.headers = h }
@@ -139,6 +148,36 @@ async function main() {
   res = mkRes()
   await handler(mkReq('/browserctl/api/server/messages/read', { 'sec-fetch-site': 'cross-site', origin: 'https://evil.example' }), res)
   check('read 跨站 → 403', res.statusCode === 403)
+
+  // 9) 逐条已读：id 只走 query，POST 代理官方 /api/messages/:id/read，白名单拒绝路径注入
+  fs.writeFileSync(SECRETS_PATH, JSON.stringify({ server_token: 'tok-abc' }))
+  CALLS.length = 0
+  res = mkRes()
+  await handler(mkReq('/browserctl/api/server/messages/read-one?id=m2', { 'sec-fetch-site': 'same-origin', origin: 'http://127.0.0.1:61497' }, 'POST'), res)
+  j = JSON.parse(res.body)
+  check('read-one 已登录 → POST 官方单条已读并带 Bearer', j.ok === true && j.id === 'm2' && CALLS.some(c => /\/api\/messages\/m2\/read$/.test(c.url) && c.method === 'POST' && c.auth))
+  res = mkRes()
+  await handler(mkReq('/browserctl/api/server/messages/read-one?id=../x', { 'sec-fetch-site': 'same-origin', origin: 'http://127.0.0.1:61497' }, 'POST'), res)
+  check('read-one 非法 id → 400', res.statusCode === 400)
+  res = mkRes()
+  await handler(mkReq('/browserctl/api/server/messages/read-one?id=m2', { 'sec-fetch-site': 'cross-site', origin: 'https://evil.example' }, 'POST'), res)
+  check('read-one 跨站 → 403', res.statusCode === 403)
+
+  // 10) 我的工单：只读列表 / 详情代理，状态/分页由 host 白名单重写
+  CALLS.length = 0
+  res = mkRes()
+  await handler(mkReq('/browserctl/api/server/tickets?page=2&status=replied&pageSize=999'), res)
+  j = JSON.parse(res.body)
+  const ticketCall = CALLS.find(c => String(c.url).split('?')[0].endsWith('/api/tickets'))
+  check('tickets 已登录 → 带 Bearer 代理 GET 列表', j.ok === true && j.loggedIn === true && !!ticketCall && ticketCall.auth)
+  check('tickets 分页白名单 → pageSize 固定 20，非法状态不透传', !!ticketCall && ticketCall.url.includes('page=2') && ticketCall.url.includes('pageSize=20') && ticketCall.url.includes('status=replied'))
+  res = mkRes()
+  await handler(mkReq('/browserctl/api/server/ticket?id=T-20261224-abcdef', { 'sec-fetch-site': 'same-origin', origin: 'http://127.0.0.1:61497' }), res)
+  j = JSON.parse(res.body)
+  check('ticket 详情 → 返回官方时间线', j.ok === true && j.ticket && j.ticket.posts[0].body === '已修复')
+  res = mkRes()
+  await handler(mkReq('/browserctl/api/server/ticket?id=../admin', { 'sec-fetch-site': 'same-origin', origin: 'http://127.0.0.1:61497' }), res)
+  check('ticket 非法 id → 400', res.statusCode === 400)
 
   fs.rmSync(tmp, { recursive: true, force: true })
   console.log(failed ? ('结论: ' + failed + ' 项失败 (msg-routes)') : '结论: 全部通过 (msg-routes)')

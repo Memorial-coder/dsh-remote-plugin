@@ -3,13 +3,14 @@
 // HOOK_OVERRIDE={3:tabId} 逐页签渲染,顺序即契约,绝不可重排)。
 
 import { useState, useEffect, useRef } from 'react'
-import { IS_TEST, NS, lsGet, lsSet, msgIsSeen, API_P, VERSION, ABOUT_LINKS, LEGAL_LINKS, STAR_ASK_KEY, PANEL_EVT, hostVersionMismatch, HOT_RELOAD_SINCE, cmpVer3, versionCodeOf, PLUGIN_ADD_CMD } from './const.js'
+import { IS_TEST, NS, lsGet, lsSet, msgIsSeen, msgLocalReadIds, API_P, VERSION, ABOUT_LINKS, LEGAL_LINKS, STAR_ASK_KEY, PANEL_EVT, hostVersionMismatch, HOT_RELOAD_SINCE, cmpVer3, versionCodeOf, PLUGIN_ADD_CMD } from './const.js'
 import { useQr, useCountdown, useCtlStatus } from './hooks.js'
 import { Svg } from './icons.jsx'
 import { Button, BaseModal, MODAL_Z_PROMPT, MODAL_STACK } from './ui.jsx'
 import { Tooltip, IconCloseOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
 import { DevicesSection } from './cards/devices.jsx'
 import { LogCard } from './cards/log.jsx'
+import { HealthCheckCard } from './cards/health.jsx'
 // BlacklistCard 已并入设备单卡分区(设备页「已封禁 IP」分区),不再挂载
 import { PairLongSegment } from './cards/app-pair.jsx'
 import { IosGuideCard } from './cards/ios-guide.jsx'
@@ -200,7 +201,10 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   // 下拉开着时不显示红点(列表已在眼前)。
   const msgUnreadCount = msgData.loggedIn
     ? (msgData.unread || 0)
-    : (msgData.messages || []).filter(m => !msgIsSeen(m)).length
+    : (() => {
+      const read = msgLocalReadIds()
+      return (msgData.messages || []).filter(m => !msgIsSeen(m) && !read.has(m.id)).length
+    })()
   const msgShowDot = !msgPopOpen && msgUnreadCount > 0
   // 页面加载即查一次新版本(不等开面板):让「关于」按钮红点开箱可亮。
   // 测试副本同样检查(红点有意义);自动「弹窗」仍仅正式版(见 pluginUpdPrompt 的 !IS_TEST)。
@@ -1528,6 +1532,7 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
           )}
           {tab === 'log' && (
             <>
+              <HealthCheckCard t={t} onOpenConnect={() => setTab('connect')} />
               <SysinfoCard t={t} />
               <LogCard t={t} reloadToken={reloadToken} />
             </>

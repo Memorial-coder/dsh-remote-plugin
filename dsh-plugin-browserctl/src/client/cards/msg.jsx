@@ -2,7 +2,7 @@
 // 纯搬移自 client.jsx,零逻辑改动。dsh_msg_seen_<NS> 本地水位键不可改名。
 
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
-import { lsSet, MSG_SEEN_KEY, API_P } from '../const.js'
+import { API_P, msgLocalReadIds, msgSaveLocalReadIds } from '../const.js'
 import { fmtAbsolute, MSG_STYLE_MAP, msgLinksOf, buildMsgEntries } from '../fmt.js'
 import { Button, MODAL_STACK } from '../ui.jsx'
 import { IconCloseOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -20,6 +20,10 @@ export function MsgCenter({ t, loggedInHint, onClose, anchorRef }) {
   // 三分段:official=官方公告 | mine=发给我 | feed=电脑推送(与手机消息中心一致,每次打开重置)
   const [tab, setTab] = useState('official')
   const [detail, setDetail] = useState(null) // 点开的条目;null=列表
+  const [onlyUnread, setOnlyUnread] = useState(false)
+  const [localReadIds, setLocalReadIds] = useState(() => msgLocalReadIds())
+  const [readBusy, setReadBusy] = useState(false)
+  const [actionErr, setActionErr] = useState('')
   // 弹层改 fixed 定位(2026-11-25):此前 position:absolute 挂在面板头部里,面板
   // overflow-y:auto 会把下拉裁到只剩一条(用户截图「通知中心因为限高看不见」)。
   // 挂载时按铃铛锚点实测坐标换算 viewport 定位;下方放不下翻到上方;随窗口缩放重算。
@@ -96,22 +100,62 @@ export function MsgCenter({ t, loggedInHint, onClose, anchorRef }) {
     return () => { alive = false }
     // 仅挂载时拉一次(下拉每次打开重新挂载);依赖里放 t 会在父组件重渲染时反复请求
   }, [])
-  // 打开即全部已读(与官网个人中心一致):登录态走服务端,未登录只推进本地水位。
-  // 推进动作放在渲染后的 effect:首次渲染仍按旧水位显示未读点,关掉重开才消失。
-  useEffect(() => {
-    if (!msgs || !msgs.length) return
-    const maxTs = msgs.reduce((m, x) => Math.max(m, Number(x.createdAt) || 0), 0)
-    lsSet(MSG_SEEN_KEY, String(maxTs))
-    if (loggedIn) fetch(API_P + '/browserctl/api/server/messages/read', { method: 'POST', cache: 'no-store' }).catch(() => {})
-  }, [msgs, loggedIn])
-  const entries = buildMsgEntries(msgs || [], feed || [])
+  // 2026-12-24：打开通知中心不再全量已读；点开单条才 read-one，主动「全部已读」才批量清。
+  // 登录态以服务端 read 为准（ignoreLocalSeen=true）；未登录用本机逐条已读 id 集合。
+  const listForEntries = loggedIn ? (msgs || []) : (msgs || []).map(m => (
+    localReadIds.has(m.id) ? { ...m, read: true } : m
+  ))
+  const entries = buildMsgEntries(listForEntries, feed || [], loggedIn)
   const counts = { official: 0, mine: 0, feed: 0 }
   for (const e of entries) counts[e.cat]++
-  const visible = entries.filter(e => e.cat === tab)
-  const emptyText = tab === 'official' ? t('msgEmptyOfficial')
-    : tab === 'feed' ? (feed === null ? t('ticketLoading') : t('msgEmptyFeed'))
-      : t('msgEmptyMine')
-  const switchTab = next => { if (tab !== next) { setTab(next); setDetail(null) } }
+  const unreadTotal = entries.reduce((n, e) => n + (e.unread ? 1 : 0), 0)
+  const visible = entries.filter(e => e.cat === tab && (!onlyUnread || e.unread))
+  const emptyText = onlyUnread ? t('msgNoUnread')
+    : tab === 'official' ? t('msgEmptyOfficial')
+      : tab === 'feed' ? (feed === null ? t('ticketLoading') : t('msgEmptyFeed'))
+        : t('msgEmptyMine')
+  const switchTab = next => { if (tab !== next) { setTab(next); setDetail(null); if (next === 'feed') setOnlyUnread(false) } }
+  const markOneRead = async e => {
+    if (!e || !e.id || !e.unread) return
+    if (!loggedIn) {
+      const next = new Set(localReadIds)
+      next.add(e.id)
+      setLocalReadIds(next)
+      msgSaveLocalReadIds(next)
+      setDetail(prev => (prev && prev.id === e.id ? { ...prev, unread: false } : prev))
+      return
+    }
+    try {
+      const r = await fetch(API_P + '/browserctl/api/server/messages/read-one?id=' + encodeURIComponent(e.id), { method: 'POST', cache: 'no-store' })
+      const j = await r.json().catch(() => ({}))
+      if (!j || !j.ok) { setActionErr((j && j.error) || t('msgActionFail')); return }
+      setMsgs(prev => (prev || []).map(m => m.id === e.id ? { ...m, read: true } : m))
+      setDetail(prev => (prev && prev.id === e.id ? { ...prev, unread: false } : prev))
+      setActionErr('')
+    } catch (err) {
+      setActionErr(String((err && err.message) || err))
+    }
+  }
+  const markAllRead = async () => {
+    if (readBusy || !unreadTotal) return
+    if (!loggedIn) {
+      const next = new Set(localReadIds)
+      for (const m of (msgs || [])) if (m.id) next.add(m.id)
+      setLocalReadIds(next)
+      msgSaveLocalReadIds(next)
+      if (detail) setDetail({ ...detail, unread: false })
+      return
+    }
+    setReadBusy(true); setActionErr('')
+    try {
+      const r = await fetch(API_P + '/browserctl/api/server/messages/read', { method: 'POST', cache: 'no-store' })
+      const j = await r.json().catch(() => ({}))
+      if (!j || !j.ok) { setActionErr((j && j.error) || t('msgActionFail')); return }
+      setMsgs(prev => (prev || []).map(m => ({ ...m, read: true })))
+      if (detail) setDetail({ ...detail, unread: false })
+    } catch (err) { setActionErr(String((err && err.message) || err)) }
+    finally { setReadBusy(false) }
+  }
   return (
     <>
       <button className="dshBrowserCtlMsgMask" type="button" aria-label={t('close')} onClick={onClose} />
@@ -148,13 +192,26 @@ export function MsgCenter({ t, loggedInHint, onClose, anchorRef }) {
                 {counts.feed ? <span className="dshBrowserCtlMsgTabN">{counts.feed}</span> : null}
               </button>
             </div>
+            <div className="dshBrowserCtlMsgTools">
+              {tab !== 'feed' ? (
+                <button type="button" className="dshBrowserCtlMsgTab" data-on={onlyUnread ? 'true' : 'false'}
+                  aria-pressed={onlyUnread} onClick={() => setOnlyUnread(v => !v)}>
+                  {onlyUnread ? t('msgShowAll') : t('msgOnlyUnread')}{unreadTotal ? ' ' + unreadTotal : ''}
+                </button>
+              ) : <span />}
+              <button type="button" className="dshBrowserCtlMsgTab" disabled={!unreadTotal || readBusy} onClick={markAllRead}>
+                {readBusy ? t('msgMarkingRead') : t('msgMarkAllRead')}
+              </button>
+            </div>
+            {actionErr ? <p className="dshBrowserCtlMsgErr">{actionErr}</p> : null}
             <div className="dshBrowserCtlMsgList">
               {msgs === null || (tab === 'feed' && feed === null) ? (
                 <div className="dshBrowserCtlMsgEmpty">{t('ticketLoading')}</div>
               ) : !visible.length ? (
                 <div className="dshBrowserCtlMsgEmpty">{emptyText}</div>
               ) : visible.map(e => (
-                <MsgRow key={e.id || (e.cat + '-' + e.ts + '-' + (e.title || ''))} t={t} e={e} onOpen={() => setDetail(e)} />
+                <MsgRow key={e.id || (e.cat + '-' + e.ts + '-' + (e.title || ''))} t={t} e={e}
+                  onOpen={() => { setDetail(e); if (e.unread) markOneRead(e) }} />
               ))}
             </div>
             {err ? <p className="dshBrowserCtlMsgErr">{t('msgLoadFail')}: {err}</p> : null}

@@ -330,6 +330,29 @@ const serverMessagesRead = async (req, res, url) => {
           return
 }
 
+const serverMessageReadOne = async (req, res, url) => {
+          // 逐条已读（2026-12-24）：代理官方 POST /api/messages/:id/read。
+          // DSH 会抽干 POST body，id 只走 ?id= 并严格白名单。
+          if ((req.method || 'GET') !== 'POST') { sendJson(res, 405, { ok: false, error: 'POST only' }); return }
+          const id = String(url.searchParams.get('id') || '').trim()
+          if (!/^[A-Za-z0-9]+$/.test(id)) { sendJson(res, 400, { ok: false, error: '消息 ID 不合法' }); return }
+          const sec = readSecrets()
+          if (!sec.server_token) { sendJson(res, 200, { ok: false, loggedIn: false, error: '未登录' }); return }
+          try {
+            const r = await fetch(OFFICIAL_API_BASE + '/api/messages/' + encodeURIComponent(id) + '/read', {
+              method: 'POST',
+              headers: { authorization: 'Bearer ' + sec.server_token },
+              signal: AbortSignal.timeout(8000),
+            })
+            const j = await r.json().catch(() => ({}))
+            if (!r.ok || !j.ok) { sendJson(res, 200, { ok: false, error: (j && j.error) || ('HTTP ' + r.status) }); return }
+            sendJson(res, 200, { ok: true, id: j.id || id, unread: Number(j.unread) || 0 })
+          } catch (e) {
+            sendJson(res, 502, { ok: false, error: '无法连接官方服务器:' + String((e && e.message) || e) })
+          }
+          return
+}
+
 const serverMessagesAck = async (req, res, url) => {
           // 弹窗公告显式确认(2026-12-21,弹窗公告批次二):代理服务端 POST /api/messages/:id/ack。
           // ack 是「点了我已读」的回执,与 /messages/read(打开列表即已读)两套口径。
@@ -356,6 +379,60 @@ const serverMessagesAck = async (req, res, url) => {
           return
 }
 
+const serverTickets = async (req, res, url) => {
+          // 插件「我的工单」只读列表（2026-12-24）：用本机已登录的 server_token 代理官方
+          // GET /api/tickets。只转发允许的筛选/页码；不接收 ticket id、不做任何写操作。
+          const sec = readSecrets()
+          if (!sec.server_token) { sendJson(res, 200, { ok: false, loggedIn: false, error: '请先登录账号' }); return }
+          const q = url.searchParams
+          const page = Math.max(1, parseInt(q.get('page') || '1', 10) || 1)
+          const status = String(q.get('status') || '').trim()
+          const u = new URL(OFFICIAL_API_BASE + '/api/tickets')
+          u.searchParams.set('page', String(page))
+          u.searchParams.set('pageSize', '20')
+          if (['pending', 'processing', 'replied', 'completed', 'closed'].includes(status)) u.searchParams.set('status', status)
+          try {
+            const r = await fetch(u, {
+              headers: { authorization: 'Bearer ' + sec.server_token },
+              signal: AbortSignal.timeout(8000),
+            })
+            const j = await r.json().catch(() => ({}))
+            if (r.status === 401) { sendJson(res, 200, { ok: false, loggedIn: false, error: '登录已过期，请重新登录账号' }); return }
+            if (!r.ok || !j.ok) { sendJson(res, 200, { ok: false, error: (j && j.error) || ('HTTP ' + r.status) }); return }
+            sendJson(res, 200, {
+              ok: true, loggedIn: true,
+              tickets: Array.isArray(j.tickets) ? j.tickets : [],
+              total: Number(j.total) || 0, page: Number(j.page) || page,
+              pageSize: Number(j.pageSize) || 20, hasMore: j.hasMore === true,
+              unread: Number(j.unread) || 0,
+            })
+          } catch (e) {
+            sendJson(res, 502, { ok: false, error: '无法连接官方服务器:' + String((e && e.message) || e) })
+          }
+          return
+}
+
+const serverTicketDetail = async (req, res, url) => {
+          // 单张工单详情/时间线（只读）。id 白名单，避免把任意路径拼到官方 API。
+          const sec = readSecrets()
+          if (!sec.server_token) { sendJson(res, 200, { ok: false, loggedIn: false, error: '请先登录账号' }); return }
+          const id = String(url.searchParams.get('id') || '').trim()
+          if (!/^T-\d{8}-[a-f0-9]{6}$/i.test(id)) { sendJson(res, 400, { ok: false, error: '工单 ID 不合法' }); return }
+          try {
+            const r = await fetch(OFFICIAL_API_BASE + '/api/tickets/' + encodeURIComponent(id), {
+              headers: { authorization: 'Bearer ' + sec.server_token },
+              signal: AbortSignal.timeout(8000),
+            })
+            const j = await r.json().catch(() => ({}))
+            if (r.status === 401) { sendJson(res, 200, { ok: false, loggedIn: false, error: '登录已过期，请重新登录账号' }); return }
+            if (!r.ok || !j.ok) { sendJson(res, 200, { ok: false, error: (j && j.error) || '工单不存在' }); return }
+            sendJson(res, 200, { ok: true, ticket: j.ticket || null })
+          } catch (e) {
+            sendJson(res, 502, { ok: false, error: '无法连接官方服务器:' + String((e && e.message) || e) })
+          }
+          return
+}
+
 export const ROUTES = {
   '/browserctl/api/server/oauth/begin': oauthBegin,
   '/browserctl/api/server/oauth/open': oauthOpen,
@@ -365,5 +442,8 @@ export const ROUTES = {
   '/browserctl/api/server/me': serverMe,
   '/browserctl/api/server/messages': serverMessages,
   '/browserctl/api/server/messages/read': serverMessagesRead,
+  '/browserctl/api/server/messages/read-one': serverMessageReadOne,
   '/browserctl/api/server/messages/ack': serverMessagesAck,
+  '/browserctl/api/server/tickets': serverTickets,
+  '/browserctl/api/server/ticket': serverTicketDetail,
 }

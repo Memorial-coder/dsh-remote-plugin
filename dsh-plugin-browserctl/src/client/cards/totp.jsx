@@ -20,6 +20,7 @@ export function TotpCard({ t, reloadToken, onRefresh, disabled }) {
   const [err, setErr] = useState('')
   const [remoteDenied, setRemoteDenied] = useState(false)
   const [retryTick, setRetryTick] = useState(0)
+  const [recoveryCodes, setRecoveryCodes] = useState([])
   const anyBusy = disabled || busy || remoteDenied
   useEffect(() => {
     let alive = true
@@ -65,6 +66,8 @@ export function TotpCard({ t, reloadToken, onRefresh, disabled }) {
         setErr(localOnlyNotice(t))
       } else if (j && j.ok) {
         setErr('')
+        if (Array.isArray(j.recoveryCodes) && j.recoveryCodes.length) setRecoveryCodes(j.recoveryCodes)
+        else if (!enable) setRecoveryCodes([])
         onRefresh()
       } else {
         setErr((j && j.error) || ('HTTP ' + r.status))
@@ -88,6 +91,7 @@ export function TotpCard({ t, reloadToken, onRefresh, disabled }) {
         : t('totpOff'))
     : '…'
   const [copiedSecret, setCopiedSecret] = useToast(1600) // B1 useToast
+  const [copiedRecovery, setCopiedRecovery] = useToast(1600)
   // P2(2026-12-10 测试报告):关闭 2FA=撤掉 30 天设备信任防线,两段式 armed 确认
   // (与设备卡 kickConfirm/SigEnforce 同口径:2.6s 无二次点击自动复位)
   const [disableConfirm, setDisableConfirm] = useState(false)
@@ -126,6 +130,11 @@ export function TotpCard({ t, reloadToken, onRefresh, disabled }) {
           {t('totpAppHint')}{' '}
           <a href={MS_AUTHENTICATOR_URL} target="_blank" rel="noopener noreferrer" style={{ color: 'var(--dsw-alias-accent-strong,#4da3ff)' }}>{t('totpAppLink')}</a>
         </p>
+        {data?.enabled && (
+          <p style={{ margin: 0, fontSize: 12, lineHeight: '17px', color: 'var(--dsw-alias-label-tertiary,#8b8f98)' }}>
+            {t('totpRecoveryRemaining').replace('{n}', String(data.recoveryRemaining == null ? 0 : data.recoveryRemaining)).replace('{total}', String(data.recoveryTotal || 8))}
+          </p>
+        )}
         {data?.enabled && data?.svg && (
           <div className="dshBrowserCtlTotpQr">
             <img alt={t('totpBind')} src={'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(data.svg)} />
@@ -162,6 +171,21 @@ export function TotpCard({ t, reloadToken, onRefresh, disabled }) {
             <Button variant="primary" size="sm" disabled={anyBusy || !data} onClick={() => toggle(true)}>{t('totpEnable')}</Button>
           )}
         </div>
+        {recoveryCodes.length > 0 && (
+          <div className="dshBrowserCtlRecoveryBox" role="note">
+            <div style={{ fontSize: 13, fontWeight: 600 }}>{t('totpRecoveryTitle')}</div>
+            <p style={{ margin: 0, fontSize: 12, lineHeight: '18px', color: 'var(--dsw-alias-state-warning-primary,#c78d33)' }}>{t('totpRecoveryOnce')}</p>
+            <div className="dshBrowserCtlRecoveryCodes">
+              {recoveryCodes.map(c => <code key={c}>{c}</code>)}
+            </div>
+            <div className="dshBrowserCtlActions">
+              <Button variant="secondary" size="sm" onClick={() => {
+                copyText(recoveryCodes.join('\n')).then(ok => { if (ok) setCopiedRecovery(true) })
+              }}>{copiedRecovery ? t('totpRecoveryCopied') : t('totpRecoveryCopy')}</Button>
+              <Button variant="secondary" size="sm" onClick={() => setRecoveryCodes([])}>{t('totpRecoverySaved')}</Button>
+            </div>
+          </div>
+        )}
         {errText && (
           <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
             <p role="alert" style={{

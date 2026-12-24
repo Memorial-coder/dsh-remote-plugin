@@ -94,7 +94,7 @@ export function msgLinksOf(m) {
 // 合并排序:官方消息按 kind 分流 official/mine,电脑推送(feed)来自闸机 push-poll 历史;
 // 全部按时间倒序,最新在最上(手机同款)。feed 链接只放行 http(s)——dshsession: 深链是
 // 「点通知直达会话」的语义,消息中心里不可点(与手机口径一致)。
-export function buildMsgEntries(msgs, feedItems) {
+export function buildMsgEntries(msgs, feedItems, ignoreLocalSeen) {
   const list = []
   for (const m of (msgs || [])) {
     const mine = m && m.kind === 'personal'
@@ -107,7 +107,7 @@ export function buildMsgEntries(msgs, feedItems) {
       title: String((m && m.title) || ''),
       body: String((m && m.body) || ''),
       links: msgLinksOf(m),
-      unread: !(m && m.read) && !msgIsSeen(m),
+      unread: !(m && m.read) && (ignoreLocalSeen || !msgIsSeen(m)),
     })
   }
   for (const it of (feedItems || [])) {

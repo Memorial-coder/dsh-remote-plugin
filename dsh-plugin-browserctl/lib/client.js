@@ -1332,8 +1332,8 @@ var require_dijkstra = __commonJS({
           }
         }
         if (typeof d !== "undefined" && typeof costs[d] === "undefined") {
-          var msg = ["Could not find a path from ", s, " to ", d, "."].join("");
-          throw new Error(msg);
+          var msg2 = ["Could not find a path from ", s, " to ", d, "."].join("");
+          throw new Error(msg2);
         }
         return predecessors;
       },
@@ -2117,7 +2117,7 @@ __export(client_exports, {
   inject: () => inject
 });
 module.exports = __toCommonJS(client_exports);
-var import_react23 = require("react");
+var import_react24 = require("react");
 var import_dsh_client_store = require("@deepseek-ai/dsh-client-store");
 var import_dsh_client_ui_primitives6 = require("@deepseek-ai/dsh-client-ui-primitives");
 
@@ -2126,7 +2126,7 @@ var NS = "browserctl";
 var IS_TEST = /-test$/.test(NS);
 var PANEL_EVT = "bc:panel:" + NS;
 var STYLE_ID = NS + "/styles";
-var VERSION = true ? "1.1.40" : "dev";
+var VERSION = true ? "1.1.41" : "dev";
 var ABOUT_LINKS = {
   website: "https://remote.ymzcc.com/dsh-remote/",
   github: "https://github.com/Memorial-coder/dsh-remote-plugin",
@@ -2163,8 +2163,23 @@ function msgSeenTs() {
   const v = parseInt(lsGet(MSG_SEEN_KEY), 10);
   return Number.isFinite(v) ? v : 0;
 }
-function msgIsSeen(msg) {
-  return (Number(msg && msg.createdAt) || 0) <= msgSeenTs();
+function msgIsSeen(msg2) {
+  return (Number(msg2 && msg2.createdAt) || 0) <= msgSeenTs();
+}
+var MSG_LOCAL_READ_KEY = "dsh_msg_local_read_" + NS;
+function msgLocalReadIds() {
+  try {
+    const a = JSON.parse(lsGet(MSG_LOCAL_READ_KEY) || "[]");
+    return new Set(Array.isArray(a) ? a.filter((x) => typeof x === "string" && x) : []);
+  } catch (e) {
+    return /* @__PURE__ */ new Set();
+  }
+}
+function msgSaveLocalReadIds(set) {
+  try {
+    lsSet(MSG_LOCAL_READ_KEY, JSON.stringify(Array.from(set).slice(-500)));
+  } catch (e) {
+  }
 }
 var DEEPLINK_HASH_KEY = "dshremote-open";
 var DEEPLINK_SID_RE = /^[A-Za-z0-9_-]{1,120}$/;
@@ -2788,6 +2803,30 @@ var css = `
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.dshBrowserCtlRecoveryBox {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--dsw-alias-state-warning-primary, #c78d33);
+  border-radius: 10px;
+}
+.dshBrowserCtlRecoveryCodes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.dshBrowserCtlRecoveryCodes code {
+  padding: 6px 4px;
+  border-radius: 6px;
+  background: var(--dshb-inset);
+  font-family: ui-monospace, Consolas, Menlo, monospace;
+  font-size: 13px;
+  line-height: 18px;
+  text-align: center;
+  letter-spacing: .4px;
+  user-select: all;
 }
 .dshBrowserCtlTotpQr {
   display: flex;
@@ -3934,6 +3973,20 @@ button.dshBrowserCtlLauncher {
   font-variant-numeric: tabular-nums;
 }
 .dshBrowserCtlMsgTab[data-on='true'] .dshBrowserCtlMsgTabN { color: inherit; opacity: 0.75; }
+.dshBrowserCtlMsgTools {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 0 12px 6px;
+}
+.dshBrowserCtlMsgTools .dshBrowserCtlMsgTab {
+  flex: 0 0 auto;
+  padding: 4px 8px;
+  border: 1px solid var(--dsw-alias-border-l2, var(--line));
+}
+.dshBrowserCtlMsgTools .dshBrowserCtlMsgTab:disabled { opacity: 0.45; cursor: default; }
 .dshBrowserCtlMsgList {
   flex: 1 1 auto;
   min-height: 0;
@@ -4345,6 +4398,76 @@ button.dshBrowserCtlLauncher {
 .dshBrowserCtlTicketPickInput { flex: 1 1 220px; min-width: 0; }
 .dshBrowserCtlTicketNoteEnd { margin-top: 12px; }
 
+/* ---------- \u6211\u7684\u5DE5\u5355\uFF08\u53EA\u8BFB\uFF0C2026-12-24\uFF09 ---------- */
+.dshBrowserCtlMyTickets {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
+  border: 1px solid var(--dsw-alias-border-l2, var(--dshb-border));
+  border-radius: 12px;
+}
+.dshBrowserCtlMyTicketsHead { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.dshBrowserCtlMyTicketsTitle { font-size: 13px; line-height: 18px; font-weight: 600; }
+.dshBrowserCtlMyTicketsSub { margin-top: 2px; font-size: 11.5px; line-height: 16px; color: var(--dshb-faint); }
+.dshBrowserCtlMyTicketsEmpty { margin: 0; font-size: 12px; line-height: 1.6; color: var(--dshb-muted); }
+.dshBrowserCtlMyTicketsTools { display: flex; align-items: center; gap: 8px; }
+.dshBrowserCtlMyTicketsFilter {
+  padding: 5px 8px; border-radius: 8px; font: inherit; font-size: 11.5px; cursor: pointer;
+  color: var(--dshb-muted); background: transparent;
+  border: 1px solid var(--dsw-alias-border-l2, var(--dshb-border));
+}
+.dshBrowserCtlMyTicketsFilter[data-on='true'] { color: var(--dshb-accent-text); background: var(--dshb-accent-soft); border-color: transparent; }
+.dshBrowserCtlMyTicketsItem {
+  display: flex; flex-direction: column; gap: 4px; width: 100%;
+  padding: 9px 10px; text-align: left; font: inherit; color: inherit; cursor: pointer;
+  border-radius: 10px; border: 1px solid var(--dsw-alias-border-l2, var(--dshb-border));
+  background: var(--dsw-alias-fill-control-secondary, var(--dshb-soft));
+}
+.dshBrowserCtlMyTicketsItem[data-unread='true'] { border-color: var(--dshb-accent); }
+.dshBrowserCtlMyTicketsItemHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dshBrowserCtlMyTicketsStatus { font-size: 11.5px; line-height: 16px; font-weight: 600; color: var(--dshb-ok); }
+.dshBrowserCtlMyTicketsId { font-size: 11px; line-height: 16px; color: var(--dshb-faint); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.dshBrowserCtlMyTicketsItemTitle { font-size: 13px; line-height: 19px; font-weight: 600; }
+.dshBrowserCtlMyTicketsMeta { font-size: 11.5px; line-height: 16px; color: var(--dshb-faint); overflow-wrap: anywhere; }
+.dshBrowserCtlMyTicketsUnread { font-size: 11px; line-height: 16px; font-weight: 600; color: var(--dshb-accent-text); }
+.dshBrowserCtlMyTicketDetail { display: flex; flex-direction: column; gap: 8px; }
+.dshBrowserCtlMyTicketsBack {
+  align-self: flex-start; padding: 0; border: none; background: none; cursor: pointer;
+  color: var(--dshb-accent-text); font: inherit; font-size: 12px; line-height: 18px;
+}
+.dshBrowserCtlMyTicketsTimelineTitle { margin-top: 2px; font-size: 12px; line-height: 18px; font-weight: 600; color: var(--dshb-muted); }
+.dshBrowserCtlMyTicketsPost { display: flex; flex-direction: column; gap: 3px; padding-left: 8px; border-left: 2px solid var(--dsw-alias-border-l2, var(--dshb-border)); }
+.dshBrowserCtlMyTicketsPostMeta { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; line-height: 16px; color: var(--dshb-faint); }
+.dshBrowserCtlMyTicketsPostBody { font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* ---------- \u8FDE\u63A5\u4F53\u68C0\uFF082026-12-24\uFF09 ---------- */
+.dshBrowserCtlHealthOverall { font-size: 12px; font-weight: 600; color: var(--dshb-muted); }
+.dshBrowserCtlHealthOverall[data-state='ok'] { color: var(--dshb-ok); }
+.dshBrowserCtlHealthOverall[data-state='warn'] { color: var(--dshb-warn); }
+.dshBrowserCtlHealthOverall[data-state='fail'] { color: var(--dshb-danger); }
+.dshBrowserCtlHealthSub { margin: 0; font-size: 12px; line-height: 17px; color: var(--dshb-muted); }
+.dshBrowserCtlHealthRow {
+  display: grid;
+  grid-template-columns: 46px minmax(112px, 0.8fr) minmax(0, 1.3fr);
+  gap: 5px 8px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--dshb-div);
+  font-size: 12px;
+  line-height: 17px;
+}
+.dshBrowserCtlHealthState { font-weight: 600; color: var(--dshb-muted); }
+.dshBrowserCtlHealthRow[data-state='ok'] .dshBrowserCtlHealthState { color: var(--dshb-ok); }
+.dshBrowserCtlHealthRow[data-state='warn'] .dshBrowserCtlHealthState { color: var(--dshb-warn); }
+.dshBrowserCtlHealthRow[data-state='fail'] .dshBrowserCtlHealthState { color: var(--dshb-danger); }
+.dshBrowserCtlHealthLabel { font-weight: 600; }
+.dshBrowserCtlHealthDetail { color: var(--dshb-muted); overflow-wrap: anywhere; }
+@media (max-width: 520px) {
+  .dshBrowserCtlHealthRow { grid-template-columns: 46px minmax(0, 1fr); }
+  .dshBrowserCtlHealthDetail { grid-column: 2; }
+}
+
 /* ---------- B3.4 \u8D26\u53F7\u5361:\u5185\u8054\u6837\u5F0F\u6536\u7F16\u76EE\u6807\u7C7B ----------
    \u5BF9\u5E94 account.jsx \u73B0\u5B58 4 \u5904\u5185\u8054 style(\u6388\u6743\u94FE\u63A5 / \u300C\u6216\u300D\u5206\u9694\u884C / \u5BC6\u7801\u767B\u5F55\u8F93\u5165\u6846
    inputCss \u5BF9\u8C61),\u653E\u884C\u540E\u66FF\u6362;\u8F93\u5165\u6846\u5BF9\u9F50 CfgField input \u5BB6\u65CF(\u5D4C\u5165\u5E95+\u805A\u7126\u63CF\u8FB9)\u3002 */
@@ -4696,7 +4819,7 @@ function BaseModal({ t, title, subtitle, onClose, className, overlayClassName, z
 }
 
 // src/client/overlay.jsx
-var import_react21 = require("react");
+var import_react22 = require("react");
 
 // src/client/hooks.js
 var import_react2 = require("react");
@@ -4957,7 +5080,7 @@ function msgLinksOf(m) {
   if (!out.length && m && /^https?:\/\//.test(String(m.link || ""))) out.push({ label: "", url: String(m.link) });
   return out;
 }
-function buildMsgEntries(msgs, feedItems) {
+function buildMsgEntries(msgs, feedItems, ignoreLocalSeen) {
   const list = [];
   for (const m of msgs || []) {
     const mine = m && m.kind === "personal";
@@ -4970,7 +5093,7 @@ function buildMsgEntries(msgs, feedItems) {
       title: String(m && m.title || ""),
       body: String(m && m.body || ""),
       links: msgLinksOf(m),
-      unread: !(m && m.read) && !msgIsSeen(m)
+      unread: !(m && m.read) && (ignoreLocalSeen || !msgIsSeen(m))
     });
   }
   for (const it of feedItems || []) {
@@ -5678,7 +5801,7 @@ function LogCard({ t, reloadToken }) {
   ] });
 }
 
-// src/client/cards/app-pair.jsx
+// src/client/cards/health.jsx
 var import_react5 = require("react");
 
 // src/client/clipboard.js
@@ -5715,13 +5838,159 @@ async function copyText(text) {
   }
 }
 
-// src/client/cards/app-pair.jsx
+// src/client/health-report.js
+function fill(text, vars) {
+  let s = String(text == null ? "" : text);
+  for (const k of Object.keys(vars || {})) s = s.split("{" + k + "}").join(String(vars[k]));
+  return s;
+}
+function msg(t, key) {
+  return typeof t === "function" ? t(key) : key;
+}
+function buildHealthReport(sources, t) {
+  const status = sources && sources.status || { http: 0, j: {}, error: "" };
+  const sysinfo = sources && sources.sysinfo || { http: 0, j: {}, error: "" };
+  const health = sources && sources.health || { http: 0, j: {}, error: "" };
+  const account = sources && sources.account || { http: 0, j: {}, error: "" };
+  const s = status.j || {};
+  const h = health.j || {};
+  const a = account.j || {};
+  const sysHost = sysinfo.j && sysinfo.j.ok === true && sysinfo.j.sysinfo ? sysinfo.j.sysinfo : null;
+  const link = sysHost && sysHost.link && typeof sysHost.link === "object" ? sysHost.link : {};
+  const checks = [];
+  const hostOk = status.http === 200 && status.j && typeof status.j.forwarder === "boolean";
+  checks.push({
+    key: "host",
+    state: hostOk ? "ok" : "fail",
+    label: msg(t, "healthCheckHost"),
+    detail: hostOk ? fill(msg(t, "healthHostDetail"), { v: s.host && s.host.version || "?" }) : status.error || msg(t, "healthHostFail")
+  });
+  const gateReachable = s.forwarder === true;
+  let gateState = "fail";
+  let gateDetail = s.startError || msg(t, "healthGateFail");
+  if (gateReachable) {
+    if (health.http === 200 && h.ok === true) {
+      gateState = "ok";
+      gateDetail = fill(msg(t, "healthGateDetail"), {
+        pid: h.pid == null ? "?" : h.pid,
+        sessions: h.sessions == null ? "?" : h.sessions
+      });
+    } else {
+      gateState = "warn";
+      gateDetail = health.error || h.error || msg(t, "healthGateWarn");
+    }
+  }
+  checks.push({ key: "gate", state: gateState, label: msg(t, "healthCheckGate"), detail: gateDetail });
+  const tun = s.tunnel || {};
+  let tunnelState = tun.ok === true ? "ok" : tun.pending ? "warn" : "fail";
+  let tunnelDetail = fill(msg(t, "healthTunnelDetail"), {
+    port: tun.port || link.remotePort || "?"
+  });
+  if (tun.ok !== true) tunnelDetail = (tun.pending ? msg(t, "healthTunnelPending") : tun.error || msg(t, "healthTunnelFail")) + " \xB7 " + tunnelDetail;
+  checks.push({ key: "tunnel", state: tunnelState, label: msg(t, "healthCheckTunnel"), detail: tunnelDetail });
+  let dshState = "warn";
+  let dshDetail = sysinfo.error || msg(t, "healthDshUnknown");
+  if (sysHost) {
+    dshState = link.dshOk === true ? "ok" : "fail";
+    dshDetail = link.dshOk === true ? msg(t, "healthDshDetail") : msg(t, "healthDshFail");
+  }
+  checks.push({ key: "dsh", state: dshState, label: msg(t, "healthCheckDsh"), detail: dshDetail });
+  const accountReachable = account.http === 200 && a.ok === true;
+  const accountState = accountReachable ? a.loggedIn ? "ok" : "warn" : "fail";
+  const accountDetail = accountReachable ? a.loggedIn ? msg(t, "healthAccountLogged") : msg(t, "healthAccountGuest") : a.error || account.error || msg(t, "healthAccountFail");
+  checks.push({ key: "account", state: accountState, label: msg(t, "healthCheckAccount"), detail: accountDetail });
+  const startup = h.startupDiag && typeof h.startupDiag === "object" ? h.startupDiag : null;
+  if (startup) {
+    for (const source of Object.keys(startup)) {
+      const item = startup[source];
+      if (!item || !item.code) continue;
+      checks.push({
+        key: "startup-" + source,
+        state: "warn",
+        label: msg(t, "healthCheckStartup") + " (" + source + ")",
+        detail: [item.message, item.hint].filter(Boolean).join(" \xB7 ") || String(item.code)
+      });
+    }
+  }
+  const overall = checks.some((c) => c.state === "fail") ? "fail" : checks.some((c) => c.state === "warn") ? "warn" : "ok";
+  const at = Number(sources && sources.at) || Date.now();
+  const lines = [
+    "DSH Remote " + msg(t, "healthTitle") + " " + new Date(at).toISOString(),
+    msg(t, overall === "ok" ? "healthOverallOk" : overall === "warn" ? "healthOverallWarn" : "healthOverallFail"),
+    "",
+    ...checks.map((c) => "[" + c.state + "] " + c.label + ": " + c.detail)
+  ];
+  return { at, checks, overall, text: lines.join("\n") };
+}
+
+// src/client/cards/health.jsx
 var import_jsx_runtime5 = require("react/jsx-runtime");
+async function readHealthJson(path) {
+  try {
+    const r = await fetch(API_P + path, { cache: "no-store" });
+    const j = await r.json().catch(() => ({}));
+    return { http: r.status, j, error: "" };
+  } catch (e) {
+    return { http: 0, j: {}, error: String(e && e.message || e) };
+  }
+}
+function HealthCheckCard({ t, onOpenConnect }) {
+  const [report, setReport] = (0, import_react5.useState)(null);
+  const [busy, setBusy] = (0, import_react5.useState)(false);
+  const [copyState, setCopyState] = (0, import_react5.useState)("");
+  async function run() {
+    if (busy) return;
+    setBusy(true);
+    setCopyState("");
+    const [status, sysinfo, health, account] = await Promise.all([
+      readHealthJson("/browserctl/api/status"),
+      readHealthJson("/browserctl/api/sysinfo"),
+      readHealthJson("/browserctl/api/sig-health"),
+      readHealthJson("/browserctl/api/server/me")
+    ]);
+    setReport(buildHealthReport({ status, sysinfo, health, account, at: Date.now() }, t));
+    setBusy(false);
+  }
+  (0, import_react5.useEffect)(() => {
+    run();
+  }, []);
+  async function copyDiagnostics() {
+    if (!report) return;
+    const ok = await copyText(report.text);
+    setCopyState(ok ? t("healthCopied") : t("healthCopyFail"));
+  }
+  const overallText = report ? t(report.overall === "ok" ? "healthOverallOk" : report.overall === "warn" ? "healthOverallWarn" : "healthOverallFail") : "";
+  const stateText = (s) => s === "ok" ? t("healthStateOk") : s === "warn" ? t("healthStateWarn") : t("healthStateFail");
+  return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "dshBrowserCtlCard", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "dshBrowserCtlCardHead", "data-open": "true", style: { cursor: "default" }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { children: t("healthTitle") }),
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "dshBrowserCtlHealthOverall", "data-state": report ? report.overall : "", children: overallText })
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "dshBrowserCtlCardBody", "data-open": "true", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("p", { className: "dshBrowserCtlHealthSub", children: t("healthSub") }),
+      !report ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("p", { className: "dshBrowserCtlHealthSub", children: t("healthRunning") }) : report.checks.map((c) => /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "dshBrowserCtlHealthRow", "data-state": c.state, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "dshBrowserCtlHealthState", children: stateText(c.state) }),
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "dshBrowserCtlHealthLabel", children: c.label }),
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { className: "dshBrowserCtlHealthDetail", children: c.detail })
+      ] }, c.key)),
+      /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "dshBrowserCtlActions", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Button, { variant: "secondary", size: "sm", disabled: busy, onClick: run, children: busy ? t("healthRunning") : t("healthRun") }),
+        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Button, { variant: "secondary", size: "sm", disabled: !report, onClick: copyDiagnostics, children: t("healthCopy") }),
+        report && report.overall !== "ok" && onOpenConnect ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Button, { variant: "secondary", size: "sm", onClick: onOpenConnect, children: t("healthOpenConnect") }) : null
+      ] }),
+      copyState ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("p", { className: "dshBrowserCtlHealthSub", children: copyState }) : null
+    ] })
+  ] });
+}
+
+// src/client/cards/app-pair.jsx
+var import_react6 = require("react");
+var import_jsx_runtime6 = require("react/jsx-runtime");
 function PairLongSegment({ t, reloadToken }) {
-  const [data, setData] = (0, import_react5.useState)(null);
-  const [loading, setLoading] = (0, import_react5.useState)(false);
+  const [data, setData] = (0, import_react6.useState)(null);
+  const [loading, setLoading] = (0, import_react6.useState)(false);
   const [copied, setCopied] = useToast(1600);
-  const loadingRef = (0, import_react5.useRef)(false);
+  const loadingRef = (0, import_react6.useRef)(false);
   async function load() {
     if (loadingRef.current) return;
     loadingRef.current = true;
@@ -5745,7 +6014,7 @@ function PairLongSegment({ t, reloadToken }) {
       setLoading(false);
     }
   }
-  (0, import_react5.useEffect)(() => {
+  (0, import_react6.useEffect)(() => {
     if (!data || !data.grant) return;
     let alive = true;
     const tick = async () => {
@@ -5765,37 +6034,37 @@ function PairLongSegment({ t, reloadToken }) {
       clearInterval(id);
     };
   }, [data]);
-  (0, import_react5.useEffect)(() => {
+  (0, import_react6.useEffect)(() => {
     load();
   }, [reloadToken]);
   const ok = !!(data && data.url && !data.error);
-  return /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(import_jsx_runtime5.Fragment, { children: [
-    ok ? /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)(import_jsx_runtime5.Fragment, { children: [
-      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { className: "dshBrowserCtlQrBox", children: data.svg ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("img", { alt: t("appQrAlt"), src: "data:image/svg+xml;charset=utf-8," + encodeURIComponent(data.svg) }) : /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { style: { color: "#666", fontSize: 12 }, children: t("appNoQr") }) }),
-      /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("p", { className: "dshBrowserCtlCardDesc", style: { textAlign: "center" }, children: t("appOnceHint") }),
-      data.inst > 0 ? /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("p", { className: "dshBrowserCtlCardDesc", style: { textAlign: "center", fontSize: 11, opacity: 0.8 }, children: t("appInstHint").replace("{inst}", String(data.inst)) }) : null,
-      /* @__PURE__ */ (0, import_jsx_runtime5.jsxs)("div", { className: "dshBrowserCtlUrlRow", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { className: "dshBrowserCtlUrl", title: data.url, children: data.url }),
-        /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Button, { variant: "ghost", size: "sm", onClick: () => {
+  return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_jsx_runtime6.Fragment, { children: [
+    ok ? /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_jsx_runtime6.Fragment, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { className: "dshBrowserCtlQrBox", children: data.svg ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("img", { alt: t("appQrAlt"), src: "data:image/svg+xml;charset=utf-8," + encodeURIComponent(data.svg) }) : /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { style: { color: "#666", fontSize: 12 }, children: t("appNoQr") }) }),
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("p", { className: "dshBrowserCtlCardDesc", style: { textAlign: "center" }, children: t("appOnceHint") }),
+      data.inst > 0 ? /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("p", { className: "dshBrowserCtlCardDesc", style: { textAlign: "center", fontSize: 11, opacity: 0.8 }, children: t("appInstHint").replace("{inst}", String(data.inst)) }) : null,
+      /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "dshBrowserCtlUrlRow", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { className: "dshBrowserCtlUrl", title: data.url, children: data.url }),
+        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Button, { variant: "ghost", size: "sm", onClick: () => {
           copyText(data.url).then((ok2) => {
             if (ok2) setCopied(true);
           });
         }, children: copied ? t("copied") : t("appCopyLink") })
       ] })
-    ] }) : /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { className: "dshBrowserCtlQrBox", style: { height: 120 }, children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("span", { style: { color: "#666", fontSize: 12, padding: "0 14px", textAlign: "center" }, children: loading ? t("appLoading") : data && data.error || t("appNoQr") }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime5.jsx)("div", { className: "dshBrowserCtlActions", children: /* @__PURE__ */ (0, import_jsx_runtime5.jsx)(Button, { variant: "secondary", size: "sm", disabled: loading, onClick: load, children: loading ? "\u2026" : t("appRefresh") }) })
+    ] }) : /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { className: "dshBrowserCtlQrBox", style: { height: 120 }, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { style: { color: "#666", fontSize: 12, padding: "0 14px", textAlign: "center" }, children: loading ? t("appLoading") : data && data.error || t("appNoQr") }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { className: "dshBrowserCtlActions", children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Button, { variant: "secondary", size: "sm", disabled: loading, onClick: load, children: loading ? "\u2026" : t("appRefresh") }) })
   ] });
 }
 
 // src/client/cards/ios-guide.jsx
-var import_react6 = require("react");
-var import_jsx_runtime6 = require("react/jsx-runtime");
+var import_react7 = require("react");
+var import_jsx_runtime7 = require("react/jsx-runtime");
 function IosGuideCard({ t }) {
-  const [open, setOpen] = (0, import_react6.useState)(false);
+  const [open, setOpen] = (0, import_react7.useState)(false);
   const [copied, setCopied] = useToast(1600);
   const site = ABOUT_LINKS.website;
-  return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "dshBrowserCtlCard", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(
+  return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "dshBrowserCtlCard", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(
       "button",
       {
         type: "button",
@@ -5803,46 +6072,46 @@ function IosGuideCard({ t }) {
         "data-open": open ? "true" : "false",
         onClick: () => setOpen((o) => !o),
         children: [
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { "aria-hidden": "true", style: { display: "inline-flex", flex: "none", color: "var(--dsw-alias-label-tertiary,#8b8f98)", transform: open ? "rotate(90deg)" : "none", transition: "transform .15s ease" }, children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("svg", { width: "12", height: "12", viewBox: "0 0 12 12", fill: "none", children: /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("path", { d: "M4 2.5 7.5 6 4 9.5", stroke: "currentColor", strokeWidth: "1.4", strokeLinecap: "round", strokeLinejoin: "round" }) }) }),
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { children: t("linkTitle") }),
-          /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("span", { className: "dshBrowserCtlCardStat", style: { fontWeight: 400, color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("linkWebTag") })
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { "aria-hidden": "true", style: { display: "inline-flex", flex: "none", color: "var(--dsw-alias-label-tertiary,#8b8f98)", transform: open ? "rotate(90deg)" : "none", transition: "transform .15s ease" }, children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("svg", { width: "12", height: "12", viewBox: "0 0 12 12", fill: "none", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("path", { d: "M4 2.5 7.5 6 4 9.5", stroke: "currentColor", strokeWidth: "1.4", strokeLinecap: "round", strokeLinejoin: "round" }) }) }),
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { children: t("linkTitle") }),
+          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "dshBrowserCtlCardStat", style: { fontWeight: 400, color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("linkWebTag") })
         ]
       }
     ),
-    open && /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "dshBrowserCtlCardBody", "data-open": "true", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("p", { className: "dshBrowserCtlCardDesc", children: t("linkSubtitle") }),
-      /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("div", { className: "dshBrowserCtlUrlRow", style: { gap: 8 }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("div", { className: "dshBrowserCtlUrl", title: site, children: site }),
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Button, { variant: "ghost", size: "sm", onClick: () => {
+    open && /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "dshBrowserCtlCardBody", "data-open": "true", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { className: "dshBrowserCtlCardDesc", children: t("linkSubtitle") }),
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { className: "dshBrowserCtlUrlRow", style: { gap: 8 }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "dshBrowserCtlUrl", title: site, children: site }),
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Button, { variant: "ghost", size: "sm", onClick: () => {
           navigator.clipboard?.writeText(site).then(() => setCopied(true)).catch(() => {
           });
         }, children: copied ? t("linkCopied") : t("linkCopy") }),
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)(Button, { variant: "secondary", size: "sm", onClick: () => window.open(site, "_blank", "noopener"), children: t("linkOpenSite") })
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(Button, { variant: "secondary", size: "sm", onClick: () => window.open(site, "_blank", "noopener"), children: t("linkOpenSite") })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("p", { className: "dshBrowserCtlCardDesc", style: { fontWeight: 500, color: "var(--dsw-alias-label-secondary,#a6aab2)" }, children: t("linkStepsTitle") }),
-      /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)("ol", { style: { margin: 0, paddingLeft: 18, fontSize: 11.5, lineHeight: "18px", color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("li", { children: t("linkStep1") }),
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("li", { children: t("linkStep2") }),
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("li", { children: t("linkStep3") }),
-        /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("li", { children: t("linkStep4") })
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { className: "dshBrowserCtlCardDesc", style: { fontWeight: 500, color: "var(--dsw-alias-label-secondary,#a6aab2)" }, children: t("linkStepsTitle") }),
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("ol", { style: { margin: 0, paddingLeft: 18, fontSize: 11.5, lineHeight: "18px", color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("li", { children: t("linkStep1") }),
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("li", { children: t("linkStep2") }),
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("li", { children: t("linkStep3") }),
+        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("li", { children: t("linkStep4") })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime6.jsx)("p", { className: "dshBrowserCtlCardDesc", children: t("linkNote") })
+      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { className: "dshBrowserCtlCardDesc", children: t("linkNote") })
     ] })
   ] });
 }
 
 // src/client/cards/totp.jsx
-var import_react8 = require("react");
+var import_react9 = require("react");
 
 // src/client/cards/webpair.jsx
-var import_react7 = require("react");
-var import_jsx_runtime7 = require("react/jsx-runtime");
+var import_react8 = require("react");
+var import_jsx_runtime8 = require("react/jsx-runtime");
 function localOnlyNotice(t) {
   const zh = /[\u4e00-\u9fa5]/.test(String(t && t("wpLoadFail") || ""));
   return zh ? "\u4EC5\u9650\u672C\u673A\u64CD\u4F5C:\u8FDC\u7A0B\u9762\u677F\u65E0\u6CD5\u6267\u884C\u6B64\u64CD\u4F5C" : "Local panel only: this action cannot be performed remotely";
 }
 function WebpairBody({ t, data, busy, err, disabled, onAct }) {
-  const [confirmUid, setConfirmUid] = (0, import_react7.useState)("");
+  const [confirmUid, setConfirmUid] = (0, import_react8.useState)("");
   const enabled = !!(data && data.enabled);
   const ready = !!data && !data.remoteDenied;
   const pending = data && Array.isArray(data.pending) ? data.pending : [];
@@ -5851,16 +6120,16 @@ function WebpairBody({ t, data, busy, err, disabled, onAct }) {
     if (ok !== false) setConfirmUid("");
     return ok;
   });
-  return /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { children: [
-    /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", marginBottom: 8 }, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { style: { display: "inline-flex", color: "var(--dsw-alias-label-secondary,#b6bac2)" }, "aria-hidden": "true", children: Svg.lock }),
-      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { style: { fontSize: 12.5, fontWeight: 600, color: "var(--dsw-alias-label-primary,#e7e9ee)" }, children: t("wpTitle") }),
-      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { style: {
+  return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap", marginBottom: 8 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { style: { display: "inline-flex", color: "var(--dsw-alias-label-secondary,#b6bac2)" }, "aria-hidden": "true", children: Svg.lock }),
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { style: { fontSize: 12.5, fontWeight: 600, color: "var(--dsw-alias-label-primary,#e7e9ee)" }, children: t("wpTitle") }),
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { style: {
         fontWeight: 500,
         fontSize: 12,
         color: enabled ? "var(--dsw-alias-label-secondary,#b6bac2)" : "var(--dsw-alias-label-tertiary,#8b8f98)"
       }, children: data === null ? err ? t("wpLoadFail") : t("wpLoading") : data.remoteDenied ? t("wpLoadFail") : enabled ? t("wpOn") : t("wpOff") }),
-      pending.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { style: {
+      pending.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { style: {
         marginLeft: "auto",
         fontSize: 11,
         fontWeight: 600,
@@ -5871,21 +6140,21 @@ function WebpairBody({ t, data, busy, err, disabled, onAct }) {
         color: "#1b1d22"
       }, children: t("wpPendingTag").replace("{n}", pending.length) })
     ] }),
-    ready && /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("div", { className: "dshBrowserCtlActions", children: /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+    ready && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "dshBrowserCtlActions", children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
       Button,
       {
         variant: enabled ? "secondary" : "primary",
         size: "sm",
         disabled: disabled || busy === "toggle",
         onClick: () => act({ action: "toggle", enabled: !enabled }, "toggle"),
-        children: busy === "toggle" ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(import_jsx_runtime7.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+        children: busy === "toggle" ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(import_jsx_runtime8.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
           " ",
           t("wpSaving")
         ] }) : enabled ? t("wpDisable") : t("wpEnable")
       }
     ) }),
-    ready && pending.map((p) => /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: {
+    ready && pending.map((p) => /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: {
       display: "flex",
       alignItems: "center",
       gap: 8,
@@ -5893,7 +6162,7 @@ function WebpairBody({ t, data, busy, err, disabled, onAct }) {
       padding: "8px 0",
       borderTop: "1px solid var(--dsw-alias-border-l2,#2a2c33)"
     }, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { style: {
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { style: {
         flex: "1 1 140px",
         minWidth: 0,
         fontSize: 12,
@@ -5901,50 +6170,50 @@ function WebpairBody({ t, data, busy, err, disabled, onAct }) {
         color: "var(--dsw-alias-label-primary,#e7e9ee)",
         wordBreak: "break-all"
       }, children: p.email || p.uid.slice(0, 12) }),
-      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
         Button,
         {
           variant: "primary",
           size: "sm",
           disabled: disabled || !!busy,
           onClick: () => act({ action: "approve", uid: p.uid }, p.uid),
-          children: busy === p.uid ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(import_jsx_runtime7.Fragment, { children: [
-            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+          children: busy === p.uid ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(import_jsx_runtime8.Fragment, { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
             " ",
             t("wpWorking")
           ] }) : t("wpApprove")
         }
       ),
-      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
         Button,
         {
           variant: "secondary",
           size: "sm",
           disabled: disabled || !!busy,
           onClick: () => act({ action: "deny", uid: p.uid }, p.uid),
-          children: busy === p.uid ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(import_jsx_runtime7.Fragment, { children: [
-            /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+          children: busy === p.uid ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(import_jsx_runtime8.Fragment, { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
             " ",
             t("wpWorking")
           ] }) : t("wpDeny")
         }
       )
     ] }, p.uid)),
-    ready && pending.length === 0 && /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { style: {
+    ready && pending.length === 0 && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { style: {
       margin: "6px 0 0",
       fontSize: 12,
       lineHeight: "17px",
       color: "var(--dsw-alias-label-tertiary,#8b8f98)"
     }, children: t("wpNone") }),
-    ready && bindings.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { borderTop: "1px solid var(--dsw-alias-border-l2,#2a2c33)", paddingTop: 8 }, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { style: {
+    ready && bindings.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { borderTop: "1px solid var(--dsw-alias-border-l2,#2a2c33)", paddingTop: 8 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { style: {
         margin: "0 0 4px",
         fontSize: 11,
         lineHeight: "16px",
         color: "var(--dsw-alias-label-tertiary,#8b8f98)"
       }, children: t("wpBoundHint").replace("{n}", bindings.length) }),
-      bindings.map((b) => /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, padding: "4px 0" }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { style: {
+      bindings.map((b) => /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, padding: "4px 0" }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { style: {
           flex: 1,
           minWidth: 0,
           fontSize: 12,
@@ -5952,7 +6221,7 @@ function WebpairBody({ t, data, busy, err, disabled, onAct }) {
           color: "var(--dsw-alias-label-secondary,#b6bac2)",
           wordBreak: "break-all"
         }, children: b.email || b.uid.slice(0, 12) }),
-        /* @__PURE__ */ (0, import_jsx_runtime7.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
           Button,
           {
             variant: "secondary",
@@ -5965,8 +6234,8 @@ function WebpairBody({ t, data, busy, err, disabled, onAct }) {
               }
               act({ action: "revoke", uid: b.uid }, b.uid);
             },
-            children: busy === b.uid ? /* @__PURE__ */ (0, import_jsx_runtime7.jsxs)(import_jsx_runtime7.Fragment, { children: [
-              /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+            children: busy === b.uid ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(import_jsx_runtime8.Fragment, { children: [
+              /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
               " ",
               t("wpWorking")
             ] }) : confirmUid === b.uid ? t("wpRevokeConfirm") : t("wpRevoke")
@@ -5974,13 +6243,13 @@ function WebpairBody({ t, data, busy, err, disabled, onAct }) {
         )
       ] }, b.uid))
     ] }),
-    err && /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { role: "alert", style: {
+    err && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { role: "alert", style: {
       margin: "6px 0 0",
       fontSize: 12,
       lineHeight: "17px",
       color: "var(--dsw-alias-state-error-primary,#e5655c)"
     }, children: err }),
-    /* @__PURE__ */ (0, import_jsx_runtime7.jsx)("p", { style: {
+    /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { style: {
       margin: "6px 0 0",
       fontSize: 12,
       lineHeight: "17px",
@@ -5990,16 +6259,17 @@ function WebpairBody({ t, data, busy, err, disabled, onAct }) {
 }
 
 // src/client/cards/totp.jsx
-var import_jsx_runtime8 = require("react/jsx-runtime");
+var import_jsx_runtime9 = require("react/jsx-runtime");
 function TotpCard({ t, reloadToken, onRefresh, disabled }) {
-  const [data, setData] = (0, import_react8.useState)(null);
-  const [busy, setBusy] = (0, import_react8.useState)(false);
-  const [open, setOpen] = (0, import_react8.useState)(true);
-  const [err, setErr] = (0, import_react8.useState)("");
-  const [remoteDenied, setRemoteDenied] = (0, import_react8.useState)(false);
-  const [retryTick, setRetryTick] = (0, import_react8.useState)(0);
+  const [data, setData] = (0, import_react9.useState)(null);
+  const [busy, setBusy] = (0, import_react9.useState)(false);
+  const [open, setOpen] = (0, import_react9.useState)(true);
+  const [err, setErr] = (0, import_react9.useState)("");
+  const [remoteDenied, setRemoteDenied] = (0, import_react9.useState)(false);
+  const [retryTick, setRetryTick] = (0, import_react9.useState)(0);
+  const [recoveryCodes, setRecoveryCodes] = (0, import_react9.useState)([]);
   const anyBusy = disabled || busy || remoteDenied;
-  (0, import_react8.useEffect)(() => {
+  (0, import_react9.useEffect)(() => {
     let alive = true;
     fetch(API_P + "/browserctl/api/totp", { cache: "no-store" }).then((r) => r.text().then((tx) => {
       let j = null;
@@ -6052,6 +6322,8 @@ function TotpCard({ t, reloadToken, onRefresh, disabled }) {
         setErr(localOnlyNotice(t));
       } else if (j && j.ok) {
         setErr("");
+        if (Array.isArray(j.recoveryCodes) && j.recoveryCodes.length) setRecoveryCodes(j.recoveryCodes);
+        else if (!enable) setRecoveryCodes([]);
         onRefresh();
       } else {
         setErr(j && j.error || "HTTP " + r.status);
@@ -6067,14 +6339,15 @@ function TotpCard({ t, reloadToken, onRefresh, disabled }) {
   const sessions = Array.isArray(data?.sessions) ? data.sessions : [];
   const status = data ? data.enabled ? sessions.length > 0 ? t("totpOn") + " \xB7 " + t("devicesOnline").replace("{n}", sessions.length) : t("totpOn") : t("totpOff") : "\u2026";
   const [copiedSecret, setCopiedSecret] = useToast(1600);
-  const [disableConfirm, setDisableConfirm] = (0, import_react8.useState)(false);
-  (0, import_react8.useEffect)(() => {
+  const [copiedRecovery, setCopiedRecovery] = useToast(1600);
+  const [disableConfirm, setDisableConfirm] = (0, import_react9.useState)(false);
+  (0, import_react9.useEffect)(() => {
     if (!disableConfirm) return;
     const id = setTimeout(() => setDisableConfirm(false), 2600);
     return () => clearTimeout(id);
   }, [disableConfirm]);
-  return /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "dshBrowserCtlCard", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(
+  return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "dshBrowserCtlCard", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(
       "button",
       {
         type: "button",
@@ -6083,39 +6356,40 @@ function TotpCard({ t, reloadToken, onRefresh, disabled }) {
         onClick: () => setOpen((o) => !o),
         children: [
           Svg.lock,
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { children: t("totpTitle") }),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { style: {
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { children: t("totpTitle") }),
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { style: {
             fontWeight: 500,
             fontSize: 12,
             color: data?.enabled ? "var(--dsw-alias-state-success-primary,#34b371)" : "var(--dsw-alias-label-tertiary,#8b8f98)"
           }, children: status }),
-          /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("span", { className: "dshBrowserCtlCardArrow", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("svg", { width: "12", height: "12", viewBox: "0 0 12 12", fill: "none", children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("path", { d: "M4 2.5 7.5 6 4 9.5", stroke: "currentColor", strokeWidth: "1.4", strokeLinecap: "round", strokeLinejoin: "round" }) }) })
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { className: "dshBrowserCtlCardArrow", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("svg", { width: "12", height: "12", viewBox: "0 0 12 12", fill: "none", children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("path", { d: "M4 2.5 7.5 6 4 9.5", stroke: "currentColor", strokeWidth: "1.4", strokeLinecap: "round", strokeLinejoin: "round" }) }) })
         ]
       }
     ),
-    /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "dshBrowserCtlCardBody", "data-open": open, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("totpHintShort") }),
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "dshBrowserCtlCardBody", "data-open": open, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("totpHintShort") }),
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: [
         t("totpAppHint"),
         " ",
-        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("a", { href: MS_AUTHENTICATOR_URL, target: "_blank", rel: "noopener noreferrer", style: { color: "var(--dsw-alias-accent-strong,#4da3ff)" }, children: t("totpAppLink") })
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("a", { href: MS_AUTHENTICATOR_URL, target: "_blank", rel: "noopener noreferrer", style: { color: "var(--dsw-alias-accent-strong,#4da3ff)" }, children: t("totpAppLink") })
       ] }),
-      data?.enabled && data?.svg && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "dshBrowserCtlTotpQr", children: /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("img", { alt: t("totpBind"), src: "data:image/svg+xml;charset=utf-8," + encodeURIComponent(data.svg) }) }),
-      data?.secret && /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "dshBrowserCtlSecretRow", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { className: "dshBrowserCtlSecret", title: data.secret, children: [
+      data?.enabled && /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("totpRecoveryRemaining").replace("{n}", String(data.recoveryRemaining == null ? 0 : data.recoveryRemaining)).replace("{total}", String(data.recoveryTotal || 8)) }),
+      data?.enabled && data?.svg && /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "dshBrowserCtlTotpQr", children: /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("img", { alt: t("totpBind"), src: "data:image/svg+xml;charset=utf-8," + encodeURIComponent(data.svg) }) }),
+      data?.secret && /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "dshBrowserCtlSecretRow", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "dshBrowserCtlSecret", title: data.secret, children: [
           t("totpSecretLabel"),
           ": ",
           data.secret
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Button, { variant: "ghost", size: "sm", onClick: () => {
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Button, { variant: "ghost", size: "sm", onClick: () => {
           copyText(data.secret).then((ok) => {
             if (ok) setCopiedSecret(true);
           });
         }, children: copiedSecret ? t("copied") : t("copySecret") })
       ] }),
-      disableConfirm && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-state-warning-primary,#c78d33)" }, children: t("totpDisableWarn") }),
-      /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("div", { className: "dshBrowserCtlActions", children: data?.enabled ? /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)(import_jsx_runtime8.Fragment, { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(
+      disableConfirm && /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-state-warning-primary,#c78d33)" }, children: t("totpDisableWarn") }),
+      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "dshBrowserCtlActions", children: data?.enabled ? /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)(import_jsx_runtime9.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
           Button,
           {
             variant: "secondary",
@@ -6133,20 +6407,33 @@ function TotpCard({ t, reloadToken, onRefresh, disabled }) {
             children: disableConfirm ? t("totpDisableConfirm") : t("totpDisable")
           }
         ),
-        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Button, { variant: "secondary", size: "sm", disabled: anyBusy, onClick: () => {
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Button, { variant: "secondary", size: "sm", disabled: anyBusy, onClick: () => {
           setDisableConfirm(false);
           toggle(true, true);
         }, children: t("totpReset") })
-      ] }) : /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Button, { variant: "primary", size: "sm", disabled: anyBusy || !data, onClick: () => toggle(true), children: t("totpEnable") }) }),
-      errText && /* @__PURE__ */ (0, import_jsx_runtime8.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime8.jsx)("p", { role: "alert", style: {
+      ] }) : /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Button, { variant: "primary", size: "sm", disabled: anyBusy || !data, onClick: () => toggle(true), children: t("totpEnable") }) }),
+      recoveryCodes.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "dshBrowserCtlRecoveryBox", role: "note", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { style: { fontSize: 13, fontWeight: 600 }, children: t("totpRecoveryTitle") }),
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "18px", color: "var(--dsw-alias-state-warning-primary,#c78d33)" }, children: t("totpRecoveryOnce") }),
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "dshBrowserCtlRecoveryCodes", children: recoveryCodes.map((c) => /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("code", { children: c }, c)) }),
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "dshBrowserCtlActions", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Button, { variant: "secondary", size: "sm", onClick: () => {
+            copyText(recoveryCodes.join("\n")).then((ok) => {
+              if (ok) setCopiedRecovery(true);
+            });
+          }, children: copiedRecovery ? t("totpRecoveryCopied") : t("totpRecoveryCopy") }),
+          /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Button, { variant: "secondary", size: "sm", onClick: () => setRecoveryCodes([]), children: t("totpRecoverySaved") })
+        ] })
+      ] }),
+      errText && /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("p", { role: "alert", style: {
           margin: 0,
           flex: "1 1 140px",
           fontSize: 12,
           lineHeight: "17px",
           color: "var(--dsw-alias-state-error-primary,#e5655c)"
         }, children: errText }),
-        !remoteDenied && /* @__PURE__ */ (0, import_jsx_runtime8.jsx)(Button, { variant: "secondary", size: "sm", disabled: busy, onClick: () => {
+        !remoteDenied && /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(Button, { variant: "secondary", size: "sm", disabled: busy, onClick: () => {
           setErr("");
           setRetryTick((x) => x + 1);
         }, children: t("refresh") })
@@ -6156,13 +6443,13 @@ function TotpCard({ t, reloadToken, onRefresh, disabled }) {
 }
 
 // src/client/cards/session.jsx
-var import_react9 = require("react");
-var import_jsx_runtime9 = require("react/jsx-runtime");
+var import_react10 = require("react");
+var import_jsx_runtime10 = require("react/jsx-runtime");
 function SessionDaysCard({ t, disabled }) {
-  const [days, setDays] = (0, import_react9.useState)(null);
-  const [busy, setBusy] = (0, import_react9.useState)(false);
-  const [err, setErr] = (0, import_react9.useState)("");
-  (0, import_react9.useEffect)(() => {
+  const [days, setDays] = (0, import_react10.useState)(null);
+  const [busy, setBusy] = (0, import_react10.useState)(false);
+  const [err, setErr] = (0, import_react10.useState)("");
+  (0, import_react10.useEffect)(() => {
     let alive = true;
     fetch(API_P + "/browserctl/api/session-days", { cache: "no-store" }).then((r) => r.json().catch(() => ({}))).then((j) => {
       if (!alive) return;
@@ -6191,18 +6478,18 @@ function SessionDaysCard({ t, disabled }) {
     }
   }
   const opts = [1, 7, 30];
-  return /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "dshBrowserCtlCard", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "dshBrowserCtlCardHead", "data-open": "true", style: { cursor: "default" }, children: [
+  return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "dshBrowserCtlCard", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "dshBrowserCtlCardHead", "data-open": "true", style: { cursor: "default" }, children: [
       Svg.lock,
-      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { children: t("sdTitle") }),
-      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("span", { style: {
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { children: t("sdTitle") }),
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { style: {
         fontWeight: 500,
         fontSize: 12,
         color: "var(--dsw-alias-label-tertiary,#8b8f98)"
       }, children: days ? t("sdCurrent").replace("{n}", days) : t("sdLoading") })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime9.jsxs)("div", { className: "dshBrowserCtlCardBody", "data-open": "true", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("div", { className: "dshBrowserCtlActions", children: opts.map((n) => /* @__PURE__ */ (0, import_jsx_runtime9.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "dshBrowserCtlCardBody", "data-open": "true", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("div", { className: "dshBrowserCtlActions", children: opts.map((n) => /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
         Button,
         {
           variant: days === n ? "primary" : "secondary",
@@ -6213,23 +6500,23 @@ function SessionDaysCard({ t, disabled }) {
         },
         n
       )) }),
-      err && /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-state-error-primary,#e5655c)" }, children: err }),
-      /* @__PURE__ */ (0, import_jsx_runtime9.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("sdHint") })
+      err && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-state-error-primary,#e5655c)" }, children: err }),
+      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("sdHint") })
     ] })
   ] });
 }
 
 // src/client/cards/computer-name.jsx
-var import_react10 = require("react");
-var import_jsx_runtime10 = require("react/jsx-runtime");
+var import_react11 = require("react");
+var import_jsx_runtime11 = require("react/jsx-runtime");
 function ComputerNameCard({ t, disabled }) {
-  const [name, setName] = (0, import_react10.useState)("");
-  const [effName, setEffName] = (0, import_react10.useState)("");
-  const [loaded, setLoaded] = (0, import_react10.useState)(false);
-  const [busy, setBusy] = (0, import_react10.useState)(false);
-  const [err, setErr] = (0, import_react10.useState)("");
-  const [saved, setSaved] = (0, import_react10.useState)(false);
-  (0, import_react10.useEffect)(() => {
+  const [name, setName] = (0, import_react11.useState)("");
+  const [effName, setEffName] = (0, import_react11.useState)("");
+  const [loaded, setLoaded] = (0, import_react11.useState)(false);
+  const [busy, setBusy] = (0, import_react11.useState)(false);
+  const [err, setErr] = (0, import_react11.useState)("");
+  const [saved, setSaved] = (0, import_react11.useState)(false);
+  (0, import_react11.useEffect)(() => {
     let alive = true;
     fetch(API_P + "/browserctl/api/computer-name", { cache: "no-store" }).then((r) => r.json().catch(() => ({}))).then((j) => {
       if (!alive) return;
@@ -6269,19 +6556,19 @@ function ComputerNameCard({ t, disabled }) {
       setBusy(false);
     }
   }
-  return /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "dshBrowserCtlCard", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "dshBrowserCtlCardHead", "data-open": "true", style: { cursor: "default" }, children: [
+  return /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "dshBrowserCtlCard", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "dshBrowserCtlCardHead", "data-open": "true", style: { cursor: "default" }, children: [
       Svg.lock,
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { children: t("cnTitle") }),
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("span", { style: {
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { children: t("cnTitle") }),
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { style: {
         fontWeight: 500,
         fontSize: 12,
         color: "var(--dsw-alias-label-tertiary,#8b8f98)"
       }, children: loaded && effName ? t("cnCurrent").replace("{n}", effName) : t("sdLoading") })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "dshBrowserCtlCardBody", "data-open": "true", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsxs)("div", { className: "dshBrowserCtlActions", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "dshBrowserCtlCardBody", "data-open": "true", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "dshBrowserCtlActions", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(
           "input",
           {
             value: name,
@@ -6304,32 +6591,32 @@ function ComputerNameCard({ t, disabled }) {
             }
           }
         ),
-        /* @__PURE__ */ (0, import_jsx_runtime10.jsx)(Button, { variant: "primary", size: "sm", disabled: disabled || busy, onClick: save, children: busy ? t("cnSaving") : saved ? t("cnSaved") : t("cnSave") })
+        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Button, { variant: "primary", size: "sm", disabled: disabled || busy, onClick: save, children: busy ? t("cnSaving") : saved ? t("cnSaved") : t("cnSave") })
       ] }),
-      err && /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-state-error-primary,#e5655c)" }, children: err }),
-      /* @__PURE__ */ (0, import_jsx_runtime10.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("cnHint") })
+      err && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-state-error-primary,#e5655c)" }, children: err }),
+      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("cnHint") })
     ] })
   ] });
 }
 
 // src/client/cards/sig-enforce.jsx
-var import_react11 = require("react");
-var import_jsx_runtime11 = require("react/jsx-runtime");
+var import_react12 = require("react");
+var import_jsx_runtime12 = require("react/jsx-runtime");
 function SigEnforceCard({ t, reloadToken }) {
-  const [data, setData] = (0, import_react11.useState)(null);
-  const [busy, setBusy] = (0, import_react11.useState)(false);
-  const [confirming, setConfirming] = (0, import_react11.useState)(false);
-  const [err, setErr] = (0, import_react11.useState)("");
-  const [devsOpen, setDevsOpen] = (0, import_react11.useState)(false);
-  const [acting, setActing] = (0, import_react11.useState)("");
-  const [msg, setMsg] = useToast();
-  const [dedupeConfirm, setDedupeConfirm] = (0, import_react11.useState)(false);
-  const [health, setHealth] = (0, import_react11.useState)(null);
-  const [allConfirm, setAllConfirm] = (0, import_react11.useState)(false);
+  const [data, setData] = (0, import_react12.useState)(null);
+  const [busy, setBusy] = (0, import_react12.useState)(false);
+  const [confirming, setConfirming] = (0, import_react12.useState)(false);
+  const [err, setErr] = (0, import_react12.useState)("");
+  const [devsOpen, setDevsOpen] = (0, import_react12.useState)(false);
+  const [acting, setActing] = (0, import_react12.useState)("");
+  const [msg2, setMsg] = useToast();
+  const [dedupeConfirm, setDedupeConfirm] = (0, import_react12.useState)(false);
+  const [health, setHealth] = (0, import_react12.useState)(null);
+  const [allConfirm, setAllConfirm] = (0, import_react12.useState)(false);
   const [allMsg, setAllMsg] = useToast();
-  const [advOpen, setAdvOpen] = (0, import_react11.useState)(false);
-  const [forceOpen, setForceOpen] = (0, import_react11.useState)(false);
-  (0, import_react11.useEffect)(() => {
+  const [advOpen, setAdvOpen] = (0, import_react12.useState)(false);
+  const [forceOpen, setForceOpen] = (0, import_react12.useState)(false);
+  (0, import_react12.useEffect)(() => {
     let alive = true;
     fetch(API_P + "/browserctl/api/sig", { cache: "no-store" }).then((r) => r.json().catch(() => ({}))).then((j) => {
       if (alive && j && j.ok) setData(j);
@@ -6380,11 +6667,11 @@ function SigEnforceCard({ t, reloadToken }) {
       setHealth({ ok: false });
     }
   }
-  const [restarting, setRestarting] = (0, import_react11.useState)(false);
-  (0, import_react11.useEffect)(() => {
+  const [restarting, setRestarting] = (0, import_react12.useState)(false);
+  (0, import_react12.useEffect)(() => {
     loadHealth();
   }, [reloadToken]);
-  (0, import_react11.useEffect)(() => {
+  (0, import_react12.useEffect)(() => {
     const timer = setInterval(() => {
       refetch();
       loadHealth();
@@ -6401,9 +6688,9 @@ function SigEnforceCard({ t, reloadToken }) {
       document.removeEventListener("visibilitychange", onVis);
     };
   }, []);
-  const restartTimerRef = (0, import_react11.useRef)(null);
-  const mountedRef = (0, import_react11.useRef)(true);
-  (0, import_react11.useEffect)(() => () => {
+  const restartTimerRef = (0, import_react12.useRef)(null);
+  const mountedRef = (0, import_react12.useRef)(true);
+  (0, import_react12.useEffect)(() => () => {
     mountedRef.current = false;
     if (restartTimerRef.current) clearInterval(restartTimerRef.current);
   }, []);
@@ -6539,24 +6826,24 @@ function SigEnforceCard({ t, reloadToken }) {
   }
   const enforce = !!(data && data.enforce);
   const rd = health && health.sig_readiness || null;
-  return /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "dshBrowserCtlCard", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "dshBrowserCtlCardHead", "data-open": "true", style: { cursor: "default" }, children: [
+  return /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { className: "dshBrowserCtlCard", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { className: "dshBrowserCtlCardHead", "data-open": "true", style: { cursor: "default" }, children: [
       Svg.shield,
-      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { children: t("sigTitle") }),
-      /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { style: {
+      /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { children: t("sigTitle") }),
+      /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { style: {
         fontWeight: 500,
         fontSize: 12,
         color: data ? enforce ? "var(--dsw-alias-state-success-primary,#34b371)" : "var(--dsw-alias-label-tertiary,#8b8f98)" : "inherit"
       }, children: data ? enforce ? t("sigOn") : t("sigOff") : t("sigLoading") })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "dshBrowserCtlCardBody dshBrowserCtlCardBodyTall", "data-open": "true", children: [
-      data && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("sigCounts").replace("{d}", String(data.devices ?? 0)).replace("{k}", String(data.devices_with_key ?? 0)).replace("{p}", String(data.devices_with_pubkey ?? 0)) }),
-      /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "dshBrowserCtlSwitchRow", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("span", { className: "dshBrowserCtlSwitchLabel", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "dshBrowserCtlSwitchTitle", children: t("sigSwitchLabel") }),
-          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "dshBrowserCtlSwitchHint", children: t("sigSwitchHint") })
+    /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { className: "dshBrowserCtlCardBody dshBrowserCtlCardBodyTall", "data-open": "true", children: [
+      data && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("sigCounts").replace("{d}", String(data.devices ?? 0)).replace("{k}", String(data.devices_with_key ?? 0)).replace("{p}", String(data.devices_with_pubkey ?? 0)) }),
+      /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { className: "dshBrowserCtlSwitchRow", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("span", { className: "dshBrowserCtlSwitchLabel", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "dshBrowserCtlSwitchTitle", children: t("sigSwitchLabel") }),
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "dshBrowserCtlSwitchHint", children: t("sigSwitchHint") })
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(
+        /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(
           "button",
           {
             type: "button",
@@ -6569,47 +6856,47 @@ function SigEnforceCard({ t, reloadToken }) {
             disabled: busy || !data,
             onClick: () => toggle(!enforce),
             children: [
-              /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "dshBrowserCtlSwitchKnob", "aria-hidden": "true" }),
-              busy && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "dshBrowserCtlSwitchBusy", "aria-hidden": "true" })
+              /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "dshBrowserCtlSwitchKnob", "aria-hidden": "true" }),
+              busy && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "dshBrowserCtlSwitchBusy", "aria-hidden": "true" })
             ]
           }
         )
       ] }),
-      rd && !rd.ready && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-state-warning-primary,#c78d33)" }, children: t("sigRdLock").replace("{w}", String(rd.recent_with_key)).replace("{t}", String(rd.recent_total)).replace("{n}", String(rd.remaining)) }),
-      /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "dshBrowserCtlDevInfo", style: { flex: 1, minWidth: 0 }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "dshBrowserCtlDevTop", children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { style: { fontSize: 12, fontWeight: 500, color: "var(--dsw-alias-label-primary,inherit)" }, children: t("sigRdTitle") }) }),
-          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { className: "dshBrowserCtlDevIp", children: rd && rd.ready ? t("sigRdReady") : t("sigRdNotReady") })
+      rd && !rd.ready && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-state-warning-primary,#c78d33)" }, children: t("sigRdLock").replace("{w}", String(rd.recent_with_key)).replace("{t}", String(rd.recent_total)).replace("{n}", String(rd.remaining)) }),
+      /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { className: "dshBrowserCtlDevInfo", style: { flex: 1, minWidth: 0 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { className: "dshBrowserCtlDevTop", children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { style: { fontSize: 12, fontWeight: 500, color: "var(--dsw-alias-label-primary,inherit)" }, children: t("sigRdTitle") }) }),
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { className: "dshBrowserCtlDevIp", children: rd && rd.ready ? t("sigRdReady") : t("sigRdNotReady") })
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "dshBrowserCtlKindTag", "data-kind": data && (enforce || rd && rd.ready) ? "app" : "web", style: { margin: 0 }, children: data ? enforce ? t("sigOn") : rd && rd.ready ? t("sigRdCanOn") : t("sigOff") : t("sigLoading") })
+        /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "dshBrowserCtlKindTag", "data-kind": data && (enforce || rd && rd.ready) ? "app" : "web", style: { margin: 0 }, children: data ? enforce ? t("sigOn") : rd && rd.ready ? t("sigRdCanOn") : t("sigOff") : t("sigLoading") })
       ] }),
-      confirming && /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "dshBrowserCtlActions", role: "alertdialog", "aria-label": t("sigYes"), children: [
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-state-warning-primary,#c78d33)" }, children: t("sigConfirm") }),
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Button, { variant: "primary", size: "sm", disabled: busy, onClick: () => toggle(true), children: t("sigYes") }),
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Button, { variant: "secondary", size: "sm", disabled: busy, onClick: () => setConfirming(false), children: t("sigCancel") })
+      confirming && /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { className: "dshBrowserCtlActions", role: "alertdialog", "aria-label": t("sigYes"), children: [
+        /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-state-warning-primary,#c78d33)" }, children: t("sigConfirm") }),
+        /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Button, { variant: "primary", size: "sm", disabled: busy, onClick: () => toggle(true), children: t("sigYes") }),
+        /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Button, { variant: "secondary", size: "sm", disabled: busy, onClick: () => setConfirming(false), children: t("sigCancel") })
       ] }),
-      data && Array.isArray(data.device_list) && data.device_list.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { style: { marginTop: 4 }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("button", { type: "button", className: "dshBrowserCtlCardHead dshBrowserCtlFoldBtn", "data-open": devsOpen ? "true" : "false", onClick: () => setDevsOpen((o) => !o), children: [
-          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { "aria-hidden": "true", style: { display: "inline-flex", flex: "none", color: "var(--dsw-alias-label-tertiary,#8b8f98)", transform: devsOpen ? "rotate(90deg)" : "none", transition: "transform .15s ease" }, children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("svg", { width: "12", height: "12", viewBox: "0 0 12 12", fill: "none", children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("path", { d: "M4 2.5 7.5 6 4 9.5", stroke: "currentColor", strokeWidth: "1.4", strokeLinecap: "round", strokeLinejoin: "round" }) }) }),
-          /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("span", { style: { fontSize: 13, fontWeight: 500 }, children: [
+      data && Array.isArray(data.device_list) && data.device_list.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { marginTop: 4 }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("button", { type: "button", className: "dshBrowserCtlCardHead dshBrowserCtlFoldBtn", "data-open": devsOpen ? "true" : "false", onClick: () => setDevsOpen((o) => !o), children: [
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { "aria-hidden": "true", style: { display: "inline-flex", flex: "none", color: "var(--dsw-alias-label-tertiary,#8b8f98)", transform: devsOpen ? "rotate(90deg)" : "none", transition: "transform .15s ease" }, children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("svg", { width: "12", height: "12", viewBox: "0 0 12 12", fill: "none", children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("path", { d: "M4 2.5 7.5 6 4 9.5", stroke: "currentColor", strokeWidth: "1.4", strokeLinecap: "round", strokeLinejoin: "round" }) }) }),
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("span", { style: { fontSize: 13, fontWeight: 500 }, children: [
             t("sigDevs"),
             " (",
             data.device_list.length,
             ")"
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "dshBrowserCtlCardStat", style: { fontWeight: 400, color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("sigDevsHint") })
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "dshBrowserCtlCardStat", style: { fontWeight: 400, color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("sigDevsHint") })
         ] }),
-        devsOpen && /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "dshBrowserCtlSigDevs", children: [
-          dedupePlan.mergedDevs.map((d) => /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, padding: "6px 8px", border: "1px solid var(--dsw-alias-separator,#2a2c33)", borderRadius: 8 }, children: [
-            /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { style: { flex: 1, minWidth: 0 }, children: [
-              /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6, minWidth: 0 }, children: [
-                /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("span", { style: { fontSize: 12, color: "var(--dsw-alias-label-primary,#e7e9ee)", flex: "0 1 auto", minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }, children: [
+        devsOpen && /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { className: "dshBrowserCtlSigDevs", children: [
+          dedupePlan.mergedDevs.map((d) => /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, padding: "6px 8px", border: "1px solid var(--dsw-alias-separator,#2a2c33)", borderRadius: 8 }, children: [
+            /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { flex: 1, minWidth: 0 }, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6, minWidth: 0 }, children: [
+                /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("span", { style: { fontSize: 12, color: "var(--dsw-alias-label-primary,#e7e9ee)", flex: "0 1 auto", minWidth: 0, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }, children: [
                   d.name || d.dev || t("sigUnnamed"),
                   d.online ? " " + t("sigOnlineTag") : ""
                 ] }),
-                (d._dupN || 1) > 1 && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "dshBrowserCtlDupBadge", children: t("dupBadge").replace("{n}", String(d._dupN)) })
+                (d._dupN || 1) > 1 && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "dshBrowserCtlDupBadge", children: t("dupBadge").replace("{n}", String(d._dupN)) })
               ] }),
-              /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { style: { fontSize: 11, color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: [
+              /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { fontSize: 11, color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: [
                 d.kind || "?",
                 " \xB7 ",
                 d.ip || "?",
@@ -6617,26 +6904,26 @@ function SigEnforceCard({ t, reloadToken }) {
                 d.last_seen ? new Date(d.last_seen * 1e3).toLocaleString() : "\u2014"
               ] })
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { style: { fontSize: 10, padding: "1px 6px", borderRadius: 999, flexShrink: 0, background: d.has_pubkey ? "rgba(52,179,113,.16)" : d.has_key ? "rgba(61,126,255,.14)" : "rgba(229,101,92,.14)", color: d.has_pubkey ? "#34b371" : d.has_key ? "#3d7eff" : "#e5655c" }, children: d.has_pubkey ? t("sigHasPub") : d.has_key ? t("sigHasKeyB") : t("sigRevokedBadge") }),
-            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Button, { variant: "ghost", size: "sm", className: "dshBrowserCtlBtnDangerSoft", disabled: !!acting, onClick: () => revoke(d.dev), children: acting === d.dev ? t("sigRevoking") : t("sigRevoke") })
+            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { style: { fontSize: 10, padding: "1px 6px", borderRadius: 999, flexShrink: 0, background: d.has_pubkey ? "rgba(52,179,113,.16)" : d.has_key ? "rgba(61,126,255,.14)" : "rgba(229,101,92,.14)", color: d.has_pubkey ? "#34b371" : d.has_key ? "#3d7eff" : "#e5655c" }, children: d.has_pubkey ? t("sigHasPub") : d.has_key ? t("sigHasKeyB") : t("sigRevokedBadge") }),
+            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Button, { variant: "ghost", size: "sm", className: "dshBrowserCtlBtnDangerSoft", disabled: !!acting, onClick: () => revoke(d.dev), children: acting === d.dev ? t("sigRevoking") : t("sigRevoke") })
           ] }, d.dev)),
-          dedupePlan.purgeDevs.length > 0 && (dedupeConfirm ? /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "dshBrowserCtlActions", role: "alertdialog", "aria-label": t("sigDedupeYes"), children: [
-            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-state-warning-primary,#c78d33)" }, children: t("sigDedupeHint").replace("{n}", String(dedupePlan.purgeDevs.length)) }),
-            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Button, { variant: "primary", size: "sm", disabled: !!acting, onClick: dedupe, children: t("sigDedupeYes") }),
-            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Button, { variant: "secondary", size: "sm", disabled: !!acting, onClick: () => setDedupeConfirm(false), children: t("sigCancel") })
-          ] }) : /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { style: { display: "flex", justifyContent: "center", paddingTop: 2 }, children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Button, { variant: "secondary", size: "sm", disabled: !!acting, onClick: () => setDedupeConfirm(true), children: t("sigDedupe").replace("{n}", String(dedupePlan.purgeDevs.length)) }) })),
-          msg && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("p", { style: { margin: 0, fontSize: 12, textAlign: "center", color: "var(--dsw-alias-state-success-primary,#34b371)" }, children: msg })
+          dedupePlan.purgeDevs.length > 0 && (dedupeConfirm ? /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { className: "dshBrowserCtlActions", role: "alertdialog", "aria-label": t("sigDedupeYes"), children: [
+            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-state-warning-primary,#c78d33)" }, children: t("sigDedupeHint").replace("{n}", String(dedupePlan.purgeDevs.length)) }),
+            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Button, { variant: "primary", size: "sm", disabled: !!acting, onClick: dedupe, children: t("sigDedupeYes") }),
+            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Button, { variant: "secondary", size: "sm", disabled: !!acting, onClick: () => setDedupeConfirm(false), children: t("sigCancel") })
+          ] }) : /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { style: { display: "flex", justifyContent: "center", paddingTop: 2 }, children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Button, { variant: "secondary", size: "sm", disabled: !!acting, onClick: () => setDedupeConfirm(true), children: t("sigDedupe").replace("{n}", String(dedupePlan.purgeDevs.length)) }) })),
+          msg2 && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("p", { style: { margin: 0, fontSize: 12, textAlign: "center", color: "var(--dsw-alias-state-success-primary,#34b371)" }, children: msg2 })
         ] })
       ] }),
-      err && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-state-error-primary,#e5655c)" }, children: err }),
-      err && forceOpen && /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "dshBrowserCtlActions", role: "alertdialog", "aria-label": t("sigForceYes"), children: [
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Button, { variant: "primary", size: "sm", disabled: busy, onClick: () => toggle(true, true), children: t("sigForceYes") }),
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Button, { variant: "secondary", size: "sm", disabled: busy, onClick: () => {
+      err && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-state-error-primary,#e5655c)" }, children: err }),
+      err && forceOpen && /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { className: "dshBrowserCtlActions", role: "alertdialog", "aria-label": t("sigForceYes"), children: [
+        /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Button, { variant: "primary", size: "sm", disabled: busy, onClick: () => toggle(true, true), children: t("sigForceYes") }),
+        /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Button, { variant: "secondary", size: "sm", disabled: busy, onClick: () => {
           setErr("");
           setForceOpen(false);
         }, children: t("sigCancel") })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(
+      /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(
         "button",
         {
           type: "button",
@@ -6645,42 +6932,42 @@ function SigEnforceCard({ t, reloadToken }) {
           onClick: () => setAdvOpen((o) => !o),
           style: { marginTop: 4 },
           children: [
-            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { "aria-hidden": "true", style: { display: "inline-flex", flex: "none", color: "var(--dsw-alias-label-tertiary,#8b8f98)", transform: advOpen ? "rotate(90deg)" : "none", transition: "transform .15s ease" }, children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("svg", { width: "12", height: "12", viewBox: "0 0 12 12", fill: "none", children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("path", { d: "M4 2.5 7.5 6 4 9.5", stroke: "currentColor", strokeWidth: "1.4", strokeLinecap: "round", strokeLinejoin: "round" }) }) }),
-            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { style: { fontSize: 13, fontWeight: 500 }, children: t("sigAdvanced") }),
-            /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { className: "dshBrowserCtlCardStat", style: { fontWeight: 400, color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("sigAdvancedHint") })
+            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { "aria-hidden": "true", style: { display: "inline-flex", flex: "none", color: "var(--dsw-alias-label-tertiary,#8b8f98)", transform: advOpen ? "rotate(90deg)" : "none", transition: "transform .15s ease" }, children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("svg", { width: "12", height: "12", viewBox: "0 0 12 12", fill: "none", children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("path", { d: "M4 2.5 7.5 6 4 9.5", stroke: "currentColor", strokeWidth: "1.4", strokeLinecap: "round", strokeLinejoin: "round" }) }) }),
+            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { style: { fontSize: 13, fontWeight: 500 }, children: t("sigAdvanced") }),
+            /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { className: "dshBrowserCtlCardStat", style: { fontWeight: 400, color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("sigAdvancedHint") })
           ]
         }
       ),
-      advOpen && /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)(import_jsx_runtime11.Fragment, { children: [
-        health && /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { "aria-hidden": "true", style: { width: 7, height: 7, borderRadius: 999, flexShrink: 0, background: health.ok ? "#34b371" : "#e5655c" } }),
-          health.ok ? /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { children: t("sigHealthOk").replace("{e}", health.enforce ? t("sigHealthOn") : t("sigHealthOff")).replace("{n}", String(health.devices_with_pubkey)).replace("{s}", String(health.sessions)) }) : /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { style: { color: "#e5655c" }, children: t("sigHealthBad") }),
-          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("span", { style: { flex: 1 } }),
-          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("button", { type: "button", className: "dshBrowserCtlMiniBtn", onClick: loadHealth, children: t("pushRefresh") }),
-          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("button", { type: "button", className: "dshBrowserCtlMiniBtn dshBrowserCtlMiniBtnDanger", onClick: restartGate, children: restarting ? t("sigRestarting") : t("sigRestart") })
+      advOpen && /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)(import_jsx_runtime12.Fragment, { children: [
+        health && /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 6, fontSize: 12, color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { "aria-hidden": "true", style: { width: 7, height: 7, borderRadius: 999, flexShrink: 0, background: health.ok ? "#34b371" : "#e5655c" } }),
+          health.ok ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { children: t("sigHealthOk").replace("{e}", health.enforce ? t("sigHealthOn") : t("sigHealthOff")).replace("{n}", String(health.devices_with_pubkey)).replace("{s}", String(health.sessions)) }) : /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { style: { color: "#e5655c" }, children: t("sigHealthBad") }),
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { style: { flex: 1 } }),
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("button", { type: "button", className: "dshBrowserCtlMiniBtn", onClick: loadHealth, children: t("pushRefresh") }),
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("button", { type: "button", className: "dshBrowserCtlMiniBtn dshBrowserCtlMiniBtnDanger", onClick: restartGate, children: restarting ? t("sigRestarting") : t("sigRestart") })
         ] }),
-        allConfirm ? /* @__PURE__ */ (0, import_jsx_runtime11.jsxs)("div", { className: "dshBrowserCtlActions", role: "alertdialog", "aria-label": t("sigRevokeAll"), children: [
-          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-state-error-primary,#e5655c)" }, children: t("sigRevokeAllText") }),
-          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Button, { variant: "primary", size: "sm", disabled: !!acting, onClick: revokeAll, children: acting === "all" ? t("sigClearing") : t("sigRevokeAllDo") }),
-          /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Button, { variant: "secondary", size: "sm", disabled: !!acting, onClick: () => setAllConfirm(false), children: t("sigCancel") })
-        ] }) : /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("div", { style: { display: "flex", justifyContent: "flex-end" }, children: /* @__PURE__ */ (0, import_jsx_runtime11.jsx)(Button, { variant: "ghost", size: "sm", className: "dshBrowserCtlBtnDangerSoft", disabled: !!acting, onClick: () => {
+        allConfirm ? /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { className: "dshBrowserCtlActions", role: "alertdialog", "aria-label": t("sigRevokeAll"), children: [
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-state-error-primary,#e5655c)" }, children: t("sigRevokeAllText") }),
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Button, { variant: "primary", size: "sm", disabled: !!acting, onClick: revokeAll, children: acting === "all" ? t("sigClearing") : t("sigRevokeAllDo") }),
+          /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Button, { variant: "secondary", size: "sm", disabled: !!acting, onClick: () => setAllConfirm(false), children: t("sigCancel") })
+        ] }) : /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { style: { display: "flex", justifyContent: "flex-end" }, children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Button, { variant: "ghost", size: "sm", className: "dshBrowserCtlBtnDangerSoft", disabled: !!acting, onClick: () => {
           setAllConfirm(true);
           setAllMsg("");
         }, children: t("sigRevokeAll") }) }),
-        allMsg && /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-label-secondary,#c9ccd4)" }, children: allMsg }),
-        /* @__PURE__ */ (0, import_jsx_runtime11.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("sigHint") })
+        allMsg && /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-label-secondary,#c9ccd4)" }, children: allMsg }),
+        /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("sigHint") })
       ] })
     ] })
   ] });
 }
 
 // src/client/cards/sysinfo.jsx
-var import_react12 = require("react");
-var import_jsx_runtime12 = require("react/jsx-runtime");
+var import_react13 = require("react");
+var import_jsx_runtime13 = require("react/jsx-runtime");
 function SysinfoCard({ t }) {
-  const [d, setD] = (0, import_react12.useState)(null);
-  const [busy, setBusy] = (0, import_react12.useState)(false);
-  (0, import_react12.useEffect)(() => {
+  const [d, setD] = (0, import_react13.useState)(null);
+  const [busy, setBusy] = (0, import_react13.useState)(false);
+  (0, import_react13.useEffect)(() => {
     let alive = true;
     fetch(API_P + "/browserctl/api/sysinfo", { cache: "no-store" }).then((r) => r.json().catch(() => ({}))).then((j) => {
       if (!alive) return;
@@ -6707,23 +6994,23 @@ function SysinfoCard({ t }) {
     return g >= 10 ? g.toFixed(0) + " GB" : g.toFixed(1) + " GB";
   }
   function bar(label, pct, txt) {
-    return /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { style: { flex: "0 0 40px", fontSize: 12, fontWeight: 600, color: "var(--dsw-alias-label-secondary,#6b7078)" }, children: label }),
-      /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { style: { flex: "1 1 auto", minWidth: 40, height: 6, borderRadius: 3, background: "var(--dsw-alias-fill-tertiary,rgba(127,127,127,.2))", overflow: "hidden", display: "block" }, children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { style: { display: "block", height: "100%", width: pct + "%", borderRadius: 3, background: "var(--dsw-alias-brand-primary,#5b8cff)" } }) }),
-      /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { style: { flex: "0 0 auto", fontSize: 11.5, color: "var(--dsw-alias-label-tertiary,#8b8f98)", whiteSpace: "nowrap" }, children: txt })
+    return /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { style: { flex: "0 0 40px", fontSize: 12, fontWeight: 600, color: "var(--dsw-alias-label-secondary,#6b7078)" }, children: label }),
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { style: { flex: "1 1 auto", minWidth: 40, height: 6, borderRadius: 3, background: "var(--dsw-alias-fill-tertiary,rgba(127,127,127,.2))", overflow: "hidden", display: "block" }, children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { style: { display: "block", height: "100%", width: pct + "%", borderRadius: 3, background: "var(--dsw-alias-brand-primary,#5b8cff)" } }) }),
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { style: { flex: "0 0 auto", fontSize: 11.5, color: "var(--dsw-alias-label-tertiary,#8b8f98)", whiteSpace: "nowrap" }, children: txt })
     ] });
   }
   const ok = !!(d && d.ok);
   const memPct = ok && Number(d.memTotal) > 0 ? Math.max(0, Math.min(100, Math.round((1 - Number(d.memFree) / Number(d.memTotal)) * 100))) : 0;
   const disks = ok && Array.isArray(d.disks) ? d.disks : [];
-  return /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { className: "dshBrowserCtlCard", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { className: "dshBrowserCtlCardHead", "data-open": "true", style: { cursor: "default" }, children: [
+  return /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "dshBrowserCtlCard", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "dshBrowserCtlCardHead", "data-open": "true", style: { cursor: "default" }, children: [
       Svg.desk,
-      /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { children: t("sysTitle") }),
-      /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("span", { style: { fontWeight: 500, fontSize: 12, color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: ok ? (Number(d.cpu) || 0) + "% CPU" : t("sysFail") })
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { children: t("sysTitle") }),
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { style: { fontWeight: 500, fontSize: 12, color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: ok ? (Number(d.cpu) || 0) + "% CPU" : t("sysFail") })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { className: "dshBrowserCtlCardBody", "data-open": "true", children: [
-      !ok ? /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-state-error-primary,#e5655c)" }, children: d && d.error || t("sysFail") }) : /* @__PURE__ */ (0, import_jsx_runtime12.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 7 }, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "dshBrowserCtlCardBody", "data-open": "true", children: [
+      !ok ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-state-error-primary,#e5655c)" }, children: d && d.error || t("sysFail") }) : /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { style: { display: "flex", flexDirection: "column", gap: 7 }, children: [
         bar("CPU", Math.max(0, Math.min(100, Number(d.cpu) || 0)), (Number(d.cpu) || 0) + "%"),
         bar(t("sysMem"), memPct, memPct + "% \xB7 " + t("sysFree") + " " + fmtGB(Number(d.memFree) * 1024)),
         disks.slice(0, 4).map((dk) => {
@@ -6731,18 +7018,18 @@ function SysinfoCard({ t }) {
           const free = Number(dk && dk.free) || 0;
           if (total <= 0) return null;
           const p = Math.max(0, Math.min(100, Math.round((1 - free / total) * 100)));
-          return /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { children: bar(String(dk.drive || "?"), p, t("sysFree") + " " + fmtGB(free)) }, dk.drive);
+          return /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { children: bar(String(dk.drive || "?"), p, t("sysFree") + " " + fmtGB(free)) }, dk.drive);
         })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("div", { className: "dshBrowserCtlActions", children: /* @__PURE__ */ (0, import_jsx_runtime12.jsx)(Button, { variant: "secondary", size: "sm", disabled: busy, onClick: load, children: busy ? t("pushRefreshing") : t("pushRefresh") }) }),
-      /* @__PURE__ */ (0, import_jsx_runtime12.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("sysHint") })
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "dshBrowserCtlActions", children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Button, { variant: "secondary", size: "sm", disabled: busy, onClick: load, children: busy ? t("pushRefreshing") : t("pushRefresh") }) }),
+      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("p", { style: { margin: 0, fontSize: 12, lineHeight: "17px", color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("sysHint") })
     ] })
   ] });
 }
 
 // src/client/cards/push.jsx
-var import_react13 = require("react");
-var import_jsx_runtime13 = require("react/jsx-runtime");
+var import_react14 = require("react");
+var import_jsx_runtime14 = require("react/jsx-runtime");
 function PushGroupedList({ t, items }) {
   const merged = [];
   for (const it of items) {
@@ -6755,49 +7042,49 @@ function PushGroupedList({ t, items }) {
   }
   const groups = { official: [], security: [] };
   for (const it of merged) groups[pushCatOf(it)].push(it);
-  const groupHead = (key) => /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "dshBrowserCtlPushGroupHead", children: t(key === "official" ? "pushGroupOfficial" : "pushGroupSecurity") }, "g-" + key);
+  const groupHead = (key) => /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "dshBrowserCtlPushGroupHead", children: t(key === "official" ? "pushGroupOfficial" : "pushGroupSecurity") }, "g-" + key);
   const rows = [];
   if (groups.official.length) {
     rows.push(groupHead("official"));
-    rows.push(...groups.official.map((it) => /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(PushRow, { t, it }, "o" + (it.id || it.t))));
+    rows.push(...groups.official.map((it) => /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(PushRow, { t, it }, "o" + (it.id || it.t))));
   }
   if (groups.security.length) {
     rows.push(groupHead("security"));
-    rows.push(...groups.security.map((it) => /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(PushRow, { t, it }, "s" + (it.id || it.t))));
+    rows.push(...groups.security.map((it) => /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(PushRow, { t, it }, "s" + (it.id || it.t))));
   }
-  return /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "dshBrowserCtlPushList", children: rows });
+  return /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "dshBrowserCtlPushList", children: rows });
 }
 function PushRow({ t, it }) {
-  return /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "dshBrowserCtlPushRow", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { className: "dshBrowserCtlPushAside", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "dshBrowserCtlPushType", children: pushKindLabel(t, it.kind) }),
-      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "dshBrowserCtlPushTime", children: fmtAbsolute(it.t, "date") })
+  return /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "dshBrowserCtlPushRow", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("span", { className: "dshBrowserCtlPushAside", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { className: "dshBrowserCtlPushType", children: pushKindLabel(t, it.kind) }),
+      /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { className: "dshBrowserCtlPushTime", children: fmtAbsolute(it.t, "date") })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { className: "dshBrowserCtlPushMain", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { style: { display: "flex", alignItems: "center", gap: 6, minWidth: 0 }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "dshBrowserCtlPushTitle", title: it.title || "", style: { minWidth: 0 }, children: it.title || "" }),
-        (it._dupN || 1) > 1 ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "dshBrowserCtlDupBadge", children: t("dupBadge").replace("{n}", String(it._dupN)) }) : null
+    /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("span", { className: "dshBrowserCtlPushMain", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("span", { style: { display: "flex", alignItems: "center", gap: 6, minWidth: 0 }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { className: "dshBrowserCtlPushTitle", title: it.title || "", style: { minWidth: 0 }, children: it.title || "" }),
+        (it._dupN || 1) > 1 ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { className: "dshBrowserCtlDupBadge", children: t("dupBadge").replace("{n}", String(it._dupN)) }) : null
       ] }),
-      it.body ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "dshBrowserCtlPushBody", title: it.body, children: it.body }) : null
+      it.body ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { className: "dshBrowserCtlPushBody", title: it.body, children: it.body }) : null
     ] })
   ] });
 }
 function PushCard({ t, reloadToken }) {
-  const [cfg, setCfg] = (0, import_react13.useState)(null);
-  const [cfgErr, setCfgErr] = (0, import_react13.useState)("");
-  const [busy, setBusy] = (0, import_react13.useState)("");
-  const [testState, setTestState] = (0, import_react13.useState)("idle");
-  const [msgTitle, setMsgTitle] = (0, import_react13.useState)("");
-  const [msgBody, setMsgBody] = (0, import_react13.useState)("");
-  const [msgState, setMsgState] = (0, import_react13.useState)("idle");
+  const [cfg, setCfg] = (0, import_react14.useState)(null);
+  const [cfgErr, setCfgErr] = (0, import_react14.useState)("");
+  const [busy, setBusy] = (0, import_react14.useState)("");
+  const [testState, setTestState] = (0, import_react14.useState)("idle");
+  const [msgTitle, setMsgTitle] = (0, import_react14.useState)("");
+  const [msgBody, setMsgBody] = (0, import_react14.useState)("");
+  const [msgState, setMsgState] = (0, import_react14.useState)("idle");
   const [toast, setToast] = useToast();
-  const [items, setItems] = (0, import_react13.useState)(null);
-  const [polling, setPolling] = (0, import_react13.useState)(false);
-  const [open, setOpen] = (0, import_react13.useState)(true);
-  const [manualOpen, setManualOpen] = (0, import_react13.useState)(false);
+  const [items, setItems] = (0, import_react14.useState)(null);
+  const [polling, setPolling] = (0, import_react14.useState)(false);
+  const [open, setOpen] = (0, import_react14.useState)(true);
+  const [manualOpen, setManualOpen] = (0, import_react14.useState)(false);
   const enabled = !!(cfg && cfg.enabled);
   const system = !!(cfg && cfg.system);
-  (0, import_react13.useEffect)(() => {
+  (0, import_react14.useEffect)(() => {
     let alive = true;
     fetch(API_P + "/browserctl-gate/push-config", { cache: "no-store" }).then((r) => r.text().then((tx) => {
       try {
@@ -6899,26 +7186,26 @@ function PushCard({ t, reloadToken }) {
       setPolling(false);
     }
   }
-  (0, import_react13.useEffect)(() => {
+  (0, import_react14.useEffect)(() => {
     loadPoll();
   }, [reloadToken]);
   const list = items || [];
   const switchDisabled = !!busy || !cfg;
-  return /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "dshBrowserCtlCard", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("button", { type: "button", className: "dshBrowserCtlCardHead", "data-open": open ? "true" : "false", onClick: () => setOpen((o) => !o), children: [
+  return /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "dshBrowserCtlCard", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("button", { type: "button", className: "dshBrowserCtlCardHead", "data-open": open ? "true" : "false", onClick: () => setOpen((o) => !o), children: [
       Svg.bell,
-      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { children: t("pushTitle") }),
-      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "dshBrowserCtlCardStat", "data-tone": enabled ? "ok" : "muted", children: cfg ? enabled ? t("pushOn") : t("pushOff") : "\u2026" }),
-      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "dshBrowserCtlCardArrow", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("svg", { width: "12", height: "12", viewBox: "0 0 12 12", fill: "none", children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("path", { d: "M4 2.5 7.5 6 4 9.5", stroke: "currentColor", strokeWidth: "1.4", strokeLinecap: "round", strokeLinejoin: "round" }) }) })
+      /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { children: t("pushTitle") }),
+      /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { className: "dshBrowserCtlCardStat", "data-tone": enabled ? "ok" : "muted", children: cfg ? enabled ? t("pushOn") : t("pushOff") : "\u2026" }),
+      /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { className: "dshBrowserCtlCardArrow", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("svg", { width: "12", height: "12", viewBox: "0 0 12 12", fill: "none", children: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("path", { d: "M4 2.5 7.5 6 4 9.5", stroke: "currentColor", strokeWidth: "1.4", strokeLinecap: "round", strokeLinejoin: "round" }) }) })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "dshBrowserCtlCardBody dshBrowserCtlCardBodyTall", "data-open": open, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("p", { className: "dshBrowserCtlCardDesc", children: t("pushDesc") }),
-      /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "dshBrowserCtlSwitchRow", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { className: "dshBrowserCtlSwitchLabel", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "dshBrowserCtlSwitchTitle", children: t("pushEnabledLabel") }),
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "dshBrowserCtlSwitchHint", children: t("pushEnabledHint") })
+    /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "dshBrowserCtlCardBody dshBrowserCtlCardBodyTall", "data-open": open, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("p", { className: "dshBrowserCtlCardDesc", children: t("pushDesc") }),
+      /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "dshBrowserCtlSwitchRow", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("span", { className: "dshBrowserCtlSwitchLabel", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { className: "dshBrowserCtlSwitchTitle", children: t("pushEnabledLabel") }),
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { className: "dshBrowserCtlSwitchHint", children: t("pushEnabledHint") })
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(
           "button",
           {
             type: "button",
@@ -6931,18 +7218,18 @@ function PushCard({ t, reloadToken }) {
             disabled: switchDisabled,
             onClick: () => toggle("enabled"),
             children: [
-              /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "dshBrowserCtlSwitchKnob", "aria-hidden": "true" }),
-              busy === "enabled" && /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "dshBrowserCtlSwitchBusy", "aria-hidden": "true" })
+              /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { className: "dshBrowserCtlSwitchKnob", "aria-hidden": "true" }),
+              busy === "enabled" && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { className: "dshBrowserCtlSwitchBusy", "aria-hidden": "true" })
             ]
           }
         )
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "dshBrowserCtlSwitchRow", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { className: "dshBrowserCtlSwitchLabel", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "dshBrowserCtlSwitchTitle", children: t("pushSystemLabel") }),
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "dshBrowserCtlSwitchHint", children: t("pushSystemHint") })
+      /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "dshBrowserCtlSwitchRow", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("span", { className: "dshBrowserCtlSwitchLabel", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { className: "dshBrowserCtlSwitchTitle", children: t("pushSystemLabel") }),
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { className: "dshBrowserCtlSwitchHint", children: t("pushSystemHint") })
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(
           "button",
           {
             type: "button",
@@ -6955,14 +7242,14 @@ function PushCard({ t, reloadToken }) {
             disabled: switchDisabled,
             onClick: () => toggle("system"),
             children: [
-              /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "dshBrowserCtlSwitchKnob", "aria-hidden": "true" }),
-              busy === "system" && /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "dshBrowserCtlSwitchBusy", "aria-hidden": "true" })
+              /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { className: "dshBrowserCtlSwitchKnob", "aria-hidden": "true" }),
+              busy === "system" && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { className: "dshBrowserCtlSwitchBusy", "aria-hidden": "true" })
             ]
           }
         )
       ] }),
-      cfgErr && /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("p", { className: "dshBrowserCtlCardDescErr", children: cfgErr }),
-      /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(
+      cfgErr && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("p", { className: "dshBrowserCtlCardDescErr", children: cfgErr }),
+      /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(
         "button",
         {
           type: "button",
@@ -6970,21 +7257,21 @@ function PushCard({ t, reloadToken }) {
           "data-open": manualOpen ? "true" : "false",
           onClick: () => setManualOpen((o) => !o),
           children: [
-            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "dshBrowserCtlFoldChev", "data-open": manualOpen ? "true" : "false", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("svg", { width: "12", height: "12", viewBox: "0 0 12 12", fill: "none", children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("path", { d: "M4 2.5 7.5 6 4 9.5", stroke: "currentColor", strokeWidth: "1.4", strokeLinecap: "round", strokeLinejoin: "round" }) }) }),
-            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "dshBrowserCtlFoldLabel", children: t("pushManualFold") }),
-            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "dshBrowserCtlCardStat", "data-tone": "muted", children: t("pushComposerHint") })
+            /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { className: "dshBrowserCtlFoldChev", "data-open": manualOpen ? "true" : "false", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("svg", { width: "12", height: "12", viewBox: "0 0 12 12", fill: "none", children: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("path", { d: "M4 2.5 7.5 6 4 9.5", stroke: "currentColor", strokeWidth: "1.4", strokeLinecap: "round", strokeLinejoin: "round" }) }) }),
+            /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { className: "dshBrowserCtlFoldLabel", children: t("pushManualFold") }),
+            /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { className: "dshBrowserCtlCardStat", "data-tone": "muted", children: t("pushComposerHint") })
           ]
         }
       ),
-      manualOpen && /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)(import_jsx_runtime13.Fragment, { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "dshBrowserCtlMsgCard", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "dshBrowserCtlMsgHead", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "dshBrowserCtlMsgCardTitle", children: t("pushComposerTitle") }),
-            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { className: "dshBrowserCtlMsgHint", children: t("pushComposerHint") })
+      manualOpen && /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(import_jsx_runtime14.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "dshBrowserCtlMsgCard", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "dshBrowserCtlMsgHead", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { className: "dshBrowserCtlMsgCardTitle", children: t("pushComposerTitle") }),
+            /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { className: "dshBrowserCtlMsgHint", children: t("pushComposerHint") })
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("label", { className: "dshBrowserCtlCfgField", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { children: t("pushMsgTitleLabel") }),
-            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("label", { className: "dshBrowserCtlCfgField", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { children: t("pushMsgTitleLabel") }),
+            /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
               "input",
               {
                 value: msgTitle,
@@ -6996,9 +7283,9 @@ function PushCard({ t, reloadToken }) {
               }
             )
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("label", { className: "dshBrowserCtlCfgField", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { children: t("pushMsgBodyLabel") }),
-            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("label", { className: "dshBrowserCtlCfgField", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { children: t("pushMsgBodyLabel") }),
+            /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
               "textarea",
               {
                 value: msgBody,
@@ -7010,12 +7297,12 @@ function PushCard({ t, reloadToken }) {
               }
             )
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "dshBrowserCtlMsgFoot", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("span", { className: "dshBrowserCtlMsgCount", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "dshBrowserCtlMsgFoot", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("span", { className: "dshBrowserCtlMsgCount", children: [
               msgBody.length,
               "/500"
             ] }),
-            /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+            /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
               Button,
               {
                 variant: "primary",
@@ -7028,7 +7315,7 @@ function PushCard({ t, reloadToken }) {
             )
           ] })
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "dshBrowserCtlActions", children: /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "dshBrowserCtlActions", children: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
           Button,
           {
             variant: "secondary",
@@ -7040,22 +7327,22 @@ function PushCard({ t, reloadToken }) {
           }
         ) })
       ] }),
-      toast && /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "dshBrowserCtlPairedMsg", "data-ok": toast.ok ? "true" : "false", children: toast.text }),
-      /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "dshBrowserCtlPairedList", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime13.jsxs)("div", { className: "dshBrowserCtlPairedHead", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("span", { children: t("pushRecent") }),
-          /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(Button, { variant: "ghost", size: "sm", disabled: polling, onClick: loadPoll, children: polling ? t("pushRefreshing") : t("pushRefresh") })
+      toast && /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "dshBrowserCtlPairedMsg", "data-ok": toast.ok ? "true" : "false", children: toast.text }),
+      /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "dshBrowserCtlPairedList", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { className: "dshBrowserCtlPairedHead", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { children: t("pushRecent") }),
+          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(Button, { variant: "ghost", size: "sm", disabled: polling, onClick: loadPoll, children: polling ? t("pushRefreshing") : t("pushRefresh") })
         ] }),
-        list.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime13.jsx)("div", { className: "dshBrowserCtlPairedEmpty", children: t("pushEmpty") }) : /* @__PURE__ */ (0, import_jsx_runtime13.jsx)(PushGroupedList, { t, items: list })
+        list.length === 0 ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { className: "dshBrowserCtlPairedEmpty", children: t("pushEmpty") }) : /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(PushGroupedList, { t, items: list })
       ] })
     ] })
   ] });
 }
 
 // src/client/cards/update.jsx
-var import_react14 = require("react");
+var import_react15 = require("react");
 var import_dsh_client_ui_primitives2 = require("@deepseek-ai/dsh-client-ui-primitives");
-var import_jsx_runtime14 = require("react/jsx-runtime");
+var import_jsx_runtime15 = require("react/jsx-runtime");
 var PHASE_KEY = {
   stopping: "updPhaseStop",
   downloading: "updPhaseDownload",
@@ -7065,17 +7352,17 @@ var PHASE_KEY = {
   validating: "updPhaseValidate"
 };
 function UpdateApplyButton({ t, latest, variant, onApplied, className }) {
-  const [state, setState] = (0, import_react14.useState)("idle");
-  const [errMsg, setErrMsg] = (0, import_react14.useState)("");
-  const [prog, setProg] = (0, import_react14.useState)(null);
-  const pollRef = (0, import_react14.useRef)(null);
+  const [state, setState] = (0, import_react15.useState)("idle");
+  const [errMsg, setErrMsg] = (0, import_react15.useState)("");
+  const [prog, setProg] = (0, import_react15.useState)(null);
+  const pollRef = (0, import_react15.useRef)(null);
   const stopPoll = () => {
     if (pollRef.current) {
       clearInterval(pollRef.current);
       pollRef.current = null;
     }
   };
-  (0, import_react14.useEffect)(() => () => stopPoll(), []);
+  (0, import_react15.useEffect)(() => () => stopPoll(), []);
   async function pollTick() {
     try {
       const r = await fetch(API_P + "/browserctl/api/update-apply/status", { cache: "no-store" });
@@ -7084,7 +7371,7 @@ function UpdateApplyButton({ t, latest, variant, onApplied, className }) {
     } catch (e) {
     }
   }
-  (0, import_react14.useEffect)(() => {
+  (0, import_react15.useEffect)(() => {
     let alive = true;
     fetch(API_P + "/browserctl/api/update-apply/status", { cache: "no-store" }).then((r) => r.json().catch(() => null)).then((j) => {
       if (!alive || !j || !j.ok || !j.applying) return;
@@ -7125,7 +7412,7 @@ function UpdateApplyButton({ t, latest, variant, onApplied, className }) {
   }
   const pctText = prog && typeof prog.pct === "number" && prog.pct >= 0 ? prog.pct + "%" : "";
   const phaseText = prog ? t(PHASE_KEY[prog.phase] || "updPhaseDownload") : "";
-  const btn = /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(import_dsh_client_ui_primitives2.Tooltip, { label: state === "done" ? t("updateApplyDone").replace("{v}", latest) : t("updateApplyTip"), children: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+  const btn = /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(import_dsh_client_ui_primitives2.Tooltip, { label: state === "done" ? t("updateApplyDone").replace("{v}", latest) : t("updateApplyTip"), children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
     Button,
     {
       variant: variant || "primary",
@@ -7133,31 +7420,31 @@ function UpdateApplyButton({ t, latest, variant, onApplied, className }) {
       className,
       disabled: state === "loading" || state === "done",
       onClick: apply2,
-      children: state === "loading" ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(import_jsx_runtime14.Fragment, { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+      children: state === "loading" ? /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(import_jsx_runtime15.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
         " ",
         phaseText || t("updateApplying"),
         pctText ? " " + pctText : ""
       ] }) : state === "done" ? t("updateApplyDone").replace("{v}", latest) : t("updateApplyBtn").replace("{v}", latest)
     }
   ) });
-  const bar = state === "loading" && prog ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { marginTop: 6, width: "100%" }, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { style: { height: 6, borderRadius: 3, background: "var(--dsw-alias-fill-secondary,#2a2d33)", overflow: "hidden" }, children: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { style: {
+  const bar = state === "loading" && prog ? /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { style: { marginTop: 6, width: "100%" }, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("div", { style: { height: 6, borderRadius: 3, background: "var(--dsw-alias-fill-secondary,#2a2d33)", overflow: "hidden" }, children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("div", { style: {
       height: "100%",
       borderRadius: 3,
       width: (prog.pct >= 0 ? Math.max(2, Math.min(100, prog.pct)) : 34) + "%",
       background: "var(--dsw-alias-accent-primary,var(--dshb-accent,#4c8bf5))",
       transition: "width .25s linear"
     } }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { marginTop: 4, fontSize: 11, color: "var(--dsw-alias-label-tertiary,#8b8f98)", textAlign: "center" }, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { style: { marginTop: 4, fontSize: 11, color: "var(--dsw-alias-label-tertiary,#8b8f98)", textAlign: "center" }, children: [
       phaseText,
       pctText ? " \xB7 " + pctText : ""
     ] })
   ] }) : null;
-  return /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("span", { className: "dshBrowserCtlUpdateApplyWrap" + (state === "error" && errMsg ? " dshBrowserCtlUpdateErrWrap" : ""), children: [
+  return /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("span", { className: "dshBrowserCtlUpdateApplyWrap" + (state === "error" && errMsg ? " dshBrowserCtlUpdateErrWrap" : ""), children: [
     btn,
     bar,
-    state === "error" && errMsg ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { className: "dshBrowserCtlAboutUpdateErr", children: errMsg }) : null
+    state === "error" && errMsg ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("span", { className: "dshBrowserCtlAboutUpdateErr", children: errMsg }) : null
   ] });
 }
 var IMPORT_MAX_BYTES = 64 * 1024 * 1024;
@@ -7174,19 +7461,19 @@ function readAsArrayBuffer(file) {
   });
 }
 function UpdateImportButton({ t }) {
-  const [state, setState] = (0, import_react14.useState)("idle");
-  const [errMsg, setErrMsg] = (0, import_react14.useState)("");
-  const [doneVer, setDoneVer] = (0, import_react14.useState)("");
-  const [prog, setProg] = (0, import_react14.useState)(null);
-  const inputRef = (0, import_react14.useRef)(null);
-  const pollRef = (0, import_react14.useRef)(null);
+  const [state, setState] = (0, import_react15.useState)("idle");
+  const [errMsg, setErrMsg] = (0, import_react15.useState)("");
+  const [doneVer, setDoneVer] = (0, import_react15.useState)("");
+  const [prog, setProg] = (0, import_react15.useState)(null);
+  const inputRef = (0, import_react15.useRef)(null);
+  const pollRef = (0, import_react15.useRef)(null);
   const stopPoll = () => {
     if (pollRef.current) {
       clearInterval(pollRef.current);
       pollRef.current = null;
     }
   };
-  (0, import_react14.useEffect)(() => () => stopPoll(), []);
+  (0, import_react15.useEffect)(() => () => stopPoll(), []);
   async function pollTick() {
     try {
       const r = await fetch(API_P + "/browserctl/api/update-apply/status", { cache: "no-store" });
@@ -7245,21 +7532,21 @@ function UpdateImportButton({ t }) {
   }
   const pctText = prog && typeof prog.pct === "number" && prog.pct >= 0 ? prog.pct + "%" : "";
   const phaseText = prog ? t(PHASE_KEY[prog.phase] || "updPhaseValidate") : "";
-  const bar = state === "loading" && prog ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { marginTop: 6, width: "100%" }, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { style: { height: 6, borderRadius: 3, background: "var(--dsw-alias-fill-secondary,#2a2d33)", overflow: "hidden" }, children: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("div", { style: {
+  const bar = state === "loading" && prog ? /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { style: { marginTop: 6, width: "100%" }, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("div", { style: { height: 6, borderRadius: 3, background: "var(--dsw-alias-fill-secondary,#2a2d33)", overflow: "hidden" }, children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("div", { style: {
       height: "100%",
       borderRadius: 3,
       width: (prog.pct >= 0 ? Math.max(2, Math.min(100, prog.pct)) : 34) + "%",
       background: "var(--dsw-alias-accent-primary,var(--dshb-accent,#4c8bf5))",
       transition: "width .25s linear"
     } }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("div", { style: { marginTop: 4, fontSize: 11, color: "var(--dsw-alias-label-tertiary,#8b8f98)", textAlign: "center" }, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { style: { marginTop: 4, fontSize: 11, color: "var(--dsw-alias-label-tertiary,#8b8f98)", textAlign: "center" }, children: [
       phaseText,
       pctText ? " \xB7 " + pctText : ""
     ] })
   ] }) : null;
-  return /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)("span", { className: "dshBrowserCtlUpdateApplyWrap" + (state === "error" && errMsg ? " dshBrowserCtlUpdateErrWrap" : ""), children: [
-    /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(import_dsh_client_ui_primitives2.Tooltip, { label: t("updateImportTip"), children: /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+  return /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("span", { className: "dshBrowserCtlUpdateApplyWrap" + (state === "error" && errMsg ? " dshBrowserCtlUpdateErrWrap" : ""), children: [
+    /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(import_dsh_client_ui_primitives2.Tooltip, { label: t("updateImportTip"), children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
       Button,
       {
         variant: "secondary",
@@ -7268,8 +7555,8 @@ function UpdateImportButton({ t }) {
         onClick: () => {
           if (inputRef.current) inputRef.current.click();
         },
-        children: state === "loading" ? /* @__PURE__ */ (0, import_jsx_runtime14.jsxs)(import_jsx_runtime14.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+        children: state === "loading" ? /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(import_jsx_runtime15.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
           " ",
           phaseText || t("updateImportBtn"),
           pctText ? " " + pctText : ""
@@ -7277,8 +7564,8 @@ function UpdateImportButton({ t }) {
       }
     ) }),
     bar,
-    state === "error" && errMsg ? /* @__PURE__ */ (0, import_jsx_runtime14.jsx)("span", { className: "dshBrowserCtlAboutUpdateErr", children: errMsg }) : null,
-    /* @__PURE__ */ (0, import_jsx_runtime14.jsx)(
+    state === "error" && errMsg ? /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("span", { className: "dshBrowserCtlAboutUpdateErr", children: errMsg }) : null,
+    /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
       "input",
       {
         ref: inputRef,
@@ -7292,14 +7579,14 @@ function UpdateImportButton({ t }) {
 }
 
 // src/client/cards/about.jsx
-var import_react15 = require("react");
+var import_react16 = require("react");
 var import_dsh_client_ui_primitives3 = require("@deepseek-ai/dsh-client-ui-primitives");
-var import_jsx_runtime15 = require("react/jsx-runtime");
+var import_jsx_runtime16 = require("react/jsx-runtime");
 function AboutPanel({ t, onClose, initialResult, onDismissUpdate, onCheckResult }) {
-  const [checkState, setCheckState] = (0, import_react15.useState)(initialResult ? "done" : "idle");
-  const [checkResult, setCheckResult] = (0, import_react15.useState)(initialResult || null);
-  const [hostEnv, setHostEnv] = (0, import_react15.useState)(null);
-  (0, import_react15.useEffect)(() => {
+  const [checkState, setCheckState] = (0, import_react16.useState)(initialResult ? "done" : "idle");
+  const [checkResult, setCheckResult] = (0, import_react16.useState)(initialResult || null);
+  const [hostEnv, setHostEnv] = (0, import_react16.useState)(null);
+  (0, import_react16.useEffect)(() => {
     let alive = true;
     fetch(API_P + "/browserctl/api/config", { cache: "no-store" }).then((r) => r.json()).then((j) => {
       if (alive && j && j.hostEnv) setHostEnv(j.hostEnv);
@@ -7338,28 +7625,28 @@ function AboutPanel({ t, onClose, initialResult, onDismissUpdate, onCheckResult 
   const downloadUrl = hasUpdate ? checkResult.downloadUrl || ABOUT_LINKS.app : ABOUT_LINKS.app;
   const canApplyOneClick = !!(hasUpdate && checkResult.install && checkResult.install.form === "local" && !IS_TEST);
   const profileSuffix = checkResult && checkResult.profile ? " --profile " + checkResult.profile : "";
-  return /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(BaseModal, { t, title: t("about"), onClose, className: "dshBrowserCtlPanelNested", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { className: "dshBrowserCtlAboutApp", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("span", { className: "dshBrowserCtlAboutAppName", children: t("tab") }),
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("span", { className: "dshBrowserCtlAboutAppVersion", children: [
+  return /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(BaseModal, { t, title: t("about"), onClose, className: "dshBrowserCtlPanelNested", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "dshBrowserCtlAboutApp", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { className: "dshBrowserCtlAboutAppName", children: t("tab") }),
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("span", { className: "dshBrowserCtlAboutAppVersion", children: [
         "v",
         VERSION
       ] })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("p", { style: { margin: "4px 0 0", fontSize: 11, lineHeight: "16px", color: "var(--dsw-alias-label-tertiary,#8b8f98)", textAlign: "center" }, children: t("aboutPluginId").replace("{id}", NS) }),
-    hostEnvText && /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("p", { style: { margin: "2px 0 0", fontSize: 11, lineHeight: "16px", color: "var(--dsw-alias-label-tertiary,#8b8f98)", textAlign: "center" }, children: hostEnvText }),
-    /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("p", { className: "dshBrowserCtlAboutDesc", children: t("aboutDesc") }),
-    /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("div", { className: "dshBrowserCtlAboutLinks", children: links.map((l) => /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("a", { className: "dshBrowserCtlAboutLink", href: l.href, target: "_blank", rel: "noopener noreferrer", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("span", { "aria-hidden": "true", children: Svg[l.icon] }),
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("span", { children: l.label })
+    /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("p", { style: { margin: "4px 0 0", fontSize: 11, lineHeight: "16px", color: "var(--dsw-alias-label-tertiary,#8b8f98)", textAlign: "center" }, children: t("aboutPluginId").replace("{id}", NS) }),
+    hostEnvText && /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("p", { style: { margin: "2px 0 0", fontSize: 11, lineHeight: "16px", color: "var(--dsw-alias-label-tertiary,#8b8f98)", textAlign: "center" }, children: hostEnvText }),
+    /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("p", { className: "dshBrowserCtlAboutDesc", children: t("aboutDesc") }),
+    /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { className: "dshBrowserCtlAboutLinks", children: links.map((l) => /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("a", { className: "dshBrowserCtlAboutLink", href: l.href, target: "_blank", rel: "noopener noreferrer", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { "aria-hidden": "true", children: Svg[l.icon] }),
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { children: l.label })
     ] }, l.key)) }),
-    /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { className: "dshBrowserCtlAboutLegal", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("a", { className: "dshBrowserCtlAboutLegalLink", href: LEGAL_LINKS.terms, target: "_blank", rel: "noopener noreferrer", children: t("legalTerms") }),
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("span", { className: "dshBrowserCtlAboutLegalSep", "aria-hidden": "true", children: "\xB7" }),
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("a", { className: "dshBrowserCtlAboutLegalLink", href: LEGAL_LINKS.privacy, target: "_blank", rel: "noopener noreferrer", children: t("legalPrivacy") })
+    /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "dshBrowserCtlAboutLegal", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("a", { className: "dshBrowserCtlAboutLegalLink", href: LEGAL_LINKS.terms, target: "_blank", rel: "noopener noreferrer", children: t("legalTerms") }),
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { className: "dshBrowserCtlAboutLegalSep", "aria-hidden": "true", children: "\xB7" }),
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("a", { className: "dshBrowserCtlAboutLegalLink", href: LEGAL_LINKS.privacy, target: "_blank", rel: "noopener noreferrer", children: t("legalPrivacy") })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { className: "dshBrowserCtlAboutUpdate", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(import_dsh_client_ui_primitives3.Tooltip, { label: t("updateRecheckTip"), children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "dshBrowserCtlAboutUpdate", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(import_dsh_client_ui_primitives3.Tooltip, { label: t("updateRecheckTip"), children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
         Button,
         {
           variant: "secondary",
@@ -7370,72 +7657,72 @@ function AboutPanel({ t, onClose, initialResult, onDismissUpdate, onCheckResult 
           children: checkState === "loading" ? t("updateChecking") : checkState === "done" ? t("updateRecheck") : t("updateCheck")
         }
       ) }),
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("div", { className: "dshBrowserCtlAboutUpdateSep", "aria-hidden": "true" }),
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("p", { className: "dshBrowserCtlAboutUpdateLabel", children: t("updateImportLabel") }),
-      /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(UpdateImportButton, { t }),
-      checkState === "done" && /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(import_jsx_runtime15.Fragment, { children: [
-        (hasUpdate || upToDate) && /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(import_jsx_runtime15.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { className: "dshBrowserCtlAboutUpdateRow", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("span", { children: t("updateCur") }),
-            /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("span", { className: "dshBrowserCtlAboutUpdateVal", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { className: "dshBrowserCtlAboutUpdateSep", "aria-hidden": "true" }),
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("p", { className: "dshBrowserCtlAboutUpdateLabel", children: t("updateImportLabel") }),
+      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(UpdateImportButton, { t }),
+      checkState === "done" && /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(import_jsx_runtime16.Fragment, { children: [
+        (hasUpdate || upToDate) && /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(import_jsx_runtime16.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "dshBrowserCtlAboutUpdateRow", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { children: t("updateCur") }),
+            /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("span", { className: "dshBrowserCtlAboutUpdateVal", children: [
               "v",
               checkResult.current
             ] })
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { className: "dshBrowserCtlAboutUpdateRow", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("span", { children: t("updateLst") }),
-            /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("span", { className: "dshBrowserCtlAboutUpdateVal", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "dshBrowserCtlAboutUpdateRow", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { children: t("updateLst") }),
+            /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("span", { className: "dshBrowserCtlAboutUpdateVal", children: [
               "v",
               checkResult.latest
             ] })
           ] })
         ] }),
-        hasUpdate && /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(import_jsx_runtime15.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("p", { className: "dshBrowserCtlAboutUpdateFound", children: t("updateFound").replace("{v}", checkResult.latest) }),
-          canApplyOneClick && /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(UpdateApplyButton, { t, latest: String(checkResult.latest) }),
-          /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("div", { className: "dshBrowserCtlUrlRow", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("div", { className: "dshBrowserCtlUrl", title: downloadUrl, children: downloadUrl }),
-            /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(import_dsh_client_ui_primitives3.Tooltip, { label: t("updateDownloadTip"), children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Button, { variant: canApplyOneClick ? "secondary" : "primary", size: "sm", onClick: () => window.open(downloadUrl, "_blank"), children: t("updateDownload") }) })
+        hasUpdate && /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(import_jsx_runtime16.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("p", { className: "dshBrowserCtlAboutUpdateFound", children: t("updateFound").replace("{v}", checkResult.latest) }),
+          canApplyOneClick && /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(UpdateApplyButton, { t, latest: String(checkResult.latest) }),
+          /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "dshBrowserCtlUrlRow", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { className: "dshBrowserCtlUrl", title: downloadUrl, children: downloadUrl }),
+            /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(import_dsh_client_ui_primitives3.Tooltip, { label: t("updateDownloadTip"), children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Button, { variant: canApplyOneClick ? "secondary" : "primary", size: "sm", onClick: () => window.open(downloadUrl, "_blank"), children: t("updateDownload") }) })
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("div", { className: "dshBrowserCtlAboutUpdateSep", "aria-hidden": "true" }),
-          checkResult.install && checkResult.install.form === "local" && /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)("p", { className: "dshBrowserCtlAboutUpdateGuide", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { className: "dshBrowserCtlAboutUpdateSep", "aria-hidden": "true" }),
+          checkResult.install && checkResult.install.form === "local" && /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("p", { className: "dshBrowserCtlAboutUpdateGuide", children: [
             t("updateGuideLocal").replace("{dir}", checkResult.install && checkResult.install.dir || ""),
             IS_TEST ? t("updateGuideTestNote") : ""
           ] }),
-          checkResult.install && checkResult.install.form === "package" && /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(import_jsx_runtime15.Fragment, { children: [
-            /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("p", { className: "dshBrowserCtlAboutUpdateGuide", children: t("updateGuidePackage").replace("{cmd}", PLUGIN_ADD_CMD + profileSuffix) }),
-            !profileSuffix && /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("p", { className: "dshBrowserCtlAboutUpdateGuide", children: t("updateGuideProfileHint") })
+          checkResult.install && checkResult.install.form === "package" && /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(import_jsx_runtime16.Fragment, { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("p", { className: "dshBrowserCtlAboutUpdateGuide", children: t("updateGuidePackage").replace("{cmd}", PLUGIN_ADD_CMD + profileSuffix) }),
+            !profileSuffix && /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("p", { className: "dshBrowserCtlAboutUpdateGuide", children: t("updateGuideProfileHint") })
           ] }),
-          notes.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime15.jsxs)(import_jsx_runtime15.Fragment, { children: [
-            /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("p", { className: "dshBrowserCtlAboutUpdateLabel", children: t("updateNotesTitle") }),
-            /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("ul", { className: "dshBrowserCtlAboutUpdateNotes", children: notes.map((n, i) => /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("li", { children: n }, i)) })
+          notes.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(import_jsx_runtime16.Fragment, { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("p", { className: "dshBrowserCtlAboutUpdateLabel", children: t("updateNotesTitle") }),
+            /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("ul", { className: "dshBrowserCtlAboutUpdateNotes", children: notes.map((n, i) => /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("li", { children: n }, i)) })
           ] }),
-          onDismissUpdate && /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("div", { className: "dshBrowserCtlAboutUpdateIgnoreRow", children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(import_dsh_client_ui_primitives3.Tooltip, { label: t("updateIgnoreTip"), children: /* @__PURE__ */ (0, import_jsx_runtime15.jsx)(Button, { variant: "secondary", size: "sm", onClick: onDismissUpdate, children: t("updateIgnore") }) }) })
+          onDismissUpdate && /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("div", { className: "dshBrowserCtlAboutUpdateIgnoreRow", children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(import_dsh_client_ui_primitives3.Tooltip, { label: t("updateIgnoreTip"), children: /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Button, { variant: "secondary", size: "sm", onClick: onDismissUpdate, children: t("updateIgnore") }) }) })
         ] }),
-        upToDate && /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("p", { className: "dshBrowserCtlAboutUpdateLatest", children: t("updateUpToDate") }),
-        err && /* @__PURE__ */ (0, import_jsx_runtime15.jsx)("p", { className: "dshBrowserCtlAboutUpdateErr", children: err })
+        upToDate && /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("p", { className: "dshBrowserCtlAboutUpdateLatest", children: t("updateUpToDate") }),
+        err && /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("p", { className: "dshBrowserCtlAboutUpdateErr", children: err })
       ] })
     ] })
   ] });
 }
 
 // src/client/cards/config.jsx
-var import_react16 = require("react");
-var import_jsx_runtime16 = require("react/jsx-runtime");
+var import_react17 = require("react");
+var import_jsx_runtime17 = require("react/jsx-runtime");
 function ConfigPanel({ t, onClose, onSaved }) {
-  const [cfg, setCfg] = (0, import_react16.useState)(null);
-  const [mode, setMode] = (0, import_react16.useState)("official");
-  const [host, setHost] = (0, import_react16.useState)("");
-  const [port, setPort] = (0, import_react16.useState)("17000");
-  const [remotePort, setRemotePort] = (0, import_react16.useState)("");
-  const [token, setToken] = (0, import_react16.useState)("");
-  const [saving, setSaving] = (0, import_react16.useState)("");
-  const [err, setErr] = (0, import_react16.useState)("");
-  const saveTimerRef = (0, import_react16.useRef)(null);
-  (0, import_react16.useEffect)(() => () => {
+  const [cfg, setCfg] = (0, import_react17.useState)(null);
+  const [mode, setMode] = (0, import_react17.useState)("official");
+  const [host, setHost] = (0, import_react17.useState)("");
+  const [port, setPort] = (0, import_react17.useState)("17000");
+  const [remotePort, setRemotePort] = (0, import_react17.useState)("");
+  const [token, setToken] = (0, import_react17.useState)("");
+  const [saving, setSaving] = (0, import_react17.useState)("");
+  const [err, setErr] = (0, import_react17.useState)("");
+  const saveTimerRef = (0, import_react17.useRef)(null);
+  (0, import_react17.useEffect)(() => () => {
     if (saveTimerRef.current) clearTimeout(saveTimerRef.current);
   }, []);
-  (0, import_react16.useEffect)(() => {
+  (0, import_react17.useEffect)(() => {
     let alive = true;
     fetch(API_P + "/browserctl/api/config", { cache: "no-store" }).then((r) => r.text().then((tx) => {
       try {
@@ -7503,41 +7790,41 @@ function ConfigPanel({ t, onClose, onSaved }) {
       setSaving("");
     }
   };
-  return /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(BaseModal, { t, title: t("config"), subtitle: t("configSubtitle"), onClose, className: "dshBrowserCtlPanelNested dshBrowserCtlPanelCfg", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "dshBrowserCtlCfgModes", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("label", { className: "dshBrowserCtlCfgMode", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("input", { type: "radio", name: "browserctl-mode", checked: mode === "official", onChange: () => setMode("official") }),
-        /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("span", { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { className: "dshBrowserCtlCfgModeTitle", children: t("configOfficial") }),
-          /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { className: "dshBrowserCtlCfgModeDesc", children: t("configOfficialHint") })
+  return /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(BaseModal, { t, title: t("config"), subtitle: t("configSubtitle"), onClose, className: "dshBrowserCtlPanelNested dshBrowserCtlPanelCfg", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "dshBrowserCtlCfgModes", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("label", { className: "dshBrowserCtlCfgMode", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("input", { type: "radio", name: "browserctl-mode", checked: mode === "official", onChange: () => setMode("official") }),
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("span", { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "dshBrowserCtlCfgModeTitle", children: t("configOfficial") }),
+          /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "dshBrowserCtlCfgModeDesc", children: t("configOfficialHint") })
         ] })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("label", { className: "dshBrowserCtlCfgMode", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("input", { type: "radio", name: "browserctl-mode", checked: mode === "selfhost", onChange: () => setMode("selfhost") }),
-        /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("span", { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { className: "dshBrowserCtlCfgModeTitle", children: t("configSelfhost") }),
-          /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { className: "dshBrowserCtlCfgModeDesc", children: t("configSelfhostHint") })
+      /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("label", { className: "dshBrowserCtlCfgMode", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("input", { type: "radio", name: "browserctl-mode", checked: mode === "selfhost", onChange: () => setMode("selfhost") }),
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("span", { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "dshBrowserCtlCfgModeTitle", children: t("configSelfhost") }),
+          /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "dshBrowserCtlCfgModeDesc", children: t("configSelfhostHint") })
         ] })
       ] })
     ] }),
-    mode === "official" ? /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("p", { className: "dshBrowserCtlCfgOfficialNote", children: t("configOfficialNote") }) : /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "dshBrowserCtlCfgFields", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("label", { className: "dshBrowserCtlCfgField", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { children: t("configHost") }),
-        /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("input", { value: host, onChange: (e) => setHost(e.target.value), placeholder: t("configHostPh"), spellCheck: false })
+    mode === "official" ? /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("p", { className: "dshBrowserCtlCfgOfficialNote", children: t("configOfficialNote") }) : /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "dshBrowserCtlCfgFields", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("label", { className: "dshBrowserCtlCfgField", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { children: t("configHost") }),
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("input", { value: host, onChange: (e) => setHost(e.target.value), placeholder: t("configHostPh"), spellCheck: false })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "dshBrowserCtlCfgFieldRow", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("label", { className: "dshBrowserCtlCfgField", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { children: t("configPort") }),
-          /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("input", { value: port, onChange: (e) => setPort(e.target.value), inputMode: "numeric" })
+      /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "dshBrowserCtlCfgFieldRow", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("label", { className: "dshBrowserCtlCfgField", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { children: t("configPort") }),
+          /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("input", { value: port, onChange: (e) => setPort(e.target.value), inputMode: "numeric" })
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("label", { className: "dshBrowserCtlCfgField", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { children: t("configRemotePort") }),
-          /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("input", { value: remotePort, onChange: (e) => setRemotePort(e.target.value), inputMode: "numeric" })
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("label", { className: "dshBrowserCtlCfgField", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { children: t("configRemotePort") }),
+          /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("input", { value: remotePort, onChange: (e) => setRemotePort(e.target.value), inputMode: "numeric" })
         ] })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("label", { className: "dshBrowserCtlCfgField", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { children: t("configToken") }),
-        /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(
+      /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("label", { className: "dshBrowserCtlCfgField", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { children: t("configToken") }),
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
           "input",
           {
             type: "password",
@@ -7549,13 +7836,13 @@ function ConfigPanel({ t, onClose, onSaved }) {
           }
         )
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("p", { className: "dshBrowserCtlCfgNote", children: t("configTokenNote") })
+      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("p", { className: "dshBrowserCtlCfgNote", children: t("configTokenNote") })
     ] }),
-    err && /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("p", { className: "dshBrowserCtlCfgErr", children: err }),
-    /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)("div", { className: "dshBrowserCtlCfgActions", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Button, { variant: "secondary", size: "sm", className: "dshBrowserCtlCfgSave", disabled: saving === "loading", onClick: onClose, children: t("cancel") }),
-      /* @__PURE__ */ (0, import_jsx_runtime16.jsx)(Button, { variant: "primary", size: "sm", className: "dshBrowserCtlCfgSave", disabled: saving === "loading", onClick: save, children: saving === "loading" ? t("saving") : saving === "done" ? /* @__PURE__ */ (0, import_jsx_runtime16.jsxs)(import_jsx_runtime16.Fragment, { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime16.jsx)("span", { "aria-hidden": "true", children: Svg.check }),
+    err && /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("p", { className: "dshBrowserCtlCfgErr", children: err }),
+    /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "dshBrowserCtlCfgActions", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Button, { variant: "secondary", size: "sm", className: "dshBrowserCtlCfgSave", disabled: saving === "loading", onClick: onClose, children: t("cancel") }),
+      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Button, { variant: "primary", size: "sm", className: "dshBrowserCtlCfgSave", disabled: saving === "loading", onClick: save, children: saving === "loading" ? t("saving") : saving === "done" ? /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(import_jsx_runtime17.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { "aria-hidden": "true", children: Svg.check }),
         t("saved")
       ] }) : t("save") })
     ] })
@@ -7563,20 +7850,20 @@ function ConfigPanel({ t, onClose, onSaved }) {
 }
 
 // src/client/cards/account.jsx
-var import_react17 = require("react");
-var import_jsx_runtime17 = require("react/jsx-runtime");
+var import_react18 = require("react");
+var import_jsx_runtime18 = require("react/jsx-runtime");
 function OfficialAccountCard({ t, onSaved }) {
-  const [acct, setAcct] = (0, import_react17.useState)(null);
-  const [busy, setBusy] = (0, import_react17.useState)("");
-  const [err, setErr] = (0, import_react17.useState)("");
-  const [msg, setMsg] = (0, import_react17.useState)("");
-  const [pending, setPending] = (0, import_react17.useState)(null);
-  const pollTimer = (0, import_react17.useRef)(null);
-  const pendingRef = (0, import_react17.useRef)(null);
+  const [acct, setAcct] = (0, import_react18.useState)(null);
+  const [busy, setBusy] = (0, import_react18.useState)("");
+  const [err, setErr] = (0, import_react18.useState)("");
+  const [msg2, setMsg] = (0, import_react18.useState)("");
+  const [pending, setPending] = (0, import_react18.useState)(null);
+  const pollTimer = (0, import_react18.useRef)(null);
+  const pendingRef = (0, import_react18.useRef)(null);
   const [copiedOauth, setCopiedOauth] = useToast(1600);
-  const [pwdEmail, setPwdEmail] = (0, import_react17.useState)("");
-  const [pwdPass, setPwdPass] = (0, import_react17.useState)("");
-  const [busyLogin, setBusyLogin] = (0, import_react17.useState)(false);
+  const [pwdEmail, setPwdEmail] = (0, import_react18.useState)("");
+  const [pwdPass, setPwdPass] = (0, import_react18.useState)("");
+  const [busyLogin, setBusyLogin] = (0, import_react18.useState)(false);
   const pwdLogin = async () => {
     if (busyLogin || !pwdEmail.trim() || !pwdPass) return;
     setBusyLogin(true);
@@ -7623,7 +7910,7 @@ function OfficialAccountCard({ t, onSaved }) {
       setErr(t("configAcctLoadFail"));
     }
   };
-  (0, import_react17.useEffect)(() => {
+  (0, import_react18.useEffect)(() => {
     loadAcct();
   }, []);
   const clearPoll = () => {
@@ -7633,7 +7920,7 @@ function OfficialAccountCard({ t, onSaved }) {
     }
     pendingRef.current = null;
   };
-  (0, import_react17.useEffect)(() => () => clearPoll(), []);
+  (0, import_react18.useEffect)(() => () => clearPoll(), []);
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const readStatus = async () => {
     const r = await fetch(API_P + "/browserctl/api/status", { cache: "no-store" });
@@ -7795,56 +8082,56 @@ function OfficialAccountCard({ t, onSaved }) {
   };
   const working = busy !== "";
   if (acct) {
-    return /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "dshBrowserCtlCfgFields", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { className: "dshBrowserCtlCfgFieldRow", children: /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("label", { className: "dshBrowserCtlCfgField", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { children: t("configAcctTitle") }),
-        /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("span", { className: "dshBrowserCtlCfgAcctLine", children: [
+    return /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "dshBrowserCtlCfgFields", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "dshBrowserCtlCfgFieldRow", children: /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("label", { className: "dshBrowserCtlCfgField", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: t("configAcctTitle") }),
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("span", { className: "dshBrowserCtlCfgAcctLine", children: [
           t("configAcctLoggedIn"),
           " \xB7 ",
           acct.email,
           Number(acct.remotePort) > 0 ? " \xB7 " + t("configAcctPort") + " " + acct.remotePort : ""
         ] })
       ] }) }),
-      msg && /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("p", { className: "dshBrowserCtlCfgNote", children: msg }),
-      err && /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("p", { className: "dshBrowserCtlCfgErr", children: err }),
-      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Button, { variant: "secondary", size: "sm", disabled: working, onClick: logout, children: busy === "logout" ? t("configAcctLoggingOut") : t("configAcctLogout") })
+      msg2 && /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("p", { className: "dshBrowserCtlCfgNote", children: msg2 }),
+      err && /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("p", { className: "dshBrowserCtlCfgErr", children: err }),
+      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Button, { variant: "secondary", size: "sm", disabled: working, onClick: logout, children: busy === "logout" ? t("configAcctLoggingOut") : t("configAcctLogout") })
     ] });
   }
   if (pending) {
-    return /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "dshBrowserCtlCfgFields", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("label", { className: "dshBrowserCtlCfgField", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { children: t("configAcctTitle") }),
-        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "dshBrowserCtlCfgAcctLine", children: t("configAcctOauthWait") })
+    return /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "dshBrowserCtlCfgFields", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("label", { className: "dshBrowserCtlCfgField", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: t("configAcctTitle") }),
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "dshBrowserCtlCfgAcctLine", children: t("configAcctOauthWait") })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("p", { className: "dshBrowserCtlCfgNote", children: t("configAcctOauthOpenBrowser") }),
-      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { className: "dshBrowserCtlCfgOauthCode", children: pending.userCode }),
-      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("p", { className: "dshBrowserCtlCfgNote", children: /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("a", { href: pending.verificationUri, target: "_blank", rel: "noopener noreferrer", className: "dshBrowserCtlAcctLink", children: pending.verificationUri }) }),
-      /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "dshBrowserCtlCfgFieldRow", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Button, { variant: "secondary", size: "sm", onClick: () => openAuthPage(pending.verificationUri), children: t("configAcctOauthOpenAgain") }),
-        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Button, { variant: "secondary", size: "sm", onClick: () => copyOauthUrl(pending.verificationUri), children: copiedOauth ? t("configAcctCopied") : t("configAcctCopy") }),
-        /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Button, { variant: "secondary", size: "sm", onClick: cancelOAuth, children: t("configAcctOauthCancel") })
+      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("p", { className: "dshBrowserCtlCfgNote", children: t("configAcctOauthOpenBrowser") }),
+      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "dshBrowserCtlCfgOauthCode", children: pending.userCode }),
+      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("p", { className: "dshBrowserCtlCfgNote", children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("a", { href: pending.verificationUri, target: "_blank", rel: "noopener noreferrer", className: "dshBrowserCtlAcctLink", children: pending.verificationUri }) }),
+      /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "dshBrowserCtlCfgFieldRow", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Button, { variant: "secondary", size: "sm", onClick: () => openAuthPage(pending.verificationUri), children: t("configAcctOauthOpenAgain") }),
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Button, { variant: "secondary", size: "sm", onClick: () => copyOauthUrl(pending.verificationUri), children: copiedOauth ? t("configAcctCopied") : t("configAcctCopy") }),
+        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Button, { variant: "secondary", size: "sm", onClick: cancelOAuth, children: t("configAcctOauthCancel") })
       ] }),
-      msg && /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("p", { className: "dshBrowserCtlCfgNote", children: msg }),
-      err && /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("p", { className: "dshBrowserCtlCfgErr", children: err })
+      msg2 && /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("p", { className: "dshBrowserCtlCfgNote", children: msg2 }),
+      err && /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("p", { className: "dshBrowserCtlCfgErr", children: err })
     ] });
   }
   const busyPwd = busyLogin || pwdEmail.trim() === "" || pwdPass === "";
-  return /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "dshBrowserCtlCfgFields", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("label", { className: "dshBrowserCtlCfgField", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { children: t("configAcctTitle") }),
-      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "dshBrowserCtlCfgAcctLine", children: t("configAcctOauthHint") })
+  return /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "dshBrowserCtlCfgFields", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("label", { className: "dshBrowserCtlCfgField", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: t("configAcctTitle") }),
+      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "dshBrowserCtlCfgAcctLine", children: t("configAcctOauthHint") })
     ] }),
-    msg && /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("p", { className: "dshBrowserCtlCfgNote", children: msg }),
-    err && /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("p", { className: "dshBrowserCtlCfgErr", children: err }),
-    /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { className: "dshBrowserCtlCfgFieldRow", children: /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Button, { variant: "primary", size: "sm", disabled: working, onClick: startOAuth, children: busy === "begin" ? t("configAcctOauthOpening") : t("configAcctOauthBtn") }) }),
-    /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "dshBrowserCtlAcctOr", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "dshBrowserCtlAcctOrLine", "aria-hidden": "true" }),
-      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { children: t("loginOr") }),
-      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { className: "dshBrowserCtlAcctOrLine", "aria-hidden": "true" })
+    msg2 && /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("p", { className: "dshBrowserCtlCfgNote", children: msg2 }),
+    err && /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("p", { className: "dshBrowserCtlCfgErr", children: err }),
+    /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "dshBrowserCtlCfgFieldRow", children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Button, { variant: "primary", size: "sm", disabled: working, onClick: startOAuth, children: busy === "begin" ? t("configAcctOauthOpening") : t("configAcctOauthBtn") }) }),
+    /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "dshBrowserCtlAcctOr", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "dshBrowserCtlAcctOrLine", "aria-hidden": "true" }),
+      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: t("loginOr") }),
+      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "dshBrowserCtlAcctOrLine", "aria-hidden": "true" })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("label", { className: "dshBrowserCtlCfgField", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { children: t("loginPwdTitle") }),
-      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("label", { className: "dshBrowserCtlCfgField", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: t("loginPwdTitle") }),
+      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
         "input",
         {
           type: "email",
@@ -7857,9 +8144,9 @@ function OfficialAccountCard({ t, onSaved }) {
         }
       )
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("label", { className: "dshBrowserCtlCfgField", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { children: t("loginPassword") }),
-      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(
+    /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("label", { className: "dshBrowserCtlCfgField", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { children: t("loginPassword") }),
+      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(
         "input",
         {
           type: "password",
@@ -7872,29 +8159,33 @@ function OfficialAccountCard({ t, onSaved }) {
         }
       )
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("div", { className: "dshBrowserCtlCfgFieldRow", children: /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Button, { variant: "secondary", size: "sm", disabled: !!busy || busyPwd, onClick: pwdLogin, children: busyLogin ? t("loginLoggingIn") : t("loginBtn") }) })
+    /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "dshBrowserCtlCfgFieldRow", children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Button, { variant: "secondary", size: "sm", disabled: !!busy || busyPwd, onClick: pwdLogin, children: busyLogin ? t("loginLoggingIn") : t("loginBtn") }) })
   ] });
 }
 function AccountLoginModal({ t, onClose, onSaved }) {
-  return /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(BaseModal, { t, title: t("configAcctTitle"), subtitle: t("configOfficialHint"), onClose, className: "dshBrowserCtlPanelNested dshBrowserCtlPanelCfg", children: /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(OfficialAccountCard, { t, onSaved }) });
+  return /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(BaseModal, { t, title: t("configAcctTitle"), subtitle: t("configOfficialHint"), onClose, className: "dshBrowserCtlPanelNested dshBrowserCtlPanelCfg", children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(OfficialAccountCard, { t, onSaved }) });
 }
 
 // src/client/cards/msg.jsx
-var import_react18 = require("react");
+var import_react19 = require("react");
 var import_dsh_client_ui_primitives4 = require("@deepseek-ai/dsh-client-ui-primitives");
-var import_jsx_runtime18 = require("react/jsx-runtime");
+var import_jsx_runtime19 = require("react/jsx-runtime");
 function MsgCenter({ t, loggedInHint, onClose, anchorRef }) {
-  const [msgs, setMsgs] = (0, import_react18.useState)(null);
-  const [feed, setFeed] = (0, import_react18.useState)(null);
-  const [err, setErr] = (0, import_react18.useState)("");
-  const [loggedIn, setLoggedIn] = (0, import_react18.useState)(false);
-  const [tab, setTab] = (0, import_react18.useState)("official");
-  const [detail, setDetail] = (0, import_react18.useState)(null);
-  const popRef = (0, import_react18.useRef)(null);
-  const [popStyle, setPopStyle] = (0, import_react18.useState)(null);
-  const closeRef = (0, import_react18.useRef)(onClose);
+  const [msgs, setMsgs] = (0, import_react19.useState)(null);
+  const [feed, setFeed] = (0, import_react19.useState)(null);
+  const [err, setErr] = (0, import_react19.useState)("");
+  const [loggedIn, setLoggedIn] = (0, import_react19.useState)(false);
+  const [tab, setTab] = (0, import_react19.useState)("official");
+  const [detail, setDetail] = (0, import_react19.useState)(null);
+  const [onlyUnread, setOnlyUnread] = (0, import_react19.useState)(false);
+  const [localReadIds, setLocalReadIds] = (0, import_react19.useState)(() => msgLocalReadIds());
+  const [readBusy, setReadBusy] = (0, import_react19.useState)(false);
+  const [actionErr, setActionErr] = (0, import_react19.useState)("");
+  const popRef = (0, import_react19.useRef)(null);
+  const [popStyle, setPopStyle] = (0, import_react19.useState)(null);
+  const closeRef = (0, import_react19.useRef)(onClose);
   closeRef.current = onClose;
-  (0, import_react18.useEffect)(() => {
+  (0, import_react19.useEffect)(() => {
     const entry = { close: () => closeRef.current() };
     MODAL_STACK.push(entry);
     return () => {
@@ -7902,7 +8193,7 @@ function MsgCenter({ t, loggedInHint, onClose, anchorRef }) {
       if (i >= 0) MODAL_STACK.splice(i, 1);
     };
   }, []);
-  (0, import_react18.useLayoutEffect)(() => {
+  (0, import_react19.useLayoutEffect)(() => {
     const anchor = anchorRef && anchorRef.current;
     if (!anchor) return;
     const place = () => {
@@ -7928,7 +8219,7 @@ function MsgCenter({ t, loggedInHint, onClose, anchorRef }) {
     window.addEventListener("resize", place);
     return () => window.removeEventListener("resize", place);
   }, [anchorRef]);
-  (0, import_react18.useEffect)(() => {
+  (0, import_react19.useEffect)(() => {
     const onScroll = (e) => {
       const node = popRef.current;
       if (node && e.target && e.target.nodeType === 1 && node.contains(e.target)) return;
@@ -7937,7 +8228,7 @@ function MsgCenter({ t, loggedInHint, onClose, anchorRef }) {
     window.addEventListener("scroll", onScroll, true);
     return () => window.removeEventListener("scroll", onScroll, true);
   }, [onClose]);
-  (0, import_react18.useEffect)(() => {
+  (0, import_react19.useEffect)(() => {
     let alive = true;
     fetch(API_P + "/browserctl/api/server/messages", { cache: "no-store" }).then((r) => r.json().catch(() => ({ ok: false, error: "HTTP " + r.status }))).then((j) => {
       if (!alive) return;
@@ -7964,35 +8255,82 @@ function MsgCenter({ t, loggedInHint, onClose, anchorRef }) {
       alive = false;
     };
   }, []);
-  (0, import_react18.useEffect)(() => {
-    if (!msgs || !msgs.length) return;
-    const maxTs = msgs.reduce((m, x) => Math.max(m, Number(x.createdAt) || 0), 0);
-    lsSet(MSG_SEEN_KEY, String(maxTs));
-    if (loggedIn) fetch(API_P + "/browserctl/api/server/messages/read", { method: "POST", cache: "no-store" }).catch(() => {
-    });
-  }, [msgs, loggedIn]);
-  const entries = buildMsgEntries(msgs || [], feed || []);
+  const listForEntries = loggedIn ? msgs || [] : (msgs || []).map((m) => localReadIds.has(m.id) ? { ...m, read: true } : m);
+  const entries = buildMsgEntries(listForEntries, feed || [], loggedIn);
   const counts = { official: 0, mine: 0, feed: 0 };
   for (const e of entries) counts[e.cat]++;
-  const visible = entries.filter((e) => e.cat === tab);
-  const emptyText = tab === "official" ? t("msgEmptyOfficial") : tab === "feed" ? feed === null ? t("ticketLoading") : t("msgEmptyFeed") : t("msgEmptyMine");
+  const unreadTotal = entries.reduce((n, e) => n + (e.unread ? 1 : 0), 0);
+  const visible = entries.filter((e) => e.cat === tab && (!onlyUnread || e.unread));
+  const emptyText = onlyUnread ? t("msgNoUnread") : tab === "official" ? t("msgEmptyOfficial") : tab === "feed" ? feed === null ? t("ticketLoading") : t("msgEmptyFeed") : t("msgEmptyMine");
   const switchTab = (next) => {
     if (tab !== next) {
       setTab(next);
       setDetail(null);
+      if (next === "feed") setOnlyUnread(false);
     }
   };
-  return /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(import_jsx_runtime18.Fragment, { children: [
-    /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("button", { className: "dshBrowserCtlMsgMask", type: "button", "aria-label": t("close"), onClick: onClose }),
-    /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { ref: popRef, className: "dshBrowserCtlMsgPop", style: popStyle || void 0, role: "dialog", "aria-label": t("msgCenter"), children: [
-      /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "dshBrowserCtlMsgPopHead", children: [
-        detail ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("button", { type: "button", className: "dshBrowserCtlMsgBack", "aria-label": t("msgBack"), onClick: () => setDetail(null), children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("svg", { width: "14", height: "14", viewBox: "0 0 14 14", fill: "none", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("path", { d: "M9 2.5 4.5 7 9 11.5", stroke: "currentColor", strokeWidth: "1.4", strokeLinecap: "round", strokeLinejoin: "round" }) }) }) : null,
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "dshBrowserCtlMsgPopTitle", children: t("msgCenter") }),
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(Button, { variant: "ghost", size: "sm", "aria-label": t("close"), icon: /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(import_dsh_client_ui_primitives4.IconCloseOutlineRegular, {}), onClick: onClose })
+  const markOneRead = async (e) => {
+    if (!e || !e.id || !e.unread) return;
+    if (!loggedIn) {
+      const next = new Set(localReadIds);
+      next.add(e.id);
+      setLocalReadIds(next);
+      msgSaveLocalReadIds(next);
+      setDetail((prev) => prev && prev.id === e.id ? { ...prev, unread: false } : prev);
+      return;
+    }
+    try {
+      const r = await fetch(API_P + "/browserctl/api/server/messages/read-one?id=" + encodeURIComponent(e.id), { method: "POST", cache: "no-store" });
+      const j = await r.json().catch(() => ({}));
+      if (!j || !j.ok) {
+        setActionErr(j && j.error || t("msgActionFail"));
+        return;
+      }
+      setMsgs((prev) => (prev || []).map((m) => m.id === e.id ? { ...m, read: true } : m));
+      setDetail((prev) => prev && prev.id === e.id ? { ...prev, unread: false } : prev);
+      setActionErr("");
+    } catch (err2) {
+      setActionErr(String(err2 && err2.message || err2));
+    }
+  };
+  const markAllRead = async () => {
+    if (readBusy || !unreadTotal) return;
+    if (!loggedIn) {
+      const next = new Set(localReadIds);
+      for (const m of msgs || []) if (m.id) next.add(m.id);
+      setLocalReadIds(next);
+      msgSaveLocalReadIds(next);
+      if (detail) setDetail({ ...detail, unread: false });
+      return;
+    }
+    setReadBusy(true);
+    setActionErr("");
+    try {
+      const r = await fetch(API_P + "/browserctl/api/server/messages/read", { method: "POST", cache: "no-store" });
+      const j = await r.json().catch(() => ({}));
+      if (!j || !j.ok) {
+        setActionErr(j && j.error || t("msgActionFail"));
+        return;
+      }
+      setMsgs((prev) => (prev || []).map((m) => ({ ...m, read: true })));
+      if (detail) setDetail({ ...detail, unread: false });
+    } catch (err2) {
+      setActionErr(String(err2 && err2.message || err2));
+    } finally {
+      setReadBusy(false);
+    }
+  };
+  return /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(import_jsx_runtime19.Fragment, { children: [
+    /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("button", { className: "dshBrowserCtlMsgMask", type: "button", "aria-label": t("close"), onClick: onClose }),
+    /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { ref: popRef, className: "dshBrowserCtlMsgPop", style: popStyle || void 0, role: "dialog", "aria-label": t("msgCenter"), children: [
+      /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "dshBrowserCtlMsgPopHead", children: [
+        detail ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("button", { type: "button", className: "dshBrowserCtlMsgBack", "aria-label": t("msgBack"), onClick: () => setDetail(null), children: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("svg", { width: "14", height: "14", viewBox: "0 0 14 14", fill: "none", "aria-hidden": "true", children: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("path", { d: "M9 2.5 4.5 7 9 11.5", stroke: "currentColor", strokeWidth: "1.4", strokeLinecap: "round", strokeLinejoin: "round" }) }) }) : null,
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "dshBrowserCtlMsgPopTitle", children: t("msgCenter") }),
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { variant: "ghost", size: "sm", "aria-label": t("close"), icon: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(import_dsh_client_ui_primitives4.IconCloseOutlineRegular, {}), onClick: onClose })
       ] }),
-      detail ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(MsgDetail, { t, e: detail }) : /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(import_jsx_runtime18.Fragment, { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "dshBrowserCtlMsgTabs", role: "tablist", "aria-label": t("msgCenter"), children: [
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
+      detail ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(MsgDetail, { t, e: detail }) : /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(import_jsx_runtime19.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "dshBrowserCtlMsgTabs", role: "tablist", "aria-label": t("msgCenter"), children: [
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(
             "button",
             {
               type: "button",
@@ -8003,11 +8341,11 @@ function MsgCenter({ t, loggedInHint, onClose, anchorRef }) {
               onClick: () => switchTab("official"),
               children: [
                 t("msgOfficial"),
-                counts.official ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "dshBrowserCtlMsgTabN", children: counts.official }) : null
+                counts.official ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "dshBrowserCtlMsgTabN", children: counts.official }) : null
               ]
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(
             "button",
             {
               type: "button",
@@ -8018,11 +8356,11 @@ function MsgCenter({ t, loggedInHint, onClose, anchorRef }) {
               onClick: () => switchTab("mine"),
               children: [
                 t("msgPersonal"),
-                counts.mine ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "dshBrowserCtlMsgTabN", children: counts.mine }) : null
+                counts.mine ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "dshBrowserCtlMsgTabN", children: counts.mine }) : null
               ]
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)(
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(
             "button",
             {
               type: "button",
@@ -8033,50 +8371,79 @@ function MsgCenter({ t, loggedInHint, onClose, anchorRef }) {
               onClick: () => switchTab("feed"),
               children: [
                 t("msgTabFeed"),
-                counts.feed ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "dshBrowserCtlMsgTabN", children: counts.feed }) : null
+                counts.feed ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "dshBrowserCtlMsgTabN", children: counts.feed }) : null
               ]
             }
           )
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "dshBrowserCtlMsgList", children: msgs === null || tab === "feed" && feed === null ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "dshBrowserCtlMsgEmpty", children: t("ticketLoading") }) : !visible.length ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "dshBrowserCtlMsgEmpty", children: emptyText }) : visible.map((e) => /* @__PURE__ */ (0, import_jsx_runtime18.jsx)(MsgRow, { t, e, onOpen: () => setDetail(e) }, e.id || e.cat + "-" + e.ts + "-" + (e.title || ""))) }),
-        err ? /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("p", { className: "dshBrowserCtlMsgErr", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "dshBrowserCtlMsgTools", children: [
+          tab !== "feed" ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(
+            "button",
+            {
+              type: "button",
+              className: "dshBrowserCtlMsgTab",
+              "data-on": onlyUnread ? "true" : "false",
+              "aria-pressed": onlyUnread,
+              onClick: () => setOnlyUnread((v) => !v),
+              children: [
+                onlyUnread ? t("msgShowAll") : t("msgOnlyUnread"),
+                unreadTotal ? " " + unreadTotal : ""
+              ]
+            }
+          ) : /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", {}),
+          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("button", { type: "button", className: "dshBrowserCtlMsgTab", disabled: !unreadTotal || readBusy, onClick: markAllRead, children: readBusy ? t("msgMarkingRead") : t("msgMarkAllRead") })
+        ] }),
+        actionErr ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("p", { className: "dshBrowserCtlMsgErr", children: actionErr }) : null,
+        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { className: "dshBrowserCtlMsgList", children: msgs === null || tab === "feed" && feed === null ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { className: "dshBrowserCtlMsgEmpty", children: t("ticketLoading") }) : !visible.length ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { className: "dshBrowserCtlMsgEmpty", children: emptyText }) : visible.map((e) => /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+          MsgRow,
+          {
+            t,
+            e,
+            onOpen: () => {
+              setDetail(e);
+              if (e.unread) markOneRead(e);
+            }
+          },
+          e.id || e.cat + "-" + e.ts + "-" + (e.title || "")
+        )) }),
+        err ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("p", { className: "dshBrowserCtlMsgErr", children: [
           t("msgLoadFail"),
           ": ",
           err
         ] }) : null,
-        !loggedIn && !err ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "dshBrowserCtlMsgFoot", children: loggedInHint }) : null
+        !loggedIn && !err ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { className: "dshBrowserCtlMsgFoot", children: loggedInHint }) : null
       ] })
     ] })
   ] });
 }
 function MsgRow({ t, e, onOpen }) {
-  return /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("button", { type: "button", className: "dshBrowserCtlMsgItem", "data-unread": e.unread ? "true" : "false", onClick: onOpen, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("span", { className: "dshBrowserCtlMsgRow1", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "dshBrowserCtlMsgKindTag", "data-cat": e.cat, "data-style": e.style, children: t(e.kindKey) }),
-      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "dshBrowserCtlMsgTime", children: fmtAbsolute(e.ts, "short") })
+  return /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("button", { type: "button", className: "dshBrowserCtlMsgItem", "data-unread": e.unread ? "true" : "false", onClick: onOpen, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("span", { className: "dshBrowserCtlMsgRow1", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "dshBrowserCtlMsgKindTag", "data-cat": e.cat, "data-style": e.style, children: t(e.kindKey) }),
+      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "dshBrowserCtlMsgTime", children: fmtAbsolute(e.ts, "short") })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("span", { className: "dshBrowserCtlMsgTitle", children: [
-      e.unread ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "dshBrowserCtlMsgUnreadDot", "aria-hidden": "true" }) : null,
-      /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "dshBrowserCtlMsgTitleText", children: e.title || t("msgNoTitle") })
+    /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("span", { className: "dshBrowserCtlMsgTitle", children: [
+      e.unread ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "dshBrowserCtlMsgUnreadDot", "aria-hidden": "true" }) : null,
+      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "dshBrowserCtlMsgTitleText", children: e.title || t("msgNoTitle") })
     ] }),
-    e.body ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "dshBrowserCtlMsgBody", children: e.body }) : null
+    e.body ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "dshBrowserCtlMsgBody", children: e.body }) : null
   ] });
 }
 function MsgDetail({ t, e }) {
   const st = MSG_STYLE_MAP[e.style] || MSG_STYLE_MAP.info;
   const head = t(e.kindKey) + (st.label ? " \xB7 " + t(st.label) : "");
-  return /* @__PURE__ */ (0, import_jsx_runtime18.jsxs)("div", { className: "dshBrowserCtlMsgDetail", children: [
-    /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("span", { className: "dshBrowserCtlMsgKindTag", "data-cat": e.cat, "data-style": e.style, children: head }),
-    /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "dshBrowserCtlMsgDTitle", children: e.title || t("msgNoTitle") }),
-    /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "dshBrowserCtlMsgDMeta", children: fmtAbsolute(e.ts) }),
-    e.body ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("p", { className: "dshBrowserCtlMsgDBody", children: e.body }) : null,
-    e.links.length ? /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("div", { className: "dshBrowserCtlMsgDBtns", children: e.links.map((l, i) => /* @__PURE__ */ (0, import_jsx_runtime18.jsx)("a", { className: "dshBrowserCtlMsgDBtn", href: l.url, target: "_blank", rel: "noopener noreferrer", children: l.label || t("msgOpenLink") }, i)) }) : null
+  return /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "dshBrowserCtlMsgDetail", children: [
+    /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "dshBrowserCtlMsgKindTag", "data-cat": e.cat, "data-style": e.style, children: head }),
+    /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { className: "dshBrowserCtlMsgDTitle", children: e.title || t("msgNoTitle") }),
+    /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { className: "dshBrowserCtlMsgDMeta", children: fmtAbsolute(e.ts) }),
+    e.body ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("p", { className: "dshBrowserCtlMsgDBody", children: e.body }) : null,
+    e.links.length ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { className: "dshBrowserCtlMsgDBtns", children: e.links.map((l, i) => /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("a", { className: "dshBrowserCtlMsgDBtn", href: l.url, target: "_blank", rel: "noopener noreferrer", children: l.label || t("msgOpenLink") }, i)) }) : null
   ] });
 }
 
 // src/client/cards/ticket.jsx
-var import_react19 = require("react");
-var import_jsx_runtime19 = require("react/jsx-runtime");
+var import_react20 = require("react");
+var import_jsx_runtime20 = require("react/jsx-runtime");
 var TICKET_PAGE_URL = "https://remote.ymzcc.com/dsh-remote/app.html#tickets";
 async function ticketCopyText(s) {
   try {
@@ -8102,12 +8469,22 @@ async function ticketCopyText(s) {
   }
 }
 function TicketModal({ t, onClose }) {
-  const [busy, setBusy] = (0, import_react19.useState)("");
-  const [err, setErr] = (0, import_react19.useState)("");
-  const [info, setInfo] = (0, import_react19.useState)("");
-  const [exported, setExported] = (0, import_react19.useState)(null);
-  const [pickMode, setPickMode] = (0, import_react19.useState)(false);
-  const [pickPath, setPickPath] = (0, import_react19.useState)("");
+  const [busy, setBusy] = (0, import_react20.useState)("");
+  const [err, setErr] = (0, import_react20.useState)("");
+  const [info, setInfo] = (0, import_react20.useState)("");
+  const [exported, setExported] = (0, import_react20.useState)(null);
+  const [pickMode, setPickMode] = (0, import_react20.useState)(false);
+  const [pickPath, setPickPath] = (0, import_react20.useState)("");
+  const [myTickets, setMyTickets] = (0, import_react20.useState)(null);
+  const [myErr, setMyErr] = (0, import_react20.useState)("");
+  const [myLoggedIn, setMyLoggedIn] = (0, import_react20.useState)(true);
+  const [myOnlyUnread, setMyOnlyUnread] = (0, import_react20.useState)(false);
+  const [myPage, setMyPage] = (0, import_react20.useState)(1);
+  const [myHasMore, setMyHasMore] = (0, import_react20.useState)(false);
+  const [myMoreBusy, setMyMoreBusy] = (0, import_react20.useState)(false);
+  const [myDetail, setMyDetail] = (0, import_react20.useState)(null);
+  const [myDetailLoading, setMyDetailLoading] = (0, import_react20.useState)(false);
+  const [myDetailErr, setMyDetailErr] = (0, import_react20.useState)("");
   const doExport = async (dir, tag) => {
     if (busy) return;
     setBusy(tag || "export");
@@ -8136,6 +8513,69 @@ function TicketModal({ t, onClose }) {
     } catch (e) {
     }
   };
+  const loadMyTickets = async (page = 1) => {
+    const p = Math.max(1, Number(page) || 1);
+    if (p === 1) {
+      setMyErr("");
+      setMyTickets(null);
+    } else {
+      if (myMoreBusy) return;
+      setMyMoreBusy(true);
+    }
+    try {
+      const r = await fetch(API_P + "/browserctl/api/server/tickets?page=" + p, { cache: "no-store" });
+      let j = {};
+      try {
+        j = await r.json();
+      } catch (e) {
+      }
+      if (!j || !j.ok) {
+        setMyLoggedIn(j && j.loggedIn !== false);
+        setMyErr(j && j.error || (r.status === 404 ? t("ticketExportHostOld") : "HTTP " + r.status));
+        if (p === 1) setMyTickets([]);
+        return;
+      }
+      setMyLoggedIn(true);
+      const list = Array.isArray(j.tickets) ? j.tickets : [];
+      setMyTickets((prev) => p === 1 ? list : (prev || []).concat(list));
+      setMyPage(Number(j.page) || p);
+      setMyHasMore(j.hasMore === true);
+      setMyErr("");
+    } catch (e) {
+      if (p === 1) setMyTickets([]);
+      setMyErr(String(e && e.message || e));
+    } finally {
+      if (p === 1) setMyDetail(null);
+      else setMyMoreBusy(false);
+    }
+  };
+  const openMyTicket = async (id) => {
+    if (!id) return;
+    setMyDetail(null);
+    setMyDetailErr("");
+    setMyDetailLoading(true);
+    try {
+      const r = await fetch(API_P + "/browserctl/api/server/ticket?id=" + encodeURIComponent(id), { cache: "no-store" });
+      let j = {};
+      try {
+        j = await r.json();
+      } catch (e) {
+      }
+      if (!j || !j.ok || !j.ticket) {
+        setMyDetailErr(j && j.error || (r.status === 404 ? t("ticketExportHostOld") : "HTTP " + r.status));
+        return;
+      }
+      setMyDetail(j.ticket);
+      setMyTickets((prev) => (prev || []).map((x) => x.id === id ? { ...x, unread: false } : x));
+    } catch (e) {
+      setMyDetailErr(String(e && e.message || e));
+    } finally {
+      setMyDetailLoading(false);
+    }
+  };
+  (0, import_react20.useEffect)(() => {
+    loadMyTickets(1);
+  }, []);
   const revealFolder = async () => {
     if (!exported || busy) return;
     setBusy("reveal");
@@ -8191,41 +8631,125 @@ function TicketModal({ t, onClose }) {
     }
     setPickMode(true);
   };
-  return /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(BaseModal, { t, title: t("tickets"), subtitle: t("ticketExportSubtitle"), onClose, className: "dshBrowserCtlPanelNested dshBrowserCtlPanelTicket", children: /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "dshBrowserCtlTicketBody", children: [
-    err ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("p", { className: "dshBrowserCtlCfgErr", children: err }) : null,
-    info ? /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("p", { className: "dshBrowserCtlCfgNote", children: info }) : null,
-    /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { className: "dshBrowserCtlActions dshBrowserCtlTicketActions", children: /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { variant: "primary", size: "sm", disabled: !!busy, onClick: () => doExport("", "export"), children: busy === "export" ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(import_jsx_runtime19.Fragment, { children: [
-      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+  return /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(BaseModal, { t, title: t("tickets"), subtitle: t("ticketExportSubtitle"), onClose, className: "dshBrowserCtlPanelNested dshBrowserCtlPanelTicket", children: /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { className: "dshBrowserCtlTicketBody", children: [
+    err ? /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("p", { className: "dshBrowserCtlCfgErr", children: err }) : null,
+    info ? /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("p", { className: "dshBrowserCtlCfgNote", children: info }) : null,
+    /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("section", { className: "dshBrowserCtlMyTickets", "aria-label": t("ticketMineTitle"), children: [
+      /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { className: "dshBrowserCtlMyTicketsHead", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("div", { className: "dshBrowserCtlMyTicketsTitle", children: t("ticketMineTitle") }),
+          /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("div", { className: "dshBrowserCtlMyTicketsSub", children: t("ticketMineHint") })
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Button, { variant: "secondary", size: "sm", onClick: () => loadMyTickets(1), children: t("ticketMineRefresh") })
+      ] }),
+      myErr ? /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("p", { className: "dshBrowserCtlCfgErr", children: myErr }) : null,
+      myDetailLoading ? /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("p", { className: "dshBrowserCtlMyTicketsEmpty", children: t("ticketLoading") }) : null,
+      myDetailErr ? /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("p", { className: "dshBrowserCtlCfgErr", children: myDetailErr }) : null,
+      !myLoggedIn ? /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("p", { className: "dshBrowserCtlMyTicketsEmpty", children: t("ticketMineLoginHint") }) : null,
+      myLoggedIn && myDetail ? /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { className: "dshBrowserCtlMyTicketDetail", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("button", { type: "button", className: "dshBrowserCtlMyTicketsBack", onClick: () => {
+          setMyDetail(null);
+          setMyDetailErr("");
+        }, children: [
+          "\u2190 ",
+          t("ticketMineBack")
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { className: "dshBrowserCtlMyTicketsItemHead", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { className: "dshBrowserCtlMyTicketsStatus", children: myDetail.statusLabel || myDetail.status }),
+          /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("span", { className: "dshBrowserCtlMyTicketsId", children: [
+            "#",
+            myDetail.id
+          ] })
+        ] }),
+        /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("div", { className: "dshBrowserCtlMyTicketsItemTitle", children: myDetail.title }),
+        /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("div", { className: "dshBrowserCtlMyTicketsMeta", children: fmtAbsolute(myDetail.updatedAt || myDetail.createdAt, "date") }),
+        /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("div", { className: "dshBrowserCtlMyTicketsTimelineTitle", children: t("ticketMineTimeline") }),
+        (Array.isArray(myDetail.posts) ? myDetail.posts : []).map((p, i) => /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { className: "dshBrowserCtlMyTicketsPost", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { className: "dshBrowserCtlMyTicketsPostMeta", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { children: p.role === "admin" ? t("ticketRoleAdmin") : t("ticketRoleMe") }),
+            /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { children: fmtAbsolute(p.at, "date") })
+          ] }),
+          /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("div", { className: "dshBrowserCtlMyTicketsPostBody", children: p.body || "" }),
+          Array.isArray(p.attachments) && p.attachments.length ? /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { className: "dshBrowserCtlMyTicketsMeta", children: [
+            t("ticketMineAttachments"),
+            ": ",
+            p.attachments.map((a) => a.name || a.fileId || "").join("\u3001")
+          ] }) : null
+        ] }, p.id || i))
+      ] }) : null,
+      myLoggedIn && !myDetail && !myDetailLoading ? myTickets === null ? /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("p", { className: "dshBrowserCtlMyTicketsEmpty", children: t("ticketLoading") }) : /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(import_jsx_runtime20.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("div", { className: "dshBrowserCtlMyTicketsTools", children: /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(
+          "button",
+          {
+            type: "button",
+            className: "dshBrowserCtlMyTicketsFilter",
+            "data-on": myOnlyUnread ? "true" : "false",
+            "aria-pressed": myOnlyUnread,
+            onClick: () => setMyOnlyUnread((v) => !v),
+            children: [
+              t("ticketMineUnreadOnly"),
+              " ",
+              myTickets.filter((x) => x.unread).length || ""
+            ]
+          }
+        ) }),
+        !myTickets.filter((x) => !myOnlyUnread || x.unread).length ? /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("p", { className: "dshBrowserCtlMyTicketsEmpty", children: myOnlyUnread ? t("ticketMineNoUnread") : t("ticketMineEmpty") }) : myTickets.filter((x) => !myOnlyUnread || x.unread).map((tk) => /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(
+          "button",
+          {
+            type: "button",
+            className: "dshBrowserCtlMyTicketsItem",
+            "data-unread": tk.unread ? "true" : "false",
+            onClick: () => openMyTicket(tk.id),
+            children: [
+              /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("span", { className: "dshBrowserCtlMyTicketsItemHead", children: [
+                /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { className: "dshBrowserCtlMyTicketsStatus", children: tk.statusLabel || tk.status }),
+                /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("span", { className: "dshBrowserCtlMyTicketsId", children: [
+                  "#",
+                  tk.id
+                ] })
+              ] }),
+              /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { className: "dshBrowserCtlMyTicketsItemTitle", children: tk.title }),
+              tk.unread ? /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { className: "dshBrowserCtlMyTicketsUnread", children: t("ticketMineUnread") }) : null,
+              tk.lastReply ? /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { className: "dshBrowserCtlMyTicketsMeta", children: tk.lastReply }) : null
+            ]
+          },
+          tk.id
+        )),
+        myHasMore ? /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Button, { variant: "secondary", size: "sm", disabled: myMoreBusy, onClick: () => loadMyTickets(myPage + 1), children: myMoreBusy ? t("ticketLoading") : t("ticketMineMore") }) : null
+      ] }) : null
+    ] }),
+    /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("div", { className: "dshBrowserCtlActions dshBrowserCtlTicketActions", children: /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Button, { variant: "primary", size: "sm", disabled: !!busy, onClick: () => doExport("", "export"), children: busy === "export" ? /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(import_jsx_runtime20.Fragment, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
       " ",
       t("ticketExporting")
     ] }) : exported ? t("ticketExportAgain") : t("ticketExportDo") }) }),
-    exported ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "dshBrowserCtlTicketDone", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { className: "dshBrowserCtlTicketDoneTitle", children: t("ticketExportDone") }),
-      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("div", { className: "dshBrowserCtlTicketDonePath", children: exported.path }),
-      /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "dshBrowserCtlTicketDoneBtns", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { variant: "secondary", size: "sm", disabled: !!busy, onClick: revealFolder, children: busy === "reveal" ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(import_jsx_runtime19.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+    exported ? /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { className: "dshBrowserCtlTicketDone", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("div", { className: "dshBrowserCtlTicketDoneTitle", children: t("ticketExportDone") }),
+      /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("div", { className: "dshBrowserCtlTicketDonePath", children: exported.path }),
+      /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { className: "dshBrowserCtlTicketDoneBtns", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Button, { variant: "secondary", size: "sm", disabled: !!busy, onClick: revealFolder, children: busy === "reveal" ? /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(import_jsx_runtime20.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
           " ",
           t("ticketOpening")
         ] }) : t("ticketOpenFolder") }),
-        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { variant: "secondary", size: "sm", onClick: copyPath, children: t("ticketCopyPath") })
+        /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Button, { variant: "secondary", size: "sm", onClick: copyPath, children: t("ticketCopyPath") })
       ] })
     ] }) : null,
-    /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("p", { className: "dshBrowserCtlTicketDestHead", children: t("ticketDestTitle") }),
-    /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("button", { type: "button", className: "dshBrowserCtlTicketDest", onClick: openWeb, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "dshBrowserCtlTicketDestTitle", children: t("ticketOpenWeb") }),
-      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "dshBrowserCtlTicketDestDesc", children: t("ticketOpenWebDesc") })
+    /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("p", { className: "dshBrowserCtlTicketDestHead", children: t("ticketDestTitle") }),
+    /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("button", { type: "button", className: "dshBrowserCtlTicketDest", onClick: openWeb, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { className: "dshBrowserCtlTicketDestTitle", children: t("ticketOpenWeb") }),
+      /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { className: "dshBrowserCtlTicketDestDesc", children: t("ticketOpenWebDesc") })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("button", { type: "button", className: "dshBrowserCtlTicketDest", disabled: !exported, onClick: saveToFolder, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "dshBrowserCtlTicketDestTitle", children: t("ticketSaveOther") }),
-      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "dshBrowserCtlTicketDestDesc", children: t("ticketSaveOtherDesc") })
+    /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("button", { type: "button", className: "dshBrowserCtlTicketDest", disabled: !exported, onClick: saveToFolder, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { className: "dshBrowserCtlTicketDestTitle", children: t("ticketSaveOther") }),
+      /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { className: "dshBrowserCtlTicketDestDesc", children: t("ticketSaveOtherDesc") })
     ] }),
-    /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("button", { type: "button", className: "dshBrowserCtlTicketDest", disabled: !exported, onClick: copyContent, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "dshBrowserCtlTicketDestTitle", children: t("ticketCopyContent") }),
-      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "dshBrowserCtlTicketDestDesc", children: t("ticketCopyContentDesc") })
+    /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("button", { type: "button", className: "dshBrowserCtlTicketDest", disabled: !exported, onClick: copyContent, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { className: "dshBrowserCtlTicketDestTitle", children: t("ticketCopyContent") }),
+      /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { className: "dshBrowserCtlTicketDestDesc", children: t("ticketCopyContentDesc") })
     ] }),
-    pickMode ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)("div", { className: "dshBrowserCtlTicketPickRow", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(
+    pickMode ? /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { className: "dshBrowserCtlTicketPickRow", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(
         "input",
         {
           className: "dshBrowserCtlTicketInput dshBrowserCtlTicketPickInput",
@@ -8240,23 +8764,23 @@ function TicketModal({ t, onClose }) {
           }
         }
       ),
-      /* @__PURE__ */ (0, import_jsx_runtime19.jsx)(Button, { variant: "secondary", size: "sm", disabled: !!busy || !pickPath.trim(), onClick: () => doExport(pickPath.trim(), "save"), children: busy === "save" ? /* @__PURE__ */ (0, import_jsx_runtime19.jsxs)(import_jsx_runtime19.Fragment, { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+      /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Button, { variant: "secondary", size: "sm", disabled: !!busy || !pickPath.trim(), onClick: () => doExport(pickPath.trim(), "save"), children: busy === "save" ? /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)(import_jsx_runtime20.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
         " ",
         t("ticketSaving")
       ] }) : t("ticketSaveGo") })
     ] }) : null,
-    /* @__PURE__ */ (0, import_jsx_runtime19.jsx)("p", { className: "dshBrowserCtlCfgNote dshBrowserCtlTicketNoteEnd", children: t("ticketExportNote") })
+    /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("p", { className: "dshBrowserCtlCfgNote dshBrowserCtlTicketNoteEnd", children: t("ticketExportNote") })
   ] }) });
 }
 
 // src/client/cards/first-run-guide.jsx
-var import_react20 = require("react");
+var import_react21 = require("react");
 var import_qrcode = __toESM(require_browser(), 1);
-var import_jsx_runtime20 = require("react/jsx-runtime");
+var import_jsx_runtime21 = require("react/jsx-runtime");
 function FirstRunGuide({ t, onSkip }) {
-  const [qr, setQr] = (0, import_react20.useState)("");
-  (0, import_react20.useEffect)(() => {
+  const [qr, setQr] = (0, import_react21.useState)("");
+  (0, import_react21.useEffect)(() => {
     let alive = true;
     import_qrcode.default.toDataURL(ABOUT_LINKS.website + "#download", { margin: 1, width: 220 }).then((u) => {
       if (alive) setQr(u);
@@ -8266,61 +8790,61 @@ function FirstRunGuide({ t, onSkip }) {
       alive = false;
     };
   }, []);
-  return /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { style: { display: "flex", gap: 14, alignItems: "flex-start", padding: "10px 2px 2px" }, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("div", { style: { flex: "1 1 auto", minWidth: 0 }, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("p", { style: { margin: "0 0 6px", fontSize: 12.5, fontWeight: 600 }, children: t("guideTitle") }),
-      /* @__PURE__ */ (0, import_jsx_runtime20.jsxs)("ol", { style: { margin: 0, paddingLeft: 18, fontSize: 11.5, lineHeight: "18px", color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("li", { children: t("guideStep1").replace("{v}", VERSION) }),
-        /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("li", { children: t("guideStep2") }),
-        /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("li", { children: t("guideStep3") })
+  return /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { style: { display: "flex", gap: 14, alignItems: "flex-start", padding: "10px 2px 2px" }, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { style: { flex: "1 1 auto", minWidth: 0 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { style: { margin: "0 0 6px", fontSize: 12.5, fontWeight: 600 }, children: t("guideTitle") }),
+      /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("ol", { style: { margin: 0, paddingLeft: 18, fontSize: 11.5, lineHeight: "18px", color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("li", { children: t("guideStep1").replace("{v}", VERSION) }),
+        /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("li", { children: t("guideStep2") }),
+        /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("li", { children: t("guideStep3") })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("div", { style: { marginTop: 10 }, children: /* @__PURE__ */ (0, import_jsx_runtime20.jsx)(Button, { variant: "primary", size: "sm", onClick: onSkip, children: t("guideSkip") }) })
+      /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { style: { marginTop: 10 }, children: /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "primary", size: "sm", onClick: onSkip, children: t("guideSkip") }) })
     ] }),
-    qr ? /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("div", { style: { flex: "none", width: 128, height: 128, padding: 6, borderRadius: 8, background: "#fff" }, children: /* @__PURE__ */ (0, import_jsx_runtime20.jsx)("img", { alt: t("guideQrAlt"), src: qr, style: { width: "100%", height: "100%", display: "block" } }) }) : null
+    qr ? /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { style: { flex: "none", width: 128, height: 128, padding: 6, borderRadius: 8, background: "#fff" }, children: /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("img", { alt: t("guideQrAlt"), src: qr, style: { width: "100%", height: "100%", display: "block" } }) }) : null
   ] });
 }
 
 // src/client/overlay.jsx
-var import_jsx_runtime21 = require("react/jsx-runtime");
+var import_jsx_runtime22 = require("react/jsx-runtime");
 function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   const open = useStore((state) => state.open);
-  const [reloadToken, setReloadToken] = (0, import_react21.useState)(0);
-  const [deviceToken, setDeviceToken] = (0, import_react21.useState)(0);
-  const [copied, setCopied] = (0, import_react21.useState)(false);
-  const [busy, setBusy] = (0, import_react21.useState)("");
-  const busyRef = (0, import_react21.useRef)(false);
-  const startPendingRef = (0, import_react21.useRef)(false);
-  const [tab, setTab] = (0, import_react21.useState)(initialTab || "connect");
-  const [uses, setUses] = (0, import_react21.useState)(1);
-  const [aboutOpen, setAboutOpen] = (0, import_react21.useState)(false);
-  const [configOpen, setConfigOpen] = (0, import_react21.useState)(false);
-  const [accountOpen, setAccountOpen] = (0, import_react21.useState)(false);
-  const [loginPrompt, setLoginPrompt] = (0, import_react21.useState)(false);
-  const [ticketOpen, setTicketOpen] = (0, import_react21.useState)(false);
-  const [startErr, setStartErr] = (0, import_react21.useState)("");
-  const [canElevate, setCanElevate] = (0, import_react21.useState)(false);
-  const [elevNeed, setElevNeed] = (0, import_react21.useState)("");
-  const [canFixAv, setCanFixAv] = (0, import_react21.useState)(false);
-  const [acctMe, setAcctMe] = (0, import_react21.useState)(null);
-  const [msgData, setMsgData] = (0, import_react21.useState)({ messages: [], loggedIn: false, unread: 0 });
-  const [msgPopOpen, setMsgPopOpen] = (0, import_react21.useState)(false);
-  const [cfgMode, setCfgMode] = (0, import_react21.useState)("official");
-  const [updateInfo, setUpdateInfo] = (0, import_react21.useState)(null);
-  const [updTick, setUpdTick] = (0, import_react21.useState)(0);
+  const [reloadToken, setReloadToken] = (0, import_react22.useState)(0);
+  const [deviceToken, setDeviceToken] = (0, import_react22.useState)(0);
+  const [copied, setCopied] = (0, import_react22.useState)(false);
+  const [busy, setBusy] = (0, import_react22.useState)("");
+  const busyRef = (0, import_react22.useRef)(false);
+  const startPendingRef = (0, import_react22.useRef)(false);
+  const [tab, setTab] = (0, import_react22.useState)(initialTab || "connect");
+  const [uses, setUses] = (0, import_react22.useState)(1);
+  const [aboutOpen, setAboutOpen] = (0, import_react22.useState)(false);
+  const [configOpen, setConfigOpen] = (0, import_react22.useState)(false);
+  const [accountOpen, setAccountOpen] = (0, import_react22.useState)(false);
+  const [loginPrompt, setLoginPrompt] = (0, import_react22.useState)(false);
+  const [ticketOpen, setTicketOpen] = (0, import_react22.useState)(false);
+  const [startErr, setStartErr] = (0, import_react22.useState)("");
+  const [canElevate, setCanElevate] = (0, import_react22.useState)(false);
+  const [elevNeed, setElevNeed] = (0, import_react22.useState)("");
+  const [canFixAv, setCanFixAv] = (0, import_react22.useState)(false);
+  const [acctMe, setAcctMe] = (0, import_react22.useState)(null);
+  const [msgData, setMsgData] = (0, import_react22.useState)({ messages: [], loggedIn: false, unread: 0 });
+  const [msgPopOpen, setMsgPopOpen] = (0, import_react22.useState)(false);
+  const [cfgMode, setCfgMode] = (0, import_react22.useState)("official");
+  const [updateInfo, setUpdateInfo] = (0, import_react22.useState)(null);
+  const [updTick, setUpdTick] = (0, import_react22.useState)(0);
   const pluginUpdatePending = !!(updateInfo && updateInfo.hasUpdate && updateInfo.latest && lsGet("dsh_plugin_upd_dismiss_" + updateInfo.latest) !== "1");
-  const [updPromptClosed, setUpdPromptClosed] = (0, import_react21.useState)("");
-  const [pairSeg, setPairSeg] = (0, import_react21.useState)("temp");
-  const [stopConfirm, setStopConfirm] = (0, import_react21.useState)(false);
-  const [settingsOpen, setSettingsOpen] = (0, import_react21.useState)(false);
-  const [starAskClosed, setStarAskClosed] = (0, import_react21.useState)(() => lsGet(STAR_ASK_KEY) === "1");
-  const [guideHidden, setGuideHidden] = (0, import_react21.useState)(false);
-  const [hasPaired, setHasPaired] = (0, import_react21.useState)(true);
-  const [pairedKnown, setPairedKnown] = (0, import_react21.useState)(false);
-  const [hotReloading, setHotReloading] = (0, import_react21.useState)(false);
-  const [hotReloadMsg, setHotReloadMsg] = (0, import_react21.useState)("");
-  const [dshRestarting, setDshRestarting] = (0, import_react21.useState)(false);
-  const [unlagAvailable, setUnlagAvailable] = (0, import_react21.useState)(false);
-  const restartBaselineRef = (0, import_react21.useRef)(null);
+  const [updPromptClosed, setUpdPromptClosed] = (0, import_react22.useState)("");
+  const [pairSeg, setPairSeg] = (0, import_react22.useState)("temp");
+  const [stopConfirm, setStopConfirm] = (0, import_react22.useState)(false);
+  const [settingsOpen, setSettingsOpen] = (0, import_react22.useState)(false);
+  const [starAskClosed, setStarAskClosed] = (0, import_react22.useState)(() => lsGet(STAR_ASK_KEY) === "1");
+  const [guideHidden, setGuideHidden] = (0, import_react22.useState)(false);
+  const [hasPaired, setHasPaired] = (0, import_react22.useState)(true);
+  const [pairedKnown, setPairedKnown] = (0, import_react22.useState)(false);
+  const [hotReloading, setHotReloading] = (0, import_react22.useState)(false);
+  const [hotReloadMsg, setHotReloadMsg] = (0, import_react22.useState)("");
+  const [dshRestarting, setDshRestarting] = (0, import_react22.useState)(false);
+  const [unlagAvailable, setUnlagAvailable] = (0, import_react22.useState)(false);
+  const restartBaselineRef = (0, import_react22.useRef)(null);
   const guideVisible = !guideHidden && pairedKnown && !hasPaired && !(cfgMode === "official" && !acctMe);
   const pluginForceUpd = !!(open && !IS_TEST && updateInfo && Number(updateInfo.minSupportedCode) > 0 && versionCodeOf(VERSION) > 0 && versionCodeOf(VERSION) < Number(updateInfo.minSupportedCode));
   const pluginUpdPrompt = !!(pluginUpdatePending && open && !IS_TEST && !pluginForceUpd && (!updateInfo || updPromptClosed !== String(updateInfo.latest)));
@@ -8332,9 +8856,9 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
       setUpdTick((x) => x + 1);
     }
   };
-  const panel = (0, import_react21.useRef)(null);
-  const bellRef = (0, import_react21.useRef)(null);
-  const healTriedRef = (0, import_react21.useRef)(0);
+  const panel = (0, import_react22.useRef)(null);
+  const bellRef = (0, import_react22.useRef)(null);
+  const healTriedRef = (0, import_react22.useRef)(0);
   const { data, error, expiresAt, status, retrying } = useQr(open, reloadToken, uses, t);
   const left = useCountdown(expiresAt);
   const run = async (label, fn) => {
@@ -8361,10 +8885,10 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
       setAcctMe(null);
     }
   };
-  (0, import_react21.useEffect)(() => {
+  (0, import_react22.useEffect)(() => {
     if (open) loadAcctMe();
   }, [open, reloadToken]);
-  (0, import_react21.useEffect)(() => {
+  (0, import_react22.useEffect)(() => {
     let alive = true;
     fetch(API_P + "/browserctl/api/totp", { cache: "no-store" }).then((r) => r.text().then((tx) => {
       try {
@@ -8397,10 +8921,10 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
     } catch {
     }
   };
-  (0, import_react21.useEffect)(() => {
+  (0, import_react22.useEffect)(() => {
     if (open) loadMsgs();
   }, [open, reloadToken]);
-  (0, import_react21.useEffect)(() => {
+  (0, import_react22.useEffect)(() => {
     if (!open) return;
     const h = setInterval(loadMsgs, 6e4);
     return () => clearInterval(h);
@@ -8409,9 +8933,12 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
     setMsgPopOpen(false);
     loadMsgs();
   };
-  const msgUnreadCount = msgData.loggedIn ? msgData.unread || 0 : (msgData.messages || []).filter((m) => !msgIsSeen(m)).length;
+  const msgUnreadCount = msgData.loggedIn ? msgData.unread || 0 : (() => {
+    const read = msgLocalReadIds();
+    return (msgData.messages || []).filter((m) => !msgIsSeen(m) && !read.has(m.id)).length;
+  })();
   const msgShowDot = !msgPopOpen && msgUnreadCount > 0;
-  (0, import_react21.useEffect)(() => {
+  (0, import_react22.useEffect)(() => {
     let cancelled = false;
     fetch(API_P + "/browserctl/api/update-check", { cache: "no-store" }).then((r) => r.json()).then((j) => {
       if (!cancelled && j) setUpdateInfo(j);
@@ -8421,7 +8948,7 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
       cancelled = true;
     };
   }, []);
-  (0, import_react21.useEffect)(() => {
+  (0, import_react22.useEffect)(() => {
     if (!open) return;
     let cancelled = false;
     fetch(API_P + "/browserctl/api/update-check", { cache: "no-store" }).then((r) => r.json()).then((j) => {
@@ -8432,7 +8959,7 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
       cancelled = true;
     };
   }, [open]);
-  (0, import_react21.useEffect)(() => {
+  (0, import_react22.useEffect)(() => {
     if (!open) return;
     fetch(API_P + "/browserctl/api/config", { cache: "no-store" }).then((r) => r.json().then((j) => {
       if (j && j.mode) setCfgMode(j.mode);
@@ -8589,16 +9116,16 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   };
   const rebuildChain = () => run("rebuild", rebuildTunnel);
   const fixAvChain = () => run("avfix", async () => {
-    let msg = "";
+    let msg2 = "";
     try {
       const r = await fetch(API_P + "/browserctl/api/fix-av", { cache: "no-store" });
       const j = await r.json().catch(() => ({}));
-      if (!j || !j.ok) msg = j && j.error || "HTTP " + r.status;
+      if (!j || !j.ok) msg2 = j && j.error || "HTTP " + r.status;
     } catch (e) {
-      msg = String(e && e.message || e);
+      msg2 = String(e && e.message || e);
     }
-    if (msg) {
-      setStartErr(msg);
+    if (msg2) {
+      setStartErr(msg2);
       await new Promise((r2) => setTimeout(r2, 300));
       setReloadToken((x) => x + 1);
       return false;
@@ -8613,12 +9140,12 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   const openPanelChain = () => run("open", async () => {
     const w = window.open("", "_blank");
     const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
-    const fail = (msg) => {
+    const fail = (msg2) => {
       try {
         if (w && !w.closed) {
           w.document.title = t("openFailed");
           w.document.body.style.cssText = "margin:0;background:#141519;color:#d8dade;font-family:system-ui,'Segoe UI',sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh";
-          w.document.body.innerHTML = '<div style="max-width:460px;padding:0 24px;text-align:center"><div style="font-size:15px;margin-bottom:10px">' + esc(t("openFailed")) + '</div><div style="font-size:12px;line-height:1.7;opacity:.75;white-space:pre-wrap;text-align:left">' + esc(msg) + "</div></div>";
+          w.document.body.innerHTML = '<div style="max-width:460px;padding:0 24px;text-align:center"><div style="font-size:15px;margin-bottom:10px">' + esc(t("openFailed")) + '</div><div style="font-size:12px;line-height:1.7;opacity:.75;white-space:pre-wrap;text-align:left">' + esc(msg2) + "</div></div>";
         }
       } catch {
       }
@@ -8678,7 +9205,7 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
     await new Promise((r) => setTimeout(r, 400));
     setReloadToken((x) => x + 1);
   });
-  (0, import_react21.useEffect)(() => {
+  (0, import_react22.useEffect)(() => {
     if (!open) return;
     panel.current?.querySelector("button")?.focus();
     const onKeyDown = (event) => {
@@ -8697,7 +9224,7 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
   }, [actions, open, aboutOpen, configOpen, accountOpen, loginPrompt, ticketOpen, msgPopOpen, settingsOpen]);
-  (0, import_react21.useEffect)(() => {
+  (0, import_react22.useEffect)(() => {
     if (!open) return;
     let alive = true;
     const beat = () => fetch(API_P + "/browserctl-gate/heartbeat", { cache: "no-store" }).catch(() => {
@@ -8711,12 +9238,12 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
       clearInterval(hb);
     };
   }, [open]);
-  (0, import_react21.useEffect)(() => {
+  (0, import_react22.useEffect)(() => {
     if (!copied) return;
     const id = setTimeout(() => setCopied(false), 1600);
     return () => clearTimeout(id);
   }, [copied]);
-  (0, import_react21.useEffect)(() => {
+  (0, import_react22.useEffect)(() => {
     if (!stopConfirm) return;
     const id = setTimeout(() => setStopConfirm(false), 2600);
     return () => clearTimeout(id);
@@ -8726,7 +9253,7 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   const hostSupportsHotReload = !!(ctl && (ctl.hostFeatures && ctl.hostFeatures.hotReload === true || hostVersion !== "" && cmpVer3(hostVersion, HOT_RELOAD_SINCE) >= 0));
   const hostSupportsDshRestart = !!(ctl && ctl.hostFeatures && ctl.hostFeatures.dshRestart === true);
   const gateVisible = !!(open && ctl && hostVersionMismatch(VERSION, ctl.hostVersion));
-  (0, import_react21.useEffect)(() => {
+  (0, import_react22.useEffect)(() => {
     if (!gateVisible) {
       setUnlagAvailable(false);
       return;
@@ -8745,7 +9272,7 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
       alive = false;
     };
   }, [gateVisible, hostVersion, ctl && ctl.hostPid]);
-  (0, import_react21.useEffect)(() => {
+  (0, import_react22.useEffect)(() => {
     if (gateVisible && ctl && !restartBaselineRef.current) {
       restartBaselineRef.current = { pid: ctl.hostPid || 0, startedAt: ctl.hostStartedAt || 0 };
     }
@@ -8902,13 +9429,13 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   const avLikely = !!(canFixAv && /杀软|杀毒|Defender|PUA|WinError\s*5|拒绝访问|Access is denied|受保护|权限/i.test(lastErrText));
   const uiErr = ctl && ctlBuilding && ctl.tunnelError ? ctl.tunnelError : startErr || error || "";
   const actionErr = startErr || "";
-  (0, import_react21.useEffect)(() => {
+  (0, import_react22.useEffect)(() => {
     if (ctlReady && startErr) setStartErr("");
   }, [ctlReady, startErr]);
-  const [wpData, setWpData] = (0, import_react21.useState)(null);
-  const [wpBusy, setWpBusy] = (0, import_react21.useState)("");
-  const [wpErr, setWpErr] = (0, import_react21.useState)("");
-  (0, import_react21.useEffect)(() => {
+  const [wpData, setWpData] = (0, import_react22.useState)(null);
+  const [wpBusy, setWpBusy] = (0, import_react22.useState)("");
+  const [wpErr, setWpErr] = (0, import_react22.useState)("");
+  (0, import_react22.useEffect)(() => {
     if (!open) return;
     let alive = true;
     let h = null;
@@ -8946,7 +9473,7 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
       stop();
     };
   }, [open, reloadToken]);
-  (0, import_react21.useEffect)(() => {
+  (0, import_react22.useEffect)(() => {
     if (typeof window === "undefined") return;
     const onPanel = (e) => {
       if (e && e.detail && e.detail.open === true) actions.open();
@@ -8954,7 +9481,7 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
     window.addEventListener(PANEL_EVT, onPanel);
     return () => window.removeEventListener(PANEL_EVT, onPanel);
   }, [actions]);
-  (0, import_react21.useEffect)(() => {
+  (0, import_react22.useEffect)(() => {
     if (open) return;
     if (typeof window === "undefined") return;
     try {
@@ -8962,11 +9489,11 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
     } catch (_) {
     }
   }, [open]);
-  const [apMsg, setApMsg] = (0, import_react21.useState)(null);
-  const [apAckErr, setApAckErr] = (0, import_react21.useState)("");
-  const [apAcking, setApAcking] = (0, import_react21.useState)(false);
-  const apShownRef = (0, import_react21.useRef)({});
-  (0, import_react21.useEffect)(() => {
+  const [apMsg, setApMsg] = (0, import_react22.useState)(null);
+  const [apAckErr, setApAckErr] = (0, import_react22.useState)("");
+  const [apAcking, setApAcking] = (0, import_react22.useState)(false);
+  const apShownRef = (0, import_react22.useRef)({});
+  (0, import_react22.useEffect)(() => {
     if (!open) return;
     const keep = apMsg && apMsg.id;
     apShownRef.current = {};
@@ -9084,57 +9611,57 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   if (!open) return null;
   if (ctl && hostVersionMismatch(VERSION, ctl.hostVersion)) {
     const hv = ctl.hostVersion ? "v" + ctl.hostVersion : t("restartGateHostOld");
-    return /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "dshBrowserCtlOverlay", role: "dialog", "aria-modal": "true", "aria-label": t("tab"), children: [
-      /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("button", { className: "dshBrowserCtlOverlayMask", type: "button", "aria-label": t("close"), onClick: () => actions.close() }),
-      /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("section", { className: "dshBrowserCtlPanel", style: { maxWidth: 430 }, children: /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { style: { padding: "22px 18px 20px", textAlign: "center" }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { style: { margin: "0 0 8px", fontSize: 15, fontWeight: 600 }, children: t("restartGateTitle") }),
-        /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { style: { margin: "0 0 6px", fontSize: 12.5, lineHeight: "19px", color: "var(--dsw-alias-label-secondary,#a0a4ad)" }, children: t("restartGateBody").replace("{cv}", VERSION).replace("{hv}", hv) }),
-        /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { style: { margin: "0 0 16px", fontSize: 11, color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("restartGateHint") }),
-        !hostSupportsHotReload && !unlagAvailable && !hostSupportsDshRestart && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { style: { margin: "0 0 14px", fontSize: 11, lineHeight: "17px", color: "var(--dsw-alias-label-secondary,#a0a4ad)" }, children: t("restartGateOldHostHint") }),
-        /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, justifyContent: "center", alignItems: "center" }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "ghost", size: "sm", onClick: () => actions.close(), children: t("restartGateLater") }),
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "ghost", size: "sm", onClick: recheckAfterRestart, children: t("restartGateRecheck") }),
-          hostSupportsHotReload ? /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "primary", size: "sm", disabled: hotReloading, onClick: hotReloadNow, children: hotReloading ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
-            /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+    return /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "dshBrowserCtlOverlay", role: "dialog", "aria-modal": "true", "aria-label": t("tab"), children: [
+      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("button", { className: "dshBrowserCtlOverlayMask", type: "button", "aria-label": t("close"), onClick: () => actions.close() }),
+      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("section", { className: "dshBrowserCtlPanel", style: { maxWidth: 430 }, children: /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { style: { padding: "22px 18px 20px", textAlign: "center" }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("p", { style: { margin: "0 0 8px", fontSize: 15, fontWeight: 600 }, children: t("restartGateTitle") }),
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("p", { style: { margin: "0 0 6px", fontSize: 12.5, lineHeight: "19px", color: "var(--dsw-alias-label-secondary,#a0a4ad)" }, children: t("restartGateBody").replace("{cv}", VERSION).replace("{hv}", hv) }),
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("p", { style: { margin: "0 0 16px", fontSize: 11, color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("restartGateHint") }),
+        !hostSupportsHotReload && !unlagAvailable && !hostSupportsDshRestart && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("p", { style: { margin: "0 0 14px", fontSize: 11, lineHeight: "17px", color: "var(--dsw-alias-label-secondary,#a0a4ad)" }, children: t("restartGateOldHostHint") }),
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { style: { display: "flex", flexWrap: "wrap", gap: 8, justifyContent: "center", alignItems: "center" }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { variant: "ghost", size: "sm", onClick: () => actions.close(), children: t("restartGateLater") }),
+          /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { variant: "ghost", size: "sm", onClick: recheckAfterRestart, children: t("restartGateRecheck") }),
+          hostSupportsHotReload ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { variant: "primary", size: "sm", disabled: hotReloading, onClick: hotReloadNow, children: hotReloading ? /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(import_jsx_runtime22.Fragment, { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
             " ",
             t("hotReloadDoing")
-          ] }) : t("hotReloadBtn") }) : unlagAvailable ? /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "primary", size: "sm", disabled: hotReloading, onClick: unlagReloadNow, children: hotReloading ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
-            /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+          ] }) : t("hotReloadBtn") }) : unlagAvailable ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { variant: "primary", size: "sm", disabled: hotReloading, onClick: unlagReloadNow, children: hotReloading ? /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(import_jsx_runtime22.Fragment, { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
             " ",
             t("unlagReloadDoing")
           ] }) : t("unlagReloadBtn") }) : null,
-          hostSupportsDshRestart && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
+          hostSupportsDshRestart && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
             Button,
             {
               variant: hostSupportsHotReload || unlagAvailable ? "ghost" : "primary",
               size: "sm",
               disabled: dshRestarting || hotReloading,
               onClick: dshRestartNow,
-              children: dshRestarting ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
-                /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+              children: dshRestarting ? /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(import_jsx_runtime22.Fragment, { children: [
+                /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
                 " ",
                 t("dshRestartDoing")
               ] }) : t("dshRestartBtn")
             }
           )
         ] }),
-        hotReloadMsg && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { style: { margin: "10px 0 0", fontSize: 11, lineHeight: "17px", color: "var(--dsw-alias-status-danger,#e5484d)" }, children: hotReloadMsg })
+        hotReloadMsg && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("p", { style: { margin: "10px 0 0", fontSize: 11, lineHeight: "17px", color: "var(--dsw-alias-status-danger,#e5484d)" }, children: hotReloadMsg })
       ] }) })
     ] });
   }
-  return /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "dshBrowserCtlOverlay", role: "dialog", "aria-modal": "true", "aria-label": t("tab"), children: [
-    /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("button", { className: "dshBrowserCtlOverlayMask", type: "button", "aria-label": t("close"), onClick: () => actions.close() }),
-    /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("section", { ref: panel, className: "dshBrowserCtlPanel", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("header", { className: "dshBrowserCtlHeader", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("h1", { children: t("tab") }),
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { children: t("subtitle") })
+  return /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "dshBrowserCtlOverlay", role: "dialog", "aria-modal": "true", "aria-label": t("tab"), children: [
+    /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("button", { className: "dshBrowserCtlOverlayMask", type: "button", "aria-label": t("close"), onClick: () => actions.close() }),
+    /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("section", { ref: panel, className: "dshBrowserCtlPanel", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("header", { className: "dshBrowserCtlHeader", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("h1", { children: t("tab") }),
+          /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("p", { children: t("subtitle") })
         ] }),
-        busy && /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("span", { style: { fontSize: 11.5, color: "var(--dsw-alias-label-tertiary,#8b8f98)", whiteSpace: "nowrap", display: "inline-flex", alignItems: "center", gap: 5 }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+        busy && /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("span", { style: { fontSize: 11.5, color: "var(--dsw-alias-label-tertiary,#8b8f98)", whiteSpace: "nowrap", display: "inline-flex", alignItems: "center", gap: 5 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
           busy === "start" ? t("starting") : busy === "rebuild" ? t("tunnelRebuilding") : busy === "stop" ? t("stopping") : busy === "avfix" ? t("avFixing") : busy === "elevate" ? t("elevating") : busy === "open" ? t("opening") : t("refresh") + "\u2026"
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(import_dsh_client_ui_primitives5.Tooltip, { label: acctMe ? acctMe.email || t("configAcctTitle") : t("aboutAccount"), children: /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(import_dsh_client_ui_primitives5.Tooltip, { label: acctMe ? acctMe.email || t("configAcctTitle") : t("aboutAccount"), children: /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(
           Button,
           {
             variant: "ghost",
@@ -9144,12 +9671,12 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
             "data-logged-in": acctMe ? "true" : "false",
             onClick: () => setAccountOpen(true),
             children: [
-              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { "aria-hidden": "true", children: Svg.person }),
-              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlHeaderAcctLabel", children: acctMe ? acctMe.email || t("aboutAccountLogged") : t("aboutAccount") })
+              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { "aria-hidden": "true", children: Svg.person }),
+              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "dshBrowserCtlHeaderAcctLabel", children: acctMe ? acctMe.email || t("aboutAccountLogged") : t("aboutAccount") })
             ]
           }
         ) }),
-        /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(import_dsh_client_ui_primitives5.Tooltip, { label: t("githubRepo"), children: /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(import_dsh_client_ui_primitives5.Tooltip, { label: t("githubRepo"), children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
           Button,
           {
             variant: "ghost",
@@ -9160,7 +9687,7 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
             onClick: () => window.open(ABOUT_LINKS.github, "_blank", "noopener")
           }
         ) }),
-        /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(import_dsh_client_ui_primitives5.Tooltip, { label: t("tickets"), children: /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(import_dsh_client_ui_primitives5.Tooltip, { label: t("tickets"), children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
           Button,
           {
             variant: "ghost",
@@ -9170,8 +9697,8 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
             onClick: () => setTicketOpen(true)
           }
         ) }),
-        /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(import_dsh_client_ui_primitives5.Tooltip, { label: t("msgCenter"), children: /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("span", { ref: bellRef, className: "dshBrowserCtlAboutBtn", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(import_dsh_client_ui_primitives5.Tooltip, { label: t("msgCenter"), children: /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("span", { ref: bellRef, className: "dshBrowserCtlAboutBtn", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
             Button,
             {
               variant: "ghost",
@@ -9183,36 +9710,36 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
               onClick: () => msgPopOpen ? closeMsgPop() : setMsgPopOpen(true)
             }
           ),
-          msgShowDot && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlBadgeDot" })
+          msgShowDot && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "dshBrowserCtlBadgeDot" })
         ] }) }),
-        /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(import_dsh_client_ui_primitives5.Tooltip, { label: t("settingsTitle"), children: /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("span", { className: "dshBrowserCtlAboutBtn", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "ghost", size: "sm", "aria-label": t("settingsTitle"), icon: Svg.gear, onClick: () => setSettingsOpen(true) }),
-          pluginUpdatePending && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlBadgeDot" })
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(import_dsh_client_ui_primitives5.Tooltip, { label: t("settingsTitle"), children: /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("span", { className: "dshBrowserCtlAboutBtn", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { variant: "ghost", size: "sm", "aria-label": t("settingsTitle"), icon: Svg.gear, onClick: () => setSettingsOpen(true) }),
+          pluginUpdatePending && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "dshBrowserCtlBadgeDot" })
         ] }) }),
-        /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(import_dsh_client_ui_primitives5.Tooltip, { label: t("close"), children: /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(import_dsh_client_ui_primitives5.Tooltip, { label: t("close"), children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
           Button,
           {
             variant: "ghost",
             size: "sm",
             "aria-label": t("close"),
-            icon: /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(import_dsh_client_ui_primitives5.IconCloseOutlineRegular, {}),
+            icon: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(import_dsh_client_ui_primitives5.IconCloseOutlineRegular, {}),
             onClick: () => actions.close()
           }
         ) })
       ] }),
-      msgPopOpen && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(MsgCenter, { t, loggedInHint: t("msgGuestHint"), onClose: closeMsgPop, anchorRef: bellRef }),
-      /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(
+      msgPopOpen && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(MsgCenter, { t, loggedInHint: t("msgGuestHint"), onClose: closeMsgPop, anchorRef: bellRef }),
+      /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(
         "div",
         {
           className: "dshBrowserCtlStatus",
           "data-ok": busy === "start" || busy === "rebuild" || retrying && !ctlDown || ctlBuilding && ctl.tunnelPending ? "wait" : (ctl ? ctlReady : !!data) ? "true" : "false",
           children: [
             busy === "start" ? t("starting") : busy === "rebuild" ? t("tunnelRebuilding") : ctl ? ctlReady ? t("statusReady") : ctlBuilding ? ctl.tunnelPending ? t("statusTunnelStartingNow") : t("statusTunnelStuck") : t("statusNoSecret") : retrying ? t("statusTunnelBuilding") : error ? t("statusNoSecret") : data ? t("statusReady") : t("statusLoading"),
-            (ctl ? ctlBuilding && !ctl.tunnelPending ? ctl.tunnelError || "" : "" : error && busy !== "start" && !retrying ? error : "") ? /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { title: ctl ? ctl.tunnelError || "" : error, style: { opacity: 0.8, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, children: ctl ? ctl.tunnelError || "" : error }) : null
+            (ctl ? ctlBuilding && !ctl.tunnelPending ? ctl.tunnelError || "" : "" : error && busy !== "start" && !retrying ? error : "") ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { title: ctl ? ctl.tunnelError || "" : error, style: { opacity: 0.8, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, children: ctl ? ctl.tunnelError || "" : error }) : null
           ]
         }
       ),
-      /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { className: "dshBrowserCtlTabs", role: "tablist", "aria-label": t("tab"), children: TABS.map((tb) => /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(
+      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { className: "dshBrowserCtlTabs", role: "tablist", "aria-label": t("tab"), children: TABS.map((tb) => /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(
         "button",
         {
           type: "button",
@@ -9225,9 +9752,9 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
           "data-active": tab === tb.id ? "true" : "false",
           onClick: () => setTab(tb.id),
           children: [
-            /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { "aria-hidden": "true", children: Svg[tb.icon] }),
-            /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { children: tb.label }),
-            tb.id === "connect" && wpPending.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { style: {
+            /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { "aria-hidden": "true", children: Svg[tb.icon] }),
+            /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { children: tb.label }),
+            tb.id === "connect" && wpPending.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { style: {
               minWidth: 14,
               height: 14,
               padding: "0 4px",
@@ -9245,7 +9772,7 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
         },
         tb.id
       )) }),
-      /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(
+      /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(
         "div",
         {
           className: "dshBrowserCtlTabBody",
@@ -9253,13 +9780,13 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
           role: "tabpanel",
           "aria-labelledby": "dshbc-tab-" + NS + "-" + tab,
           children: [
-            tab === "connect" && /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
-              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { className: "dshBrowserCtlCard", children: /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "dshBrowserCtlCardBody dshBrowserCtlCardBodyTall", "data-open": "true", style: { paddingTop: 12 }, children: [
-                /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { style: { display: "flex", background: "var(--dsw-alias-bg-layer-1,rgba(255,255,255,0.05))", borderRadius: 9, padding: 3, gap: 3 }, children: [
+            tab === "connect" && /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(import_jsx_runtime22.Fragment, { children: [
+              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { className: "dshBrowserCtlCard", children: /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "dshBrowserCtlCardBody dshBrowserCtlCardBodyTall", "data-open": "true", style: { paddingTop: 12 }, children: [
+                /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { style: { display: "flex", background: "var(--dsw-alias-bg-layer-1,rgba(255,255,255,0.05))", borderRadius: 9, padding: 3, gap: 3 }, children: [
                   ["temp", t("pairSegTemp"), 0],
                   ["long", t("pairSegLong"), 0],
                   ["web", t("pairSegWeb"), wpPending.length]
-                ].map(([id, label, n]) => /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(
+                ].map(([id, label, n]) => /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(
                   "button",
                   {
                     type: "button",
@@ -9283,7 +9810,7 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
                     },
                     children: [
                       label,
-                      n > 0 && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { style: {
+                      n > 0 && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { style: {
                         minWidth: 14,
                         height: 14,
                         padding: "0 4px",
@@ -9301,9 +9828,9 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
                   },
                   id
                 )) }),
-                /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { style: { display: "flex", alignItems: "flex-start", justifyContent: "center", gap: 4, flexWrap: "wrap", margin: "8px 0 0", fontSize: 11, lineHeight: "16px", color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { style: { textAlign: "center" }, children: t("officialAppNotice") }),
-                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
+                /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { style: { display: "flex", alignItems: "flex-start", justifyContent: "center", gap: 4, flexWrap: "wrap", margin: "8px 0 0", fontSize: 11, lineHeight: "16px", color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { style: { textAlign: "center" }, children: t("officialAppNotice") }),
+                  /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
                     "button",
                     {
                       type: "button",
@@ -9326,52 +9853,52 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
                 ] }),
                 pairSeg !== "web" && guideVisible ? (
                   /* A2:零配对设备先给三步引导(含官方下载码),点按钮或配对成功后出码 */
-                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { style: { paddingTop: 12 }, children: /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(FirstRunGuide, { t, onSkip: () => setGuideHidden(true) }) })
-                ) : pairSeg === "temp" ? data && data.svg && qrLive ? cfgMode === "official" && !acctMe ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "dshBrowserCtlQrBox", style: { height: 128, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 10 }, children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { style: { color: "#666", fontSize: 12, padding: "0 14px", textAlign: "center" }, children: t("loginRequiredDesc") }),
-                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "primary", size: "sm", onClick: () => setAccountOpen(true), children: t("loginOfficialAccount") })
-                ] }) : /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { className: "dshBrowserCtlQrBox", children: /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("img", { alt: t("qrAlt"), src: "data:image/svg+xml;charset=utf-8," + encodeURIComponent(data.svg) }) }),
-                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { style: {
+                  /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { style: { paddingTop: 12 }, children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(FirstRunGuide, { t, onSkip: () => setGuideHidden(true) }) })
+                ) : pairSeg === "temp" ? data && data.svg && qrLive ? cfgMode === "official" && !acctMe ? /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "dshBrowserCtlQrBox", style: { height: 128, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 10 }, children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { style: { color: "#666", fontSize: 12, padding: "0 14px", textAlign: "center" }, children: t("loginRequiredDesc") }),
+                  /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { variant: "primary", size: "sm", onClick: () => setAccountOpen(true), children: t("loginOfficialAccount") })
+                ] }) : /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { className: "dshBrowserCtlQrBox", children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("img", { alt: t("qrAlt"), src: "data:image/svg+xml;charset=utf-8," + encodeURIComponent(data.svg) }) }),
+                  /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("p", { style: {
                     margin: "4px 0 0",
                     fontSize: 12,
                     textAlign: "center",
                     color: left > 0 ? "var(--dsw-alias-label-tertiary,#8b8f98)" : "var(--dsw-alias-state-error-primary,#e5655c)"
-                  }, children: left > 0 ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("span", { children: [
-                    status && status.uses > 1 ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("span", { style: { color: "var(--dsw-alias-label-secondary,#666)" }, children: [
+                  }, children: left > 0 ? /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("span", { children: [
+                    status && status.uses > 1 ? /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("span", { style: { color: "var(--dsw-alias-label-secondary,#666)" }, children: [
                       t("pairUses"),
                       " ",
                       status.remaining,
                       "/",
                       status.uses,
                       " \xB7 "
-                    ] }) : /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("span", { children: [
+                    ] }) : /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("span", { children: [
                       t("pairOnce"),
                       " \xB7 "
                     ] }),
-                    /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("span", { style: { color: left <= 10 ? "var(--dsw-alias-state-error-primary,#e5655c)" : "inherit" }, children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("span", { style: { color: left <= 10 ? "var(--dsw-alias-state-error-primary,#e5655c)" : "inherit" }, children: [
                       t("pairLeft"),
                       " ",
                       left,
                       "s"
                     ] })
-                  ] }) : data.once ? /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { children: t("pairExpired") }) : /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { style: { color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("pairStatic") }) }),
-                  data.once ? /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { style: { margin: "4px 0 0", fontSize: 11, textAlign: "center", color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("pairAppTempNote") }) : null
-                ] }) : /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { className: "dshBrowserCtlQrBox", style: { height: 128 }, children: busy === "start" || busy === "rebuild" ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("span", { className: "dshBrowserCtlQrLoading", children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+                  ] }) : data.once ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { children: t("pairExpired") }) : /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { style: { color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("pairStatic") }) }),
+                  data.once ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("p", { style: { margin: "4px 0 0", fontSize: 11, textAlign: "center", color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("pairAppTempNote") }) : null
+                ] }) : /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { className: "dshBrowserCtlQrBox", style: { height: 128 }, children: busy === "start" || busy === "rebuild" ? /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("span", { className: "dshBrowserCtlQrLoading", children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
                   busy === "rebuild" ? t("tunnelRebuilding") : t("starting")
                 ] }) : retrying ? (
                   // 隧道正在自愈:自动轮询中,二维码一就绪就会出现,不需要用户再点一次
-                  /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("span", { className: "dshBrowserCtlQrLoading", children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+                  /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("span", { className: "dshBrowserCtlQrLoading", children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
                     t("statusTunnelStartingNow")
                   ] })
                 ) : ctl && !qrLive ? (
                   // 实时状态说闸机不在/隧道断:如实说原因,不再「加载中…」装没事
-                  ctl.tunnelPending ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("span", { className: "dshBrowserCtlQrLoading", children: [
-                    /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+                  ctl.tunnelPending ? /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("span", { className: "dshBrowserCtlQrLoading", children: [
+                    /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
                     t("statusTunnelStartingNow")
-                  ] }) : /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { style: {
+                  ] }) : /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { style: {
                     color: "var(--dsw-alias-state-error-primary,#e5655c)",
                     fontSize: 11,
                     padding: "0 12px",
@@ -9382,7 +9909,7 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
                     lineHeight: 1.5,
                     display: "block"
                   }, children: ctl.tunnelError || t("qrGateDown") })
-                ) : startErr ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("span", { style: {
+                ) : startErr ? /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("span", { style: {
                   color: "var(--dsw-alias-state-error-primary,#e5655c)",
                   fontSize: 11,
                   padding: "0 12px",
@@ -9399,7 +9926,7 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
                 ] }) : error ? (
                   // 二维码/配对接口失败(最常见:frp 隧道未连通,host 半直接回 503)时
                   // 把原因原文显示在二维码位置,而不是只显示一句"没有可用链接"让用户猜。
-                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { style: {
+                  /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { style: {
                     color: "var(--dsw-alias-state-error-primary,#e5655c)",
                     fontSize: 11,
                     padding: "0 12px",
@@ -9410,10 +9937,10 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
                     lineHeight: 1.5,
                     display: "block"
                   }, children: error })
-                ) : /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { style: { color: "#666", fontSize: 12, padding: "0 14px", textAlign: "center" }, children: t("statusLoading") }) }) : pairSeg === "long" ? /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(PairLongSegment, { t, reloadToken }) : (
+                ) : /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { style: { color: "#666", fontSize: 12, padding: "0 14px", textAlign: "center" }, children: t("statusLoading") }) }) : pairSeg === "long" ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(PairLongSegment, { t, reloadToken }) : (
                   /* 第三分段「网页配对」：审批入口（总开关 + 待同意申请 + 已授权账号）。
                      数据/动作在 overlay（wpData/webpairAct），这里只呈现。 */
-                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { style: { paddingTop: 12 }, children: /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
+                  /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { style: { paddingTop: 12 }, children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
                     WebpairBody,
                     {
                       t,
@@ -9425,49 +9952,49 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
                     }
                   ) })
                 ),
-                pairSeg === "temp" && data && qrLive && !guideVisible && !(cfgMode === "official" && !acctMe) && /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "dshBrowserCtlUrlRow", children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { className: "dshBrowserCtlUrl", title: data.url, children: data.url }),
-                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "ghost", size: "sm", onClick: () => {
+                pairSeg === "temp" && data && qrLive && !guideVisible && !(cfgMode === "official" && !acctMe) && /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "dshBrowserCtlUrlRow", children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { className: "dshBrowserCtlUrl", title: data.url, children: data.url }),
+                  /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { variant: "ghost", size: "sm", onClick: () => {
                     copyText(data.url).then((ok) => {
                       if (ok) setCopied(true);
                     });
                   }, children: copied ? t("copied") : t("copyLink") })
                 ] })
               ] }) }),
-              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { className: "dshBrowserCtlCard", style: { padding: 12 }, children: /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "dshBrowserCtlActions", children: [
-                ctlBuilding && /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("span", { className: "dshBrowserCtlActionWait", role: "status", children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { className: "dshBrowserCtlCard", style: { padding: 12 }, children: /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "dshBrowserCtlActions", children: [
+                ctlBuilding && /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("span", { className: "dshBrowserCtlActionWait", role: "status", children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
                   t("starting")
                 ] }),
-                showStart && !avLikely && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "primary", size: "sm", disabled: gating, onClick: startChain, children: busy === "start" ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+                showStart && !avLikely && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { variant: "primary", size: "sm", disabled: gating, onClick: startChain, children: busy === "start" ? /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(import_jsx_runtime22.Fragment, { children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
                   " ",
                   t("starting")
                 ] }) : t("startCtl") }),
-                showRebuild && (!ctlBuilding || !ctl.tunnelPending) && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: avLikely ? "secondary" : "primary", size: "sm", disabled: gating, onClick: rebuildChain, children: busy === "rebuild" ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+                showRebuild && (!ctlBuilding || !ctl.tunnelPending) && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { variant: avLikely ? "secondary" : "primary", size: "sm", disabled: gating, onClick: rebuildChain, children: busy === "rebuild" ? /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(import_jsx_runtime22.Fragment, { children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
                   " ",
                   t("tunnelRebuilding")
                 ] }) : t("tunnelRebuild") }),
-                avLikely && !ctlBuilding && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "primary", size: "sm", disabled: gating, onClick: fixAvThenRebuild, children: busy === "avfix" ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+                avLikely && !ctlBuilding && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { variant: "primary", size: "sm", disabled: gating, onClick: fixAvThenRebuild, children: busy === "avfix" ? /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(import_jsx_runtime22.Fragment, { children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
                   " ",
                   t("avFixing")
                 ] }) : t("avFix") }),
-                elevNeed === "start" && canElevate && !(avLikely && canFixAv) && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "secondary", size: "sm", disabled: gating, onClick: () => elevateChain("start"), children: busy === "elevate" ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+                elevNeed === "start" && canElevate && !(avLikely && canFixAv) && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { variant: "secondary", size: "sm", disabled: gating, onClick: () => elevateChain("start"), children: busy === "elevate" ? /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(import_jsx_runtime22.Fragment, { children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
                   " ",
                   t("elevating")
                 ] }) : t("elevateStart") }),
-                elevNeed === "stop" && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "secondary", size: "sm", disabled: gating, onClick: () => elevateChain("stop"), children: busy === "elevate" ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+                elevNeed === "stop" && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { variant: "secondary", size: "sm", disabled: gating, onClick: () => elevateChain("stop"), children: busy === "elevate" ? /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(import_jsx_runtime22.Fragment, { children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
                   " ",
                   t("elevating")
                 ] }) : t("elevateStop") }),
-                /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "secondary", size: "sm", disabled: gating, onClick: refreshAll, children: busy === "refresh" ? t("refresh") + "\u2026" : t("refresh") }),
-                data && data.grant && !(cfgMode === "official" && !acctMe) && /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { style: { fontSize: 12, color: "var(--dsw-alias-label-tertiary,#8b8f98)", whiteSpace: "nowrap", alignSelf: "center" }, children: t("pairUsesLabel") }),
-                  /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
+                /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { variant: "secondary", size: "sm", disabled: gating, onClick: refreshAll, children: busy === "refresh" ? t("refresh") + "\u2026" : t("refresh") }),
+                data && data.grant && !(cfgMode === "official" && !acctMe) && /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(import_jsx_runtime22.Fragment, { children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { style: { fontSize: 12, color: "var(--dsw-alias-label-tertiary,#8b8f98)", whiteSpace: "nowrap", alignSelf: "center" }, children: t("pairUsesLabel") }),
+                  /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
                     "select",
                     {
                       value: uses,
@@ -9483,27 +10010,27 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
                         flex: "none",
                         alignSelf: "center"
                       },
-                      children: [1, 2, 3, 5, 10].map((n) => /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("option", { value: n, children: n === 1 ? t("pairUsesOne") : n + " " + t("pairUsesTimes") }, n))
+                      children: [1, 2, 3, 5, 10].map((n) => /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("option", { value: n, children: n === 1 ? t("pairUsesOne") : n + " " + t("pairUsesTimes") }, n))
                     }
                   )
                 ] }),
-                data && data.panel && !(cfgMode === "official" && !acctMe) && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
+                data && data.panel && !(cfgMode === "official" && !acctMe) && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
                   Button,
                   {
                     variant: startErr || ctl && !ctlReady || avLikely ? "secondary" : "primary",
                     size: "sm",
                     disabled: gating,
                     onClick: openPanelChain,
-                    children: busy === "open" ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
-                      /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+                    children: busy === "open" ? /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(import_jsx_runtime22.Fragment, { children: [
+                      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
                       " ",
                       t("opening")
                     ] }) : t("openPanel")
                   }
                 ),
-                data && !data.panel && !(cfgMode === "official" && !acctMe) && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { style: { fontSize: 12, color: "var(--dsw-alias-label-tertiary,#8b8f98)", display: "inline-flex", alignItems: "center" }, children: t("loginRequired") }),
-                showStop && stopConfirm && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlConfirmHint", role: "alert", style: { textAlign: "center" }, children: t("stopCtlWarn") }),
-                showStop && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
+                data && !data.panel && !(cfgMode === "official" && !acctMe) && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { style: { fontSize: 12, color: "var(--dsw-alias-label-tertiary,#8b8f98)", display: "inline-flex", alignItems: "center" }, children: t("loginRequired") }),
+                showStop && stopConfirm && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "dshBrowserCtlConfirmHint", role: "alert", style: { textAlign: "center" }, children: t("stopCtlWarn") }),
+                showStop && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
                   Button,
                   {
                     variant: "secondary",
@@ -9518,46 +10045,47 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
                       setStopConfirm(false);
                       stopChain();
                     },
-                    children: busy === "stop" ? /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
-                      /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
+                    children: busy === "stop" ? /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(import_jsx_runtime22.Fragment, { children: [
+                      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
                       " ",
                       t("stopping")
                     ] }) : stopConfirm ? t("stopCtlConfirm") : t("stopCtl")
                   }
                 ),
-                (avLikely && canFixAv || elevNeed === "stop" || elevNeed === "start" && canElevate && !(avLikely && canFixAv)) && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { style: {
+                (avLikely && canFixAv || elevNeed === "stop" || elevNeed === "start" && canElevate && !(avLikely && canFixAv)) && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { style: {
                   flexBasis: "100%",
                   fontSize: 11,
                   lineHeight: 1.5,
                   textAlign: "center",
                   color: "var(--dsw-alias-state-error-primary,#e5655c)"
                 }, children: avLikely && canFixAv ? t("avFixHint") : elevNeed === "stop" ? t("elevateStopHint") : t("elevateHint") }),
-                actionErr && /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("span", { className: "dshBrowserCtlActionErr", role: "alert", title: actionErr, children: [
+                actionErr && /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("span", { className: "dshBrowserCtlActionErr", role: "alert", title: actionErr, children: [
                   t("startFailed"),
                   " ",
                   actionErr
                 ] })
               ] }) }),
-              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(IosGuideCard, { t })
+              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(IosGuideCard, { t })
             ] }),
             tab === "devices" && // B2 单卡分区版:在线/历史/已封禁 IP(+添加)/已配对手机 全并入 DevicesSection
-            /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(DevicesSection, { t, reloadToken: deviceToken, onRefresh: () => setDeviceToken((x) => x + 1), disabled: gating }),
-            tab === "security" && /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
-              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(TotpCard, { t, reloadToken, onRefresh: () => setReloadToken((x) => x + 1), disabled: gating }),
-              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(SessionDaysCard, { t, disabled: gating }),
-              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(ComputerNameCard, { t, disabled: gating }),
-              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(SigEnforceCard, { t, reloadToken })
+            /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(DevicesSection, { t, reloadToken: deviceToken, onRefresh: () => setDeviceToken((x) => x + 1), disabled: gating }),
+            tab === "security" && /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(import_jsx_runtime22.Fragment, { children: [
+              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(TotpCard, { t, reloadToken, onRefresh: () => setReloadToken((x) => x + 1), disabled: gating }),
+              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(SessionDaysCard, { t, disabled: gating }),
+              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(ComputerNameCard, { t, disabled: gating }),
+              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(SigEnforceCard, { t, reloadToken })
             ] }),
-            tab === "push" && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(PushCard, { t, reloadToken }),
-            tab === "log" && /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(import_jsx_runtime21.Fragment, { children: [
-              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(SysinfoCard, { t }),
-              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(LogCard, { t, reloadToken })
+            tab === "push" && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(PushCard, { t, reloadToken }),
+            tab === "log" && /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(import_jsx_runtime22.Fragment, { children: [
+              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(HealthCheckCard, { t, onOpenConnect: () => setTab("connect") }),
+              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(SysinfoCard, { t }),
+              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(LogCard, { t, reloadToken })
             ] })
           ]
         }
       ),
-      !starAskClosed && /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "dshBrowserCtlStarAsk", role: "note", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(
+      !starAskClosed && /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "dshBrowserCtlStarAsk", role: "note", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(
           "button",
           {
             type: "button",
@@ -9565,12 +10093,12 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
             title: t("githubRepo"),
             onClick: () => window.open(ABOUT_LINKS.github, "_blank", "noopener"),
             children: [
-              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlStarAskIcon", "aria-hidden": "true", children: Svg.star }),
-              /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlStarAskText", children: t("starAsk") })
+              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "dshBrowserCtlStarAskIcon", "aria-hidden": "true", children: Svg.star }),
+              /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "dshBrowserCtlStarAskText", children: t("starAsk") })
             ]
           }
         ),
-        /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
           "button",
           {
             type: "button",
@@ -9581,39 +10109,39 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
               lsSet(STAR_ASK_KEY, "1");
               setStarAskClosed(true);
             },
-            children: /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(import_dsh_client_ui_primitives5.IconCloseOutlineRegular, { size: 13 })
+            children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(import_dsh_client_ui_primitives5.IconCloseOutlineRegular, { size: 13 })
           }
         )
       ] })
     ] }),
-    settingsOpen && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(BaseModal, { t, title: t("settingsTitle"), onClose: () => setSettingsOpen(false), className: "dshBrowserCtlPanelNested", children: /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { style: { display: "flex", flexDirection: "column" }, children: [
-      /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { style: { padding: "6px 0 2px", fontSize: 12, fontWeight: 600, color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("settingsGeneral") }),
-      /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, padding: "10px 0", borderTop: "1px solid var(--dsw-alias-border-l1,rgba(255,255,255,0.05))" }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { style: { flex: 1, minWidth: 0 }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { style: { fontSize: 13, fontWeight: 500 }, children: t("settingsCfgRow") }),
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { style: { fontSize: 12, color: "var(--dsw-alias-label-tertiary,#8b8f98)", marginTop: 3 }, children: cfgMode === "official" ? t("configOfficial") : t("configSelfhost") })
+    settingsOpen && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(BaseModal, { t, title: t("settingsTitle"), onClose: () => setSettingsOpen(false), className: "dshBrowserCtlPanelNested", children: /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { style: { display: "flex", flexDirection: "column" }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { style: { padding: "6px 0 2px", fontSize: 12, fontWeight: 600, color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("settingsGeneral") }),
+      /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, padding: "10px 0", borderTop: "1px solid var(--dsw-alias-border-l1,rgba(255,255,255,0.05))" }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { style: { flex: 1, minWidth: 0 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { style: { fontSize: 13, fontWeight: 500 }, children: t("settingsCfgRow") }),
+          /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { style: { fontSize: 12, color: "var(--dsw-alias-label-tertiary,#8b8f98)", marginTop: 3 }, children: cfgMode === "official" ? t("configOfficial") : t("configSelfhost") })
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "secondary", size: "sm", onClick: () => setConfigOpen(true), children: t("config") })
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { variant: "secondary", size: "sm", onClick: () => setConfigOpen(true), children: t("config") })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { style: { padding: "8px 0 2px", fontSize: 12, fontWeight: 600, color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("settingsAboutSec") }),
-      /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, padding: "10px 0", borderTop: "1px solid var(--dsw-alias-border-l1,rgba(255,255,255,0.05))" }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { style: { flex: 1, minWidth: 0 }, children: [
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { style: { fontSize: 13, fontWeight: 500 }, children: t("updateCur") }),
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { style: { fontSize: 12, color: "var(--dsw-alias-label-tertiary,#8b8f98)", marginTop: 3 }, children: [
+      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { style: { padding: "8px 0 2px", fontSize: 12, fontWeight: 600, color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("settingsAboutSec") }),
+      /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8, padding: "10px 0", borderTop: "1px solid var(--dsw-alias-border-l1,rgba(255,255,255,0.05))" }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { style: { flex: 1, minWidth: 0 }, children: [
+          /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { style: { fontSize: 13, fontWeight: 500 }, children: t("updateCur") }),
+          /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { style: { fontSize: 12, color: "var(--dsw-alias-label-tertiary,#8b8f98)", marginTop: 3 }, children: [
             "v",
             typeof VERSION === "string" ? VERSION : ""
           ] })
         ] }),
-        /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("span", { className: "dshBrowserCtlAboutBtn", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "secondary", size: "sm", onClick: () => setAboutOpen(true), children: t("about") }),
-          pluginUpdatePending && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { className: "dshBrowserCtlBadgeDot" })
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("span", { className: "dshBrowserCtlAboutBtn", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { variant: "secondary", size: "sm", onClick: () => setAboutOpen(true), children: t("about") }),
+          pluginUpdatePending && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "dshBrowserCtlBadgeDot" })
         ] })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { style: { padding: "8px 0 2px", fontSize: 12, fontWeight: 600, color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("settingsLegalSec") }),
+      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { style: { padding: "8px 0 2px", fontSize: 12, fontWeight: 600, color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("settingsLegalSec") }),
       [
         { key: "terms", title: t("legalTerms"), href: LEGAL_LINKS.terms },
         { key: "privacy", title: t("legalPrivacy"), href: LEGAL_LINKS.privacy }
-      ].map((doc) => /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)(
+      ].map((doc) => /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(
         "a",
         {
           href: doc.href,
@@ -9621,28 +10149,28 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
           rel: "noopener noreferrer",
           style: { display: "flex", alignItems: "center", gap: 8, width: "100%", boxSizing: "border-box", padding: "10px 0", borderTop: "1px solid var(--dsw-alias-border-l1,rgba(255,255,255,0.05))", color: "inherit", textDecoration: "none", fontSize: 13, fontWeight: 500, textAlign: "left" },
           children: [
-            /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { style: { flex: 1 }, children: doc.title }),
-            /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("span", { "aria-hidden": "true", style: { color: "var(--dsw-alias-label-tertiary,#8b8f98)", display: "inline-flex" }, children: /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("svg", { width: "12", height: "12", viewBox: "0 0 12 12", fill: "none", children: /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("path", { d: "M4.5 2.5 8 6l-3.5 3.5", stroke: "currentColor", strokeWidth: "1.4", strokeLinecap: "round", strokeLinejoin: "round" }) }) })
+            /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { style: { flex: 1 }, children: doc.title }),
+            /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { "aria-hidden": "true", style: { color: "var(--dsw-alias-label-tertiary,#8b8f98)", display: "inline-flex" }, children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("svg", { width: "12", height: "12", viewBox: "0 0 12 12", fill: "none", children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("path", { d: "M4.5 2.5 8 6l-3.5 3.5", stroke: "currentColor", strokeWidth: "1.4", strokeLinecap: "round", strokeLinejoin: "round" }) }) })
           ]
         },
         doc.key
       ))
     ] }) }),
-    aboutOpen && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(AboutPanel, { t, onClose: () => setAboutOpen(false), initialResult: updateInfo, onDismissUpdate: dismissPluginUpdate, onCheckResult: setUpdateInfo }),
-    configOpen && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(ConfigPanel, { t, onClose: () => setConfigOpen(false), onSaved: refreshAll }),
-    accountOpen && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(AccountLoginModal, { t, onClose: () => setAccountOpen(false), onSaved: refreshAll }),
-    ticketOpen && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(TicketModal, { t, onClose: () => setTicketOpen(false) }),
-    loginPrompt && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(BaseModal, { t, title: t("loginRequired"), onClose: () => setLoginPrompt(false), overlayClassName: "dshBrowserCtlLoginPrompt", z: MODAL_Z_PROMPT, children: /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "dshBrowserCtlLoginPromptBody", children: [
-      /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { className: "dshBrowserCtlLoginPromptText", children: t("loginRequiredDesc") }),
-      /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "dshBrowserCtlLoginPromptActions", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "secondary", size: "sm", onClick: () => setLoginPrompt(false), children: t("cancel") }),
-        /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "primary", size: "sm", onClick: () => {
+    aboutOpen && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(AboutPanel, { t, onClose: () => setAboutOpen(false), initialResult: updateInfo, onDismissUpdate: dismissPluginUpdate, onCheckResult: setUpdateInfo }),
+    configOpen && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(ConfigPanel, { t, onClose: () => setConfigOpen(false), onSaved: refreshAll }),
+    accountOpen && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(AccountLoginModal, { t, onClose: () => setAccountOpen(false), onSaved: refreshAll }),
+    ticketOpen && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(TicketModal, { t, onClose: () => setTicketOpen(false) }),
+    loginPrompt && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(BaseModal, { t, title: t("loginRequired"), onClose: () => setLoginPrompt(false), overlayClassName: "dshBrowserCtlLoginPrompt", z: MODAL_Z_PROMPT, children: /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "dshBrowserCtlLoginPromptBody", children: [
+      /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("p", { className: "dshBrowserCtlLoginPromptText", children: t("loginRequiredDesc") }),
+      /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "dshBrowserCtlLoginPromptActions", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { variant: "secondary", size: "sm", onClick: () => setLoginPrompt(false), children: t("cancel") }),
+        /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { variant: "primary", size: "sm", onClick: () => {
           setLoginPrompt(false);
           setAccountOpen(true);
         }, children: t("aboutAccount") })
       ] })
     ] }) }),
-    pluginUpdPrompt && updateInfo && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
+    pluginUpdPrompt && updateInfo && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
       BaseModal,
       {
         t,
@@ -9650,11 +10178,11 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
         onClose: () => setUpdPromptClosed(String(updateInfo.latest)),
         overlayClassName: "dshBrowserCtlUpdPrompt",
         z: MODAL_Z_PROMPT,
-        children: /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "dshBrowserCtlLoginPromptBody", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { className: "dshBrowserCtlLoginPromptText", children: t("pluginUpdDesc").replace("{cur}", String(updateInfo.current || "")).replace("{v}", String(updateInfo.latest)) }),
-          pluginUpdNotes.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("ul", { className: "dshBrowserCtlUpdNotes", children: pluginUpdNotes.map((n, i) => /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("li", { children: n }, i)) }),
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "dshBrowserCtlLoginPromptActions dshBrowserCtlUpdActions", children: [
-            /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(import_dsh_client_ui_primitives5.Tooltip, { label: t("updateIgnoreTip"), children: /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
+        children: /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "dshBrowserCtlLoginPromptBody", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("p", { className: "dshBrowserCtlLoginPromptText", children: t("pluginUpdDesc").replace("{cur}", String(updateInfo.current || "")).replace("{v}", String(updateInfo.latest)) }),
+          pluginUpdNotes.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("ul", { className: "dshBrowserCtlUpdNotes", children: pluginUpdNotes.map((n, i) => /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("li", { children: n }, i)) }),
+          /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "dshBrowserCtlLoginPromptActions dshBrowserCtlUpdActions", children: [
+            /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(import_dsh_client_ui_primitives5.Tooltip, { label: t("updateIgnoreTip"), children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
               Button,
               {
                 variant: "secondary",
@@ -9666,8 +10194,8 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
                 children: t("updateIgnore")
               }
             ) }),
-            updateInfo.install && updateInfo.install.form === "local" && !IS_TEST && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(UpdateApplyButton, { t, latest: String(updateInfo.latest), variant: "primary", onApplied: dismissPluginUpdate }),
-            pluginUpdUrl && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(import_dsh_client_ui_primitives5.Tooltip, { label: t("updateDownloadTip"), children: /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
+            updateInfo.install && updateInfo.install.form === "local" && !IS_TEST && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(UpdateApplyButton, { t, latest: String(updateInfo.latest), variant: "primary", onApplied: dismissPluginUpdate }),
+            pluginUpdUrl && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(import_dsh_client_ui_primitives5.Tooltip, { label: t("updateDownloadTip"), children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
               Button,
               {
                 variant: "secondary",
@@ -9683,7 +10211,7 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
         ] })
       }
     ),
-    apMsg && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
+    apMsg && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
       BaseModal,
       {
         t,
@@ -9692,23 +10220,23 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
         },
         overlayClassName: apMsg.popup === "normal" ? "dshBrowserCtlApPop" : "dshBrowserCtlApPop dshBrowserCtlNoClose",
         z: MODAL_Z_PROMPT,
-        children: /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "dshBrowserCtlLoginPromptBody", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { className: "dshBrowserCtlLoginPromptText dshBrowserCtlApBody", children: apMsg.body || "" }),
-          Array.isArray(apMsg.links) && apMsg.links.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("div", { className: "dshBrowserCtlApLinks", children: apMsg.links.map((l, i) => /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "secondary", size: "sm", onClick: () => {
+        children: /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "dshBrowserCtlLoginPromptBody", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("p", { className: "dshBrowserCtlLoginPromptText dshBrowserCtlApBody", children: apMsg.body || "" }),
+          Array.isArray(apMsg.links) && apMsg.links.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { className: "dshBrowserCtlApLinks", children: apMsg.links.map((l, i) => /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { variant: "secondary", size: "sm", onClick: () => {
             try {
               window.open(l.url, "_blank");
             } catch (_) {
             }
           }, children: l && l.label || t("apViewLink") }, i)) }),
-          apAckErr && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { className: "dshBrowserCtlApErr", children: apAckErr }),
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "dshBrowserCtlLoginPromptActions dshBrowserCtlUpdActions", children: [
-            apMsg.popup === "normal" && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "secondary", size: "sm", onClick: () => apDismiss(apMsg), children: t("apLater") }),
-            /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "primary", size: "sm", disabled: apAcking, onClick: apAck, children: t("apAck") })
+          apAckErr && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("p", { className: "dshBrowserCtlApErr", children: apAckErr }),
+          /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "dshBrowserCtlLoginPromptActions dshBrowserCtlUpdActions", children: [
+            apMsg.popup === "normal" && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { variant: "secondary", size: "sm", onClick: () => apDismiss(apMsg), children: t("apLater") }),
+            /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { variant: "primary", size: "sm", disabled: apAcking, onClick: apAck, children: t("apAck") })
           ] })
         ] })
       }
     ),
-    pluginForceUpd && updateInfo && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(
+    pluginForceUpd && updateInfo && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
       BaseModal,
       {
         t,
@@ -9717,21 +10245,21 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
         },
         overlayClassName: "dshBrowserCtlForceUpd",
         z: MODAL_Z_PROMPT,
-        children: /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "dshBrowserCtlLoginPromptBody", children: [
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("p", { className: "dshBrowserCtlLoginPromptText", children: t("forceUpdDesc").replace("{cur}", String(updateInfo.current || VERSION)).replace("{min}", String(updateInfo.minSupportedCode)) }),
-          pluginUpdNotes.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("ul", { className: "dshBrowserCtlUpdNotes", children: pluginUpdNotes.map((n, i) => /* @__PURE__ */ (0, import_jsx_runtime21.jsx)("li", { children: n }, i)) }),
-          updateInfo.install && updateInfo.install.form !== "local" && /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("p", { className: "dshBrowserCtlApCmd", children: [
+        children: /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "dshBrowserCtlLoginPromptBody", children: [
+          /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("p", { className: "dshBrowserCtlLoginPromptText", children: t("forceUpdDesc").replace("{cur}", String(updateInfo.current || VERSION)).replace("{min}", String(updateInfo.minSupportedCode)) }),
+          pluginUpdNotes.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("ul", { className: "dshBrowserCtlUpdNotes", children: pluginUpdNotes.map((n, i) => /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("li", { children: n }, i)) }),
+          updateInfo.install && updateInfo.install.form !== "local" && /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("p", { className: "dshBrowserCtlApCmd", children: [
             t("forceUpdCopy"),
             "\uFF1A",
-            /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("code", { children: [
+            /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("code", { children: [
               PLUGIN_ADD_CMD,
               updateInfo.profile ? " --profile " + updateInfo.profile : ""
             ] })
           ] }),
-          /* @__PURE__ */ (0, import_jsx_runtime21.jsxs)("div", { className: "dshBrowserCtlLoginPromptActions dshBrowserCtlUpdActions", children: [
-            updateInfo.install && updateInfo.install.form === "local" && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(UpdateApplyButton, { t, latest: String(updateInfo.latest), variant: "primary", onApplied: () => {
+          /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "dshBrowserCtlLoginPromptActions dshBrowserCtlUpdActions", children: [
+            updateInfo.install && updateInfo.install.form === "local" && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(UpdateApplyButton, { t, latest: String(updateInfo.latest), variant: "primary", onApplied: () => {
             } }),
-            pluginUpdUrl && /* @__PURE__ */ (0, import_jsx_runtime21.jsx)(Button, { variant: "secondary", size: "sm", onClick: () => {
+            pluginUpdUrl && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { variant: "secondary", size: "sm", onClick: () => {
               try {
                 window.open(pluginUpdUrl, "_blank");
               } catch (_) {
@@ -9921,16 +10449,16 @@ function installSwipeSidebars(ctx) {
 }
 
 // src/client/local-preview-tab.jsx
-var import_react22 = require("react");
-var import_jsx_runtime22 = require("react/jsx-runtime");
+var import_react23 = require("react");
+var import_jsx_runtime23 = require("react/jsx-runtime");
 function LocalPreviewTab({ useTabInfo }) {
   const { tab } = useTabInfo();
   const url = String(tab.navigation && tab.navigation.params && tab.navigation.params.url || "");
-  const frame = (0, import_react22.useRef)(null);
-  (0, import_react22.useEffect)(() => {
+  const frame = (0, import_react23.useRef)(null);
+  (0, import_react23.useEffect)(() => {
     if (frame.current && url && frame.current.src !== url) frame.current.src = url;
   }, [url]);
-  return /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { style: { position: "absolute", inset: 0, display: "flex", flexDirection: "column", minWidth: 0, minHeight: 0, background: "var(--dsw-alias-bg-primary,#151517)" }, children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
+  return /* @__PURE__ */ (0, import_jsx_runtime23.jsx)("div", { style: { position: "absolute", inset: 0, display: "flex", flexDirection: "column", minWidth: 0, minHeight: 0, background: "var(--dsw-alias-bg-primary,#151517)" }, children: /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(
     "iframe",
     {
       ref: frame,
@@ -10557,6 +11085,46 @@ var zh_default = {
     msgStyleUpdate: "\u7248\u672C\u66F4\u65B0",
     msgStyleWarning: "\u5B89\u5168\u63D0\u9192",
     msgTabFeed: "\u7535\u8111\u63A8\u9001",
+    msgActionFail: "\u64CD\u4F5C\u5931\u8D25",
+    msgMarkAllRead: "\u5168\u90E8\u5DF2\u8BFB",
+    msgMarkingRead: "\u6B63\u5728\u6807\u8BB0\u2026",
+    msgNoUnread: "\u6682\u65E0\u672A\u8BFB\u6D88\u606F",
+    msgOnlyUnread: "\u53EA\u770B\u672A\u8BFB",
+    msgShowAll: "\u663E\u793A\u5168\u90E8",
+    healthTitle: "\u8FDE\u63A5\u4F53\u68C0",
+    healthSub: "\u9010\u8DF3\u68C0\u67E5\u672C\u673A\u63D2\u4EF6\u3001\u95F8\u673A\u3001\u96A7\u9053\u3001DSH \u548C\u5B98\u65B9\u8D26\u53F7\uFF1B\u53EA\u8BFB\u68C0\u6D4B\uFF0C\u4E0D\u6539\u8BBE\u7F6E\u3002",
+    healthOverallOk: "\u94FE\u8DEF\u6B63\u5E38",
+    healthOverallWarn: "\u90E8\u5206\u9879\u76EE\u9700\u6CE8\u610F",
+    healthOverallFail: "\u53D1\u73B0\u8FDE\u63A5\u95EE\u9898",
+    healthRunning: "\u4F53\u68C0\u4E2D\u2026",
+    healthRun: "\u91CD\u65B0\u4F53\u68C0",
+    healthCopy: "\u590D\u5236\u8BCA\u65AD",
+    healthCopied: "\u8BCA\u65AD\u5DF2\u590D\u5236",
+    healthCopyFail: "\u590D\u5236\u5931\u8D25\uFF0C\u8BF7\u91CD\u8BD5",
+    healthOpenConnect: "\u53BB\u8FDE\u63A5\u9875\u5904\u7406",
+    healthStateOk: "\u6B63\u5E38",
+    healthStateWarn: "\u6CE8\u610F",
+    healthStateFail: "\u5F02\u5E38",
+    healthCheckHost: "DSH \u5BBF\u4E3B / \u63D2\u4EF6",
+    healthCheckGate: "\u672C\u673A\u95F8\u673A",
+    healthCheckTunnel: "\u96A7\u9053 / frpc",
+    healthCheckDsh: "\u95F8\u673A \u2192 DSH",
+    healthCheckAccount: "\u5B98\u65B9\u670D\u52A1\u5668 / \u8D26\u53F7",
+    healthCheckStartup: "\u542F\u52A8\u8BCA\u65AD",
+    healthHostDetail: "\u63D2\u4EF6 v{v}\uFF0C\u672C\u673A\u63A5\u53E3\u6B63\u5E38",
+    healthHostFail: "\u8BFB\u4E0D\u5230\u63D2\u4EF6\u72B6\u6001\u63A5\u53E3",
+    healthGateDetail: "PID {pid} \xB7 \u5728\u7EBF\u4F1A\u8BDD {sessions}",
+    healthGateWarn: "\u7AEF\u53E3\u53EF\u8FBE\uFF0C\u4F46\u95F8\u673A\u5065\u5EB7\u63A5\u53E3\u672A\u901A\u8FC7",
+    healthGateFail: "\u672C\u673A\u95F8\u673A\u672A\u8FD0\u884C\u6216\u4E0D\u53EF\u8FBE",
+    healthTunnelDetail: "\u8FDC\u7A0B\u7AEF\u53E3 {port}",
+    healthTunnelPending: "\u96A7\u9053\u6B63\u5728\u542F\u52A8\u6216\u81EA\u6108\uFF0C\u8BF7\u7A0D\u5019",
+    healthTunnelFail: "\u96A7\u9053\u672A\u5C31\u7EEA",
+    healthDshDetail: "\u95F8\u673A\u5DF2\u8BC6\u522B DSH \u7AEF\u53E3",
+    healthDshFail: "\u95F8\u673A\u672A\u8BC6\u522B\u5230 DSH \u7AEF\u53E3",
+    healthDshUnknown: "\u9065\u6D4B\u6682\u4E0D\u53EF\u7528\uFF0C\u65E0\u6CD5\u5224\u65AD\u95F8\u673A\u2192DSH",
+    healthAccountLogged: "\u5B98\u65B9\u670D\u52A1\u5668\u53EF\u8FBE\uFF0C\u5DF2\u767B\u5F55",
+    healthAccountGuest: "\u5B98\u65B9\u670D\u52A1\u5668\u53EF\u8FBE\uFF0C\u4F46\u8D26\u53F7\u672A\u767B\u5F55\u6216\u767B\u5F55\u5DF2\u8FC7\u671F",
+    healthAccountFail: "\u5B98\u65B9\u670D\u52A1\u5668\u4E0D\u53EF\u8FBE",
     noDevicesHint: "\u624B\u673A\u626B\u7801\u6253\u5F00\u9762\u677F\u5E76\u901A\u8FC7\u52A8\u6001\u7801\u9A8C\u8BC1\u540E,\u8BBE\u5907\u4F1A\u663E\u793A\u5728\u8FD9\u91CC;\u672C\u673A\u76F4\u5F00\u7684\u9762\u677F\u4E0D\u8BA1\u5165\u3002",
     noOnlineDevices: "\u5F53\u524D\u6CA1\u6709\u8BBE\u5907\u5728\u7EBF",
     officialAppDownload: "\u53BB\u5B98\u7F51\u4E0B\u8F7D",
@@ -10771,6 +11339,20 @@ var zh_default = {
     ticketSavePathPh: "\u7C98\u8D34\u6587\u4EF6\u5939\u5B8C\u6574\u8DEF\u5F84\uFF0C\u5982 C:\\Users\\\u4F60\\Documents",
     ticketSaving: "\u6B63\u5728\u4FDD\u5B58\u2026",
     tickets: "\u5DE5\u5355\u53CD\u9988",
+    ticketMineTitle: "\u6211\u7684\u5DE5\u5355",
+    ticketMineHint: "\u53EA\u8BFB\uFF1A\u5F53\u524D\u5B98\u65B9\u8D26\u53F7\u7684\u5DE5\u5355\u4E0E\u6700\u8FD1\u56DE\u590D",
+    ticketMineRefresh: "\u5237\u65B0",
+    ticketMineLoginHint: "\u767B\u5F55\u5B98\u65B9\u8D26\u53F7\u540E\u53EF\u5728\u8FD9\u91CC\u67E5\u770B\u5DE5\u5355\u8FDB\u5EA6\uFF1B\u4E5F\u53EF\u4EE5\u6253\u5F00\u7F51\u9875\u7248\u5DE5\u5355\u3002",
+    ticketMineTimeline: "\u56DE\u590D\u65F6\u95F4\u7EBF",
+    ticketMineBack: "\u8FD4\u56DE\u6211\u7684\u5DE5\u5355",
+    ticketMineAttachments: "\u9644\u4EF6",
+    ticketMineUnreadOnly: "\u53EA\u770B\u672A\u8BFB\u56DE\u590D",
+    ticketMineNoUnread: "\u6CA1\u6709\u672A\u8BFB\u56DE\u590D",
+    ticketMineEmpty: "\u8FD8\u6CA1\u6709\u5DE5\u5355",
+    ticketMineUnread: "\u672A\u8BFB\u56DE\u590D",
+    ticketMineMore: "\u52A0\u8F7D\u66F4\u591A",
+    ticketRoleAdmin: "\u7BA1\u7406\u5458",
+    ticketRoleMe: "\u6211",
     totpAppHint: "\u624B\u673A\u7AEF\u9700\u8981\u5B89\u88C5\u9A8C\u8BC1\u5668 App \u751F\u6210\u52A8\u6001\u7801,\u63A8\u8350\u5FAE\u8F6F\u5B98\u65B9 Microsoft Authenticator:",
     totpAppLink: "\u5FAE\u8F6F\u5B98\u7F51\u4E0B\u8F7D",
     totpBind: "2FA \u7ED1\u5B9A\u4E8C\u7EF4\u7801",
@@ -10785,6 +11367,12 @@ var zh_default = {
     totpReset: "\u91CD\u7F6E\u5BC6\u94A5",
     totpSecretLabel: "\u5BC6\u94A5(\u624B\u52A8\u8F93\u5165\u7528)",
     totpTitle: "\u4E24\u6B65\u9A8C\u8BC1 (2FA)",
+    totpRecoveryTitle: "2FA \u4E00\u6B21\u6027\u6062\u590D\u7801",
+    totpRecoveryOnce: "\u4EC5\u663E\u793A\u8FD9\u4E00\u6B21\uFF0C\u8BF7\u73B0\u5728\u6284\u5199\u6216\u4FDD\u5B58\u5230\u79BB\u7EBF\u4F4D\u7F6E\u3002\u6BCF\u4E2A\u6062\u590D\u7801\u53EA\u80FD\u4F7F\u7528\u4E00\u6B21\uFF1B\u5173\u95ED\u6216\u91CD\u7F6E 2FA \u540E\u5168\u90E8\u5931\u6548\uFF0C\u91CD\u7F6E 2FA \u4F1A\u751F\u6210\u65B0\u7684\u4E00\u7EC4\u3002",
+    totpRecoveryRemaining: "\u4E00\u6B21\u6027\u6062\u590D\u7801\u5269\u4F59 {n}/{total} \u4E2A",
+    totpRecoveryCopy: "\u590D\u5236\u5168\u90E8\u6062\u590D\u7801",
+    totpRecoveryCopied: "\u6062\u590D\u7801\u5DF2\u590D\u5236",
+    totpRecoverySaved: "\u6211\u5DF2\u4FDD\u5B58\uFF0C\u5173\u95ED",
     updateApplyBtn: "\u4E00\u952E\u66F4\u65B0\u5230 v{v}",
     updateApplyDone: "\u5DF2\u66F4\u65B0\u5230 v{v}\uFF0C\u91CD\u542F DSH \u540E\u751F\u6548",
     updateApplyTip: "\u81EA\u52A8\u4E0B\u8F7D\u5B98\u65B9 zip \u8986\u76D6\u5F53\u524D\u63D2\u4EF6\u76EE\u5F55\uFF08\u4F1A\u5148\u505C\u6B62\u96A7\u9053\uFF09\uFF0C\u91CD\u542F DSH \u5373\u5B8C\u6210\u66F4\u65B0\uFF1B\u4EC5\u9002\u7528\u4E8E\u89E3\u538B\u76EE\u5F55\u5B89\u88C5",
@@ -11069,6 +11657,46 @@ var en_default = {
     msgStyleUpdate: "Update",
     msgStyleWarning: "Security notice",
     msgTabFeed: "From this PC",
+    msgActionFail: "Action failed",
+    msgMarkAllRead: "Mark all read",
+    msgMarkingRead: "Marking\u2026",
+    msgNoUnread: "No unread messages",
+    msgOnlyUnread: "Unread only",
+    msgShowAll: "Show all",
+    healthTitle: "Connection check",
+    healthSub: "Checks the local plugin, gate, tunnel, DSH and official account hop by hop. Read-only; changes nothing.",
+    healthOverallOk: "Link healthy",
+    healthOverallWarn: "Some checks need attention",
+    healthOverallFail: "Connection problem found",
+    healthRunning: "Checking\u2026",
+    healthRun: "Check again",
+    healthCopy: "Copy diagnostics",
+    healthCopied: "Diagnostics copied",
+    healthCopyFail: "Copy failed \u2014 please try again",
+    healthOpenConnect: "Open Connection to fix",
+    healthStateOk: "OK",
+    healthStateWarn: "Check",
+    healthStateFail: "Failed",
+    healthCheckHost: "DSH host / plugin",
+    healthCheckGate: "Local gate",
+    healthCheckTunnel: "Tunnel / frpc",
+    healthCheckDsh: "Gate \u2192 DSH",
+    healthCheckAccount: "Official server / account",
+    healthCheckStartup: "Startup diagnostics",
+    healthHostDetail: "Plugin v{v}; local API reachable",
+    healthHostFail: "Plugin status API is unreachable",
+    healthGateDetail: "PID {pid} \xB7 active sessions {sessions}",
+    healthGateWarn: "Port reachable, but the gate health check failed",
+    healthGateFail: "The local gate is not running or unreachable",
+    healthTunnelDetail: "Remote port {port}",
+    healthTunnelPending: "The tunnel is starting or self-healing; please wait",
+    healthTunnelFail: "The tunnel is not ready",
+    healthDshDetail: "The gate detected the DSH port",
+    healthDshFail: "The gate has not detected the DSH port",
+    healthDshUnknown: "Telemetry is unavailable; cannot check gate \u2192 DSH",
+    healthAccountLogged: "Official server reachable; signed in",
+    healthAccountGuest: "Official server reachable, but not signed in or the login expired",
+    healthAccountFail: "The official server is unreachable",
     noDevicesHint: "Devices appear here after opening the panel via the QR link and passing the 2FA code; locally opened panels are not counted.",
     noOnlineDevices: "No devices online right now",
     officialAppDownload: "Get the official app",
@@ -11283,6 +11911,20 @@ var en_default = {
     ticketSavePathPh: "Paste a full folder path, e.g. C:\\Users\\you\\Documents",
     ticketSaving: "Saving\u2026",
     tickets: "Ticket Feedback",
+    ticketMineTitle: "My tickets",
+    ticketMineHint: "Read-only: tickets and latest replies for the signed-in official account",
+    ticketMineRefresh: "Refresh",
+    ticketMineLoginHint: "Sign in to the official account to see ticket progress here, or open the web ticket page.",
+    ticketMineTimeline: "Reply timeline",
+    ticketMineBack: "Back to my tickets",
+    ticketMineAttachments: "Attachments",
+    ticketMineUnreadOnly: "Unread replies only",
+    ticketMineNoUnread: "No unread replies",
+    ticketMineEmpty: "No tickets yet",
+    ticketMineUnread: "Unread reply",
+    ticketMineMore: "Load more",
+    ticketRoleAdmin: "Admin",
+    ticketRoleMe: "Me",
     totpAppHint: "An authenticator app on the phone generates the codes; Microsoft Authenticator is recommended:",
     totpAppLink: "Get it from Microsoft",
     totpBind: "2FA binding QR code",
@@ -11297,6 +11939,12 @@ var en_default = {
     totpReset: "Reset secret",
     totpSecretLabel: "Secret (manual entry)",
     totpTitle: "Two-Factor Auth (2FA)",
+    totpRecoveryTitle: "2FA one-time recovery codes",
+    totpRecoveryOnce: "Shown only once. Write these down or store them offline now. Each code works once; disabling or resetting 2FA invalidates all of them, and resetting issues a new set.",
+    totpRecoveryRemaining: "One-time recovery codes left: {n}/{total}",
+    totpRecoveryCopy: "Copy all recovery codes",
+    totpRecoveryCopied: "Recovery codes copied",
+    totpRecoverySaved: "I saved them \u2014 close",
     updateApplyBtn: "Update to v{v}",
     updateApplyDone: "Updated to v{v}; restart DSH to apply",
     updateApplyTip: "Downloads the official zip and overwrites this plugin folder (the tunnel stops first). Restart DSH to finish; works for extracted-folder installs only",
@@ -11386,10 +12034,10 @@ var en_default = {
 };
 
 // src/client.jsx
-var import_jsx_runtime23 = require("react/jsx-runtime");
+var import_jsx_runtime24 = require("react/jsx-runtime");
 function BrowserCtlButton({ wide, useStore, actions, t }) {
   const open = useStore((state) => state.open);
-  (0, import_react23.useEffect)(() => {
+  (0, import_react24.useEffect)(() => {
     if (typeof window === "undefined") return;
     const onPanel = (e) => {
       if (e && e.detail && e.detail.open === false) actions.close();
@@ -11397,7 +12045,7 @@ function BrowserCtlButton({ wide, useStore, actions, t }) {
     window.addEventListener(PANEL_EVT, onPanel);
     return () => window.removeEventListener(PANEL_EVT, onPanel);
   }, [actions]);
-  return /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(import_dsh_client_ui_primitives6.Tooltip, { label: t("tab"), delayMs: 500, disabled: wide, children: /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(
+  return /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(import_dsh_client_ui_primitives6.Tooltip, { label: t("tab"), delayMs: 500, disabled: wide, children: /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(
     Button,
     {
       variant: "ghost",
@@ -11406,7 +12054,7 @@ function BrowserCtlButton({ wide, useStore, actions, t }) {
       "aria-label": t("tab"),
       "aria-haspopup": "dialog",
       "aria-expanded": open,
-      icon: /* @__PURE__ */ (0, import_jsx_runtime23.jsx)(CtlIcon, { size: wide ? 16 : 18 }),
+      icon: /* @__PURE__ */ (0, import_jsx_runtime24.jsx)(CtlIcon, { size: wide ? 16 : 18 }),
       onClick: () => {
         fetch(API_P + "/browserctl/api/ensure", { cache: "no-store" }).catch(() => {
         });

@@ -12,6 +12,7 @@ import {
   readEvents,
   readSessions,
   toUidUrl,
+  totpRecoveryRemaining,
   totpUri,
   totpWrite,
 } from '../gate-readers.js'
@@ -125,14 +126,17 @@ const totp = async (req, res, url) => {
           // (`totpWrite`)内部仍走 readStateForWrite 并 fail-closed。
           const st = readState()
           const enabled = !!st.totp_enabled
+          const recoveryRemaining = enabled ? totpRecoveryRemaining(st.totp_recovery) : 0
           const sessions = projectSessions(readSessions())
           const devices = readDevices() // readDevices 已做展示字段投影,不含 dev_key
           if (!local) {
-            sendJson(res, 200, { enabled, local: false, sessions, devices })
+            sendJson(res, 200, { enabled, local: false, sessions, devices,
+              recoveryRemaining, recoveryTotal: 8 })
             return
           }
           const secret = st.totp_secret || null
-          const base = { enabled, local: true, secret, sessions, devices, events: readEvents() }
+          const base = { enabled, local: true, secret, sessions, devices, events: readEvents(),
+            recoveryRemaining, recoveryTotal: 8 }
           if (enabled && secret) {
             base.uri = totpUri(secret)
             try {

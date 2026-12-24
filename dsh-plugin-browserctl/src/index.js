@@ -31,6 +31,7 @@ import { ROUTES } from './host/routes/index.js'
 import { rememberWebServer } from './host/dsh-identity.js'
 import { startTunnelSelfHeal } from './host/selfheal.js'
 import { rememberHostContext } from './host/hotreload.js'
+import { installWaitingPush } from './host/waiting-push.js'
 
 export const inject = ['webServer']
 
@@ -351,6 +352,8 @@ export function apply(ctx, config = {}) {
       } catch (e) { /* ignore */ }
     }
   }, 'dshremote: release tunnel on DSH exit')
+  // 审批/提问等待时只读提醒手机；旁路调用原 next，不参与认领或作答。
+  installWaitingPush(ctx)
   ctx.logger.info('dshremote: host half ready')
 }
 

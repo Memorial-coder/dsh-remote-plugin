@@ -56,6 +56,18 @@ export const STAR_ASK_KEY = 'dsh_star_ask_closed_' + NS
 export const MSG_SEEN_KEY = 'dsh_msg_seen_' + NS
 export function msgSeenTs() { const v = parseInt(lsGet(MSG_SEEN_KEY), 10); return Number.isFinite(v) ? v : 0 }
 export function msgIsSeen(msg) { return (Number(msg && msg.createdAt) || 0) <= msgSeenTs() }
+// 未登录访客的逐条已读（2026-12-24）：不再靠水位「打开即全读」。
+// 只记消息 id，最多 500 条，避免 localStorage 无限增长；登录态以服务端 read 为准。
+export const MSG_LOCAL_READ_KEY = 'dsh_msg_local_read_' + NS
+export function msgLocalReadIds() {
+  try {
+    const a = JSON.parse(lsGet(MSG_LOCAL_READ_KEY) || '[]')
+    return new Set(Array.isArray(a) ? a.filter(x => typeof x === 'string' && x) : [])
+  } catch (e) { return new Set() }
+}
+export function msgSaveLocalReadIds(set) {
+  try { lsSet(MSG_LOCAL_READ_KEY, JSON.stringify(Array.from(set).slice(-500))) } catch (e) {}
+}
 // ---------- C7 推送深链：点手机通知直达对应会话（2026-11-20） ----------
 // 链路：智能体 /notify?...&link=dshsession:<id> → 闸机通知行 → App push-poll →
 // 点通知 → WebConsoleActivity 打开面板页并追加 #dshremote-open=<link>。

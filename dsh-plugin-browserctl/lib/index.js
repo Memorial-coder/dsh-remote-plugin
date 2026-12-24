@@ -4624,7 +4624,7 @@ function adminHeaders() {
   }
   return {};
 }
-var VERSION = true ? "1.1.40" : "dev";
+var VERSION = true ? "1.1.41" : "dev";
 var OFFICIAL_API_BASE = "https://remote.ymzcc.com/dsh-remote";
 var OAUTH_CLIENT_ID = "dsh-plugin-desktop";
 var PLUGIN_VERSION_API = OFFICIAL_API_BASE + "/api/plugin/version";
@@ -4688,6 +4688,9 @@ var CSRF_PROTECTED = /* @__PURE__ */ new Set([
   "/browserctl/api/blacklist-remove",
   "/browserctl/api/server/login",
   "/browserctl/api/server/logout",
+  // 2026-12-24：逐条已读（POST）与工单详情 GET（官方端点会把未读置 false）。
+  "/browserctl/api/server/messages/read-one",
+  "/browserctl/api/server/ticket",
   // 弹窗公告显式确认(2026-12-21 批次二):POST 写操作,进 CSRF 清单(csrf-coverage.cjs 双向断言)
   "/browserctl/api/server/messages/ack",
   "/browserctl/api/server/messages/read",
@@ -6347,6 +6350,35 @@ function exportDir() {
   }
   return base;
 }
+var TOTP_RECOVERY_COUNT = 8;
+var TOTP_RECOVERY_ITERATIONS = 12e4;
+var TOTP_RECOVERY_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+function totpRecoveryGenerate() {
+  const salt = crypto3.randomBytes(16);
+  const codes = [];
+  const plain = [];
+  for (let i = 0; i < TOTP_RECOVERY_COUNT; i++) {
+    let norm = "";
+    for (let j = 0; j < 8; j++) norm += TOTP_RECOVERY_ALPHABET[crypto3.randomInt(TOTP_RECOVERY_ALPHABET.length)];
+    const hash = crypto3.pbkdf2Sync(norm, salt, TOTP_RECOVERY_ITERATIONS, 32, "sha256").toString("hex");
+    codes.push({ hash, usedAt: 0 });
+    plain.push(norm.slice(0, 4) + "-" + norm.slice(4));
+  }
+  return {
+    record: {
+      version: 1,
+      salt: salt.toString("hex"),
+      iterations: TOTP_RECOVERY_ITERATIONS,
+      createdAt: Math.floor(Date.now() / 1e3),
+      codes
+    },
+    codes: plain
+  };
+}
+function totpRecoveryRemaining(rec) {
+  if (!rec || typeof rec !== "object" || !Array.isArray(rec.codes)) return 0;
+  return rec.codes.filter((c) => c && typeof c === "object" && !c.usedAt).length;
+}
 function totpWrite(enabled, reset) {
   let cur;
   try {
@@ -6358,17 +6390,34 @@ function totpWrite(enabled, reset) {
     totp_enabled: !!enabled,
     gate_kick_seq: (cur.gate_kick_seq || 0) + 1
   };
-  if (enabled && (reset || !cur.totp_secret)) {
+  const needNewSecret = !!(enabled && (reset || !cur.totp_secret));
+  if (needNewSecret) {
     patch.totp_secret = base32Encode(crypto3.randomBytes(20));
   }
-  if (!enabled && reset) patch.totp_secret = void 0;
+  let recoveryCodes = [];
+  if (!enabled) {
+    patch.totp_recovery = void 0;
+    if (reset) patch.totp_secret = void 0;
+  } else if (needNewSecret || reset || totpRecoveryRemaining(cur.totp_recovery) <= 0) {
+    const made = totpRecoveryGenerate();
+    patch.totp_recovery = made.record;
+    recoveryCodes = made.codes;
+  }
   if (enabled) patch.gate_kicked_devs = void 0;
   try {
     writeStateFields(patch);
   } catch (e) {
     return { ok: false, error: String(e) };
   }
-  return { ok: true, enabled: !!enabled, secret: readState().totp_secret || null };
+  const fresh = readState();
+  const out = {
+    ok: true,
+    enabled: !!enabled,
+    secret: fresh.totp_secret || null,
+    recoveryRemaining: enabled ? totpRecoveryRemaining(fresh.totp_recovery) : 0
+  };
+  if (recoveryCodes.length) out.recoveryCodes = recoveryCodes;
+  return out;
 }
 var B32 = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
 function base32Encode(buf) {
@@ -7050,14 +7099,31 @@ var totp = async (req, res, url) => {
   const local = isLocalCall(req);
   const st = readState();
   const enabled = !!st.totp_enabled;
+  const recoveryRemaining = enabled ? totpRecoveryRemaining(st.totp_recovery) : 0;
   const sessions = projectSessions(readSessions());
   const devices = readDevices();
   if (!local) {
-    sendJson(res, 200, { enabled, local: false, sessions, devices });
+    sendJson(res, 200, {
+      enabled,
+      local: false,
+      sessions,
+      devices,
+      recoveryRemaining,
+      recoveryTotal: 8
+    });
     return;
   }
   const secret = st.totp_secret || null;
-  const base = { enabled, local: true, secret, sessions, devices, events: readEvents() };
+  const base = {
+    enabled,
+    local: true,
+    secret,
+    sessions,
+    devices,
+    events: readEvents(),
+    recoveryRemaining,
+    recoveryTotal: 8
+  };
   if (enabled && secret) {
     base.uri = totpUri(secret);
     try {
@@ -7672,6 +7738,38 @@ var serverMessagesRead = async (req, res, url) => {
   }
   return;
 };
+var serverMessageReadOne = async (req, res, url) => {
+  if ((req.method || "GET") !== "POST") {
+    sendJson(res, 405, { ok: false, error: "POST only" });
+    return;
+  }
+  const id = String(url.searchParams.get("id") || "").trim();
+  if (!/^[A-Za-z0-9]+$/.test(id)) {
+    sendJson(res, 400, { ok: false, error: "\u6D88\u606F ID \u4E0D\u5408\u6CD5" });
+    return;
+  }
+  const sec = readSecrets();
+  if (!sec.server_token) {
+    sendJson(res, 200, { ok: false, loggedIn: false, error: "\u672A\u767B\u5F55" });
+    return;
+  }
+  try {
+    const r = await fetch(OFFICIAL_API_BASE + "/api/messages/" + encodeURIComponent(id) + "/read", {
+      method: "POST",
+      headers: { authorization: "Bearer " + sec.server_token },
+      signal: AbortSignal.timeout(8e3)
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok || !j.ok) {
+      sendJson(res, 200, { ok: false, error: j && j.error || "HTTP " + r.status });
+      return;
+    }
+    sendJson(res, 200, { ok: true, id: j.id || id, unread: Number(j.unread) || 0 });
+  } catch (e) {
+    sendJson(res, 502, { ok: false, error: "\u65E0\u6CD5\u8FDE\u63A5\u5B98\u65B9\u670D\u52A1\u5668:" + String(e && e.message || e) });
+  }
+  return;
+};
 var serverMessagesAck = async (req, res, url) => {
   if ((req.method || "GET") !== "POST") {
     sendJson(res, 405, { ok: false, error: "POST only" });
@@ -7704,6 +7802,79 @@ var serverMessagesAck = async (req, res, url) => {
   }
   return;
 };
+var serverTickets = async (req, res, url) => {
+  const sec = readSecrets();
+  if (!sec.server_token) {
+    sendJson(res, 200, { ok: false, loggedIn: false, error: "\u8BF7\u5148\u767B\u5F55\u8D26\u53F7" });
+    return;
+  }
+  const q = url.searchParams;
+  const page = Math.max(1, parseInt(q.get("page") || "1", 10) || 1);
+  const status2 = String(q.get("status") || "").trim();
+  const u = new URL(OFFICIAL_API_BASE + "/api/tickets");
+  u.searchParams.set("page", String(page));
+  u.searchParams.set("pageSize", "20");
+  if (["pending", "processing", "replied", "completed", "closed"].includes(status2)) u.searchParams.set("status", status2);
+  try {
+    const r = await fetch(u, {
+      headers: { authorization: "Bearer " + sec.server_token },
+      signal: AbortSignal.timeout(8e3)
+    });
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 401) {
+      sendJson(res, 200, { ok: false, loggedIn: false, error: "\u767B\u5F55\u5DF2\u8FC7\u671F\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55\u8D26\u53F7" });
+      return;
+    }
+    if (!r.ok || !j.ok) {
+      sendJson(res, 200, { ok: false, error: j && j.error || "HTTP " + r.status });
+      return;
+    }
+    sendJson(res, 200, {
+      ok: true,
+      loggedIn: true,
+      tickets: Array.isArray(j.tickets) ? j.tickets : [],
+      total: Number(j.total) || 0,
+      page: Number(j.page) || page,
+      pageSize: Number(j.pageSize) || 20,
+      hasMore: j.hasMore === true,
+      unread: Number(j.unread) || 0
+    });
+  } catch (e) {
+    sendJson(res, 502, { ok: false, error: "\u65E0\u6CD5\u8FDE\u63A5\u5B98\u65B9\u670D\u52A1\u5668:" + String(e && e.message || e) });
+  }
+  return;
+};
+var serverTicketDetail = async (req, res, url) => {
+  const sec = readSecrets();
+  if (!sec.server_token) {
+    sendJson(res, 200, { ok: false, loggedIn: false, error: "\u8BF7\u5148\u767B\u5F55\u8D26\u53F7" });
+    return;
+  }
+  const id = String(url.searchParams.get("id") || "").trim();
+  if (!/^T-\d{8}-[a-f0-9]{6}$/i.test(id)) {
+    sendJson(res, 400, { ok: false, error: "\u5DE5\u5355 ID \u4E0D\u5408\u6CD5" });
+    return;
+  }
+  try {
+    const r = await fetch(OFFICIAL_API_BASE + "/api/tickets/" + encodeURIComponent(id), {
+      headers: { authorization: "Bearer " + sec.server_token },
+      signal: AbortSignal.timeout(8e3)
+    });
+    const j = await r.json().catch(() => ({}));
+    if (r.status === 401) {
+      sendJson(res, 200, { ok: false, loggedIn: false, error: "\u767B\u5F55\u5DF2\u8FC7\u671F\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55\u8D26\u53F7" });
+      return;
+    }
+    if (!r.ok || !j.ok) {
+      sendJson(res, 200, { ok: false, error: j && j.error || "\u5DE5\u5355\u4E0D\u5B58\u5728" });
+      return;
+    }
+    sendJson(res, 200, { ok: true, ticket: j.ticket || null });
+  } catch (e) {
+    sendJson(res, 502, { ok: false, error: "\u65E0\u6CD5\u8FDE\u63A5\u5B98\u65B9\u670D\u52A1\u5668:" + String(e && e.message || e) });
+  }
+  return;
+};
 var ROUTES4 = {
   "/browserctl/api/server/oauth/begin": oauthBegin,
   "/browserctl/api/server/oauth/open": oauthOpen,
@@ -7713,7 +7884,10 @@ var ROUTES4 = {
   "/browserctl/api/server/me": serverMe,
   "/browserctl/api/server/messages": serverMessages,
   "/browserctl/api/server/messages/read": serverMessagesRead,
-  "/browserctl/api/server/messages/ack": serverMessagesAck
+  "/browserctl/api/server/messages/read-one": serverMessageReadOne,
+  "/browserctl/api/server/messages/ack": serverMessagesAck,
+  "/browserctl/api/server/tickets": serverTickets,
+  "/browserctl/api/server/ticket": serverTicketDetail
 };
 
 // src/host/routes/plugin.js
@@ -9231,6 +9405,365 @@ function startTunnelSelfHeal() {
   return stopTunnelSelfHeal;
 }
 
+// src/host/waiting-push.js
+import { createHash } from "node:crypto";
+var WAITING_PUSH_GRACE_MS = 400;
+var WAITING_PUSH_NOTIFY_TIMEOUT_MS = 2e3;
+var SID_RE = /^[A-Za-z0-9_-]{1,120}$/;
+var TITLE_MAX = 120;
+var BODY_MAX = 500;
+var LINK_MAX = 200;
+var CONTROL_CHARS_RE = /[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]+/g;
+function asText(value) {
+  if (typeof value === "string") return value;
+  if (value === null || value === void 0) return "";
+  try {
+    return String(value);
+  } catch {
+    return "";
+  }
+}
+function oneLine(value) {
+  return asText(value).replace(CONTROL_CHARS_RE, " ").replace(/\s+/g, " ").trim();
+}
+function clip(value, max) {
+  const chars = Array.from(asText(value));
+  if (chars.length <= max) return chars.join("");
+  if (max <= 1) return "\u2026";
+  return chars.slice(0, max - 1).join("") + "\u2026";
+}
+function fingerprint(value) {
+  try {
+    const text = JSON.stringify(value);
+    if (text === void 0) return "";
+    return createHash("sha256").update(text).digest("hex");
+  } catch {
+    return "";
+  }
+}
+function requestTag(key) {
+  try {
+    return createHash("sha256").update(asText(key)).digest("hex").slice(0, 8);
+  } catch {
+    return "request";
+  }
+}
+function readSessionTitle(ctx, agent) {
+  try {
+    if (!agent || !agent.session || typeof ctx.get !== "function") return "";
+    const titles = ctx.get("sessionTitle");
+    if (!titles || typeof titles.get !== "function") return "";
+    return oneLine(titles.get(agent.session)?.title);
+  } catch {
+    return "";
+  }
+}
+function buildMeta(ctx, event, req) {
+  const sid = asText(req?.agent?.id);
+  if (!sid) return null;
+  let key = "";
+  let label = "";
+  if (event === "approval/request") {
+    const callId = asText(req?.callId);
+    if (callId) {
+      key = JSON.stringify(["approval", sid, "call", callId]);
+    } else {
+      const fp = fingerprint([req?.toolName, req?.reason, req?.displayReason]);
+      if (!fp) return null;
+      key = JSON.stringify(["approval", sid, "fp", fp.slice(0, 24)]);
+    }
+    label = "\u5BA1\u6279";
+  } else if (event === "user-questions/request") {
+    const callId = asText(req?.wait?.callId);
+    const timeoutId = asText(req?.timeout?.id);
+    if (callId) {
+      key = JSON.stringify(["user-questions", sid, "call", callId]);
+    } else if (timeoutId) {
+      key = JSON.stringify(["user-questions", sid, "timeout", timeoutId]);
+    } else {
+      const fp = fingerprint(req?.questions);
+      if (!fp) return null;
+      key = JSON.stringify(["user-questions", sid, "fp", fp.slice(0, 24)]);
+    }
+    label = "\u56DE\u7B54";
+  } else {
+    return null;
+  }
+  return { event, sid, key, label, title: readSessionTitle(ctx, req.agent) };
+}
+function notificationText(meta) {
+  const prefix = `\u9700\u8981\u4F60${meta.label} \xB7 `;
+  const tag = requestTag(meta.key);
+  const suffix = ` \xB7 #${tag}`;
+  const budget = Math.max(1, TITLE_MAX - Array.from(prefix).length - Array.from(suffix).length);
+  const title = prefix + clip(oneLine(meta.title) || "\u672A\u547D\u540D\u4F1A\u8BDD", budget) + suffix;
+  const body = clip(`\u5F53\u524D\u4F1A\u8BDD\u6B63\u5728\u7B49\u5F85\u4F60\u7684${meta.label}\u3002\u8BF7\u6253\u5F00 DSH \u5728\u5BF9\u5E94\u4F1A\u8BDD\u4E2D\u5904\u7406\uFF1B\u672C\u63D0\u9192\u4E0D\u4F1A\u4EE3\u4F60\u64CD\u4F5C\u3002`, BODY_MAX);
+  return { title, body };
+}
+function normalizePrefix(value) {
+  let text = asText(value).trim();
+  if (!text) return "";
+  if (!text.startsWith("/")) text = "/" + text;
+  return text.replace(/\/+$/, "");
+}
+function installWaitingPush(ctx, options = {}) {
+  let stopped = false;
+  let missingGatewayLogged = false;
+  const groups = /* @__PURE__ */ new Map();
+  const records = /* @__PURE__ */ new Set();
+  const fetches = /* @__PURE__ */ new Set();
+  const disposers = [];
+  const graceMs = options.graceMs === void 0 ? WAITING_PUSH_GRACE_MS : Math.max(0, Number(options.graceMs) || 0);
+  const notifyTimeoutMs = options.notifyTimeoutMs === void 0 ? WAITING_PUSH_NOTIFY_TIMEOUT_MS : Math.max(1, Number(options.notifyTimeoutMs) || 1);
+  const fetchImpl = typeof options.fetchImpl === "function" ? options.fetchImpl : typeof globalThis.fetch === "function" ? globalThis.fetch.bind(globalThis) : null;
+  const resolveGatePort = typeof options.gatePort === "function" ? options.gatePort : gatePort;
+  const resolveGatePrefix = typeof options.gatePrefix === "function" ? options.gatePrefix : () => options.gatePrefix === void 0 ? GATE_PFX : options.gatePrefix;
+  const resolveAdminHeaders = typeof options.adminHeaders === "function" ? options.adminHeaders : adminHeaders;
+  const logger = ctx && ctx.logger;
+  function debug(message) {
+    try {
+      if (logger && typeof logger.debug === "function") logger.debug("dshremote: waiting push: " + message);
+    } catch {
+    }
+  }
+  function finishRecord(record) {
+    if (!record || record.done) return;
+    record.done = true;
+    try {
+      if (record.timer) clearTimeout(record.timer);
+    } catch {
+    }
+    try {
+      if (record.abortHandler && record.signal && typeof record.signal.removeEventListener === "function") {
+        record.signal.removeEventListener("abort", record.abortHandler);
+      }
+    } catch {
+    }
+    try {
+      records.delete(record);
+    } catch {
+    }
+    try {
+      const group = record.group;
+      if (group) {
+        group.active -= 1;
+        if (group.active <= 0 && groups.get(record.key) === group) groups.delete(record.key);
+      }
+    } catch {
+    }
+    record.group = null;
+    record.signal = null;
+    record.abortHandler = null;
+    record.timer = null;
+  }
+  function stop2() {
+    if (stopped) return;
+    stopped = true;
+    for (const record of [...records]) finishRecord(record);
+    groups.clear();
+    for (const off of disposers.splice(0)) {
+      try {
+        if (typeof off === "function") off();
+      } catch {
+      }
+    }
+    for (const job of fetches) {
+      try {
+        clearTimeout(job.timeout);
+      } catch {
+      }
+      try {
+        job.controller.abort();
+      } catch {
+      }
+    }
+    fetches.clear();
+  }
+  function gateway() {
+    try {
+      if (!ctx || typeof ctx.get !== "function") return void 0;
+      return ctx.get("typertGateway");
+    } catch {
+      return void 0;
+    }
+  }
+  function pendingEvidence(record) {
+    const gw = gateway();
+    if (!gw || typeof gw.getPendingRemoteEvents !== "function") {
+      if (!missingGatewayLogged) {
+        missingGatewayLogged = true;
+        debug("typertGateway.getPendingRemoteEvents \u4E0D\u53EF\u7528\uFF0C\u4FDD\u6301\u9759\u9ED8");
+      }
+      return false;
+    }
+    let pending;
+    try {
+      pending = gw.getPendingRemoteEvents();
+    } catch {
+      return false;
+    }
+    if (!Array.isArray(pending)) return false;
+    try {
+      return pending.some((item) => item && item.event === record.event && item.agentId === record.sid);
+    } catch {
+      return false;
+    }
+  }
+  async function sendPush(meta) {
+    if (stopped) return;
+    let job = null;
+    try {
+      if (typeof fetchImpl !== "function") return;
+      const port = Number(resolveGatePort());
+      if (!Number.isInteger(port) || port < 1 || port > 65535) return;
+      const prefix = normalizePrefix(resolveGatePrefix());
+      const url = new URL("http://127.0.0.1:" + String(port) + prefix + "/notify");
+      let headers = {};
+      try {
+        const admin = resolveAdminHeaders();
+        if (admin && typeof admin === "object") headers = { ...admin };
+      } catch {
+      }
+      const { title, body } = notificationText(meta);
+      url.searchParams.set("title", clip(title, TITLE_MAX));
+      url.searchParams.set("body", clip(body, BODY_MAX));
+      url.searchParams.set("kind", "need_input");
+      if (SID_RE.test(meta.sid)) {
+        const link2 = "dshsession:" + meta.sid;
+        if (link2.length <= LINK_MAX) url.searchParams.set("link", link2);
+      }
+      const controller = new AbortController();
+      const timeout = setTimeout(() => {
+        try {
+          controller.abort();
+        } catch {
+        }
+      }, notifyTimeoutMs);
+      if (timeout && typeof timeout.unref === "function") timeout.unref();
+      job = { controller, timeout };
+      fetches.add(job);
+      const response = await fetchImpl(url.href, {
+        method: "GET",
+        headers,
+        signal: controller.signal
+      });
+      if (response && typeof response.text === "function") {
+        try {
+          await response.text();
+        } catch {
+        }
+      }
+    } catch {
+    } finally {
+      if (job) {
+        try {
+          clearTimeout(job.timeout);
+        } catch {
+        }
+        fetches.delete(job);
+      }
+    }
+  }
+  function maybeNotify(record) {
+    if (stopped || record.done) return;
+    const group = record.group;
+    if (!group || group.notified) return;
+    if (record.signal && record.signal.aborted) return;
+    if (!pendingEvidence(record)) return;
+    if (stopped || record.done || record.group !== group) return;
+    if (record.signal && record.signal.aborted) return;
+    group.notified = true;
+    void sendPush(record.meta);
+  }
+  function observe(event, req, pending) {
+    if (stopped) return;
+    let meta;
+    try {
+      meta = buildMeta(ctx, event, req);
+    } catch {
+      return;
+    }
+    if (!meta) return;
+    let group = groups.get(meta.key);
+    if (!group) {
+      group = { active: 0, notified: false };
+      groups.set(meta.key, group);
+    }
+    group.active += 1;
+    const signal = req && req.signal;
+    const record = {
+      group,
+      key: meta.key,
+      meta,
+      event,
+      sid: meta.sid,
+      signal: signal || null,
+      abortHandler: null,
+      timer: null,
+      done: false
+    };
+    records.add(record);
+    const cleanup = () => finishRecord(record);
+    try {
+      Promise.resolve(pending).then(cleanup, cleanup);
+      if (signal && typeof signal.addEventListener === "function") {
+        if (signal.aborted) {
+          cleanup();
+          return;
+        }
+        record.abortHandler = cleanup;
+        signal.addEventListener("abort", cleanup, { once: true });
+      }
+      if (stopped || record.done) {
+        cleanup();
+        return;
+      }
+      const timer = setTimeout(() => {
+        record.timer = null;
+        maybeNotify(record);
+      }, graceMs);
+      if (timer && typeof timer.unref === "function") timer.unref();
+      record.timer = timer;
+    } catch {
+      cleanup();
+    }
+  }
+  function onApproval(req, next) {
+    const pending = next();
+    try {
+      observe("approval/request", req, pending);
+    } catch {
+    }
+    return pending;
+  }
+  function onQuestions(req, next) {
+    const pending = next();
+    try {
+      observe("user-questions/request", req, pending);
+    } catch {
+    }
+    return pending;
+  }
+  try {
+    if (!ctx || typeof ctx.on !== "function") return stop2;
+    const offApproval = ctx.on("approval/request", onApproval, { prepend: true });
+    if (typeof offApproval === "function") disposers.push(offApproval);
+    const offQuestions = ctx.on("user-questions/request", onQuestions, { prepend: true });
+    if (typeof offQuestions === "function") disposers.push(offQuestions);
+    if (typeof ctx.effect === "function") {
+      try {
+        ctx.effect(() => () => stop2(), "dshremote: waiting push");
+      } catch {
+        stop2();
+        return stop2;
+      }
+    }
+  } catch {
+    stop2();
+  }
+  return stop2;
+}
+
 // src/index.js
 var inject = ["webServer"];
 function apply(ctx, config2 = {}) {
@@ -9510,6 +10043,7 @@ function apply(ctx, config2 = {}) {
       }
     };
   }, "dshremote: release tunnel on DSH exit");
+  installWaitingPush(ctx);
   ctx.logger.info("dshremote: host half ready");
 }
 export {

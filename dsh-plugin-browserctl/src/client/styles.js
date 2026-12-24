@@ -562,6 +562,30 @@ export const css = `
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.dshBrowserCtlRecoveryBox {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--dsw-alias-state-warning-primary, #c78d33);
+  border-radius: 10px;
+}
+.dshBrowserCtlRecoveryCodes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+.dshBrowserCtlRecoveryCodes code {
+  padding: 6px 4px;
+  border-radius: 6px;
+  background: var(--dshb-inset);
+  font-family: ui-monospace, Consolas, Menlo, monospace;
+  font-size: 13px;
+  line-height: 18px;
+  text-align: center;
+  letter-spacing: .4px;
+  user-select: all;
+}
 .dshBrowserCtlTotpQr {
   display: flex;
   justify-content: center;
@@ -1707,6 +1731,20 @@ button.dshBrowserCtlLauncher {
   font-variant-numeric: tabular-nums;
 }
 .dshBrowserCtlMsgTab[data-on='true'] .dshBrowserCtlMsgTabN { color: inherit; opacity: 0.75; }
+.dshBrowserCtlMsgTools {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 0 12px 6px;
+}
+.dshBrowserCtlMsgTools .dshBrowserCtlMsgTab {
+  flex: 0 0 auto;
+  padding: 4px 8px;
+  border: 1px solid var(--dsw-alias-border-l2, var(--line));
+}
+.dshBrowserCtlMsgTools .dshBrowserCtlMsgTab:disabled { opacity: 0.45; cursor: default; }
 .dshBrowserCtlMsgList {
   flex: 1 1 auto;
   min-height: 0;
@@ -2117,6 +2155,76 @@ button.dshBrowserCtlLauncher {
 }
 .dshBrowserCtlTicketPickInput { flex: 1 1 220px; min-width: 0; }
 .dshBrowserCtlTicketNoteEnd { margin-top: 12px; }
+
+/* ---------- 我的工单（只读，2026-12-24） ---------- */
+.dshBrowserCtlMyTickets {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
+  border: 1px solid var(--dsw-alias-border-l2, var(--dshb-border));
+  border-radius: 12px;
+}
+.dshBrowserCtlMyTicketsHead { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+.dshBrowserCtlMyTicketsTitle { font-size: 13px; line-height: 18px; font-weight: 600; }
+.dshBrowserCtlMyTicketsSub { margin-top: 2px; font-size: 11.5px; line-height: 16px; color: var(--dshb-faint); }
+.dshBrowserCtlMyTicketsEmpty { margin: 0; font-size: 12px; line-height: 1.6; color: var(--dshb-muted); }
+.dshBrowserCtlMyTicketsTools { display: flex; align-items: center; gap: 8px; }
+.dshBrowserCtlMyTicketsFilter {
+  padding: 5px 8px; border-radius: 8px; font: inherit; font-size: 11.5px; cursor: pointer;
+  color: var(--dshb-muted); background: transparent;
+  border: 1px solid var(--dsw-alias-border-l2, var(--dshb-border));
+}
+.dshBrowserCtlMyTicketsFilter[data-on='true'] { color: var(--dshb-accent-text); background: var(--dshb-accent-soft); border-color: transparent; }
+.dshBrowserCtlMyTicketsItem {
+  display: flex; flex-direction: column; gap: 4px; width: 100%;
+  padding: 9px 10px; text-align: left; font: inherit; color: inherit; cursor: pointer;
+  border-radius: 10px; border: 1px solid var(--dsw-alias-border-l2, var(--dshb-border));
+  background: var(--dsw-alias-fill-control-secondary, var(--dshb-soft));
+}
+.dshBrowserCtlMyTicketsItem[data-unread='true'] { border-color: var(--dshb-accent); }
+.dshBrowserCtlMyTicketsItemHead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.dshBrowserCtlMyTicketsStatus { font-size: 11.5px; line-height: 16px; font-weight: 600; color: var(--dshb-ok); }
+.dshBrowserCtlMyTicketsId { font-size: 11px; line-height: 16px; color: var(--dshb-faint); font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+.dshBrowserCtlMyTicketsItemTitle { font-size: 13px; line-height: 19px; font-weight: 600; }
+.dshBrowserCtlMyTicketsMeta { font-size: 11.5px; line-height: 16px; color: var(--dshb-faint); overflow-wrap: anywhere; }
+.dshBrowserCtlMyTicketsUnread { font-size: 11px; line-height: 16px; font-weight: 600; color: var(--dshb-accent-text); }
+.dshBrowserCtlMyTicketDetail { display: flex; flex-direction: column; gap: 8px; }
+.dshBrowserCtlMyTicketsBack {
+  align-self: flex-start; padding: 0; border: none; background: none; cursor: pointer;
+  color: var(--dshb-accent-text); font: inherit; font-size: 12px; line-height: 18px;
+}
+.dshBrowserCtlMyTicketsTimelineTitle { margin-top: 2px; font-size: 12px; line-height: 18px; font-weight: 600; color: var(--dshb-muted); }
+.dshBrowserCtlMyTicketsPost { display: flex; flex-direction: column; gap: 3px; padding-left: 8px; border-left: 2px solid var(--dsw-alias-border-l2, var(--dshb-border)); }
+.dshBrowserCtlMyTicketsPostMeta { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; line-height: 16px; color: var(--dshb-faint); }
+.dshBrowserCtlMyTicketsPostBody { font-size: 12.5px; line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* ---------- 连接体检（2026-12-24） ---------- */
+.dshBrowserCtlHealthOverall { font-size: 12px; font-weight: 600; color: var(--dshb-muted); }
+.dshBrowserCtlHealthOverall[data-state='ok'] { color: var(--dshb-ok); }
+.dshBrowserCtlHealthOverall[data-state='warn'] { color: var(--dshb-warn); }
+.dshBrowserCtlHealthOverall[data-state='fail'] { color: var(--dshb-danger); }
+.dshBrowserCtlHealthSub { margin: 0; font-size: 12px; line-height: 17px; color: var(--dshb-muted); }
+.dshBrowserCtlHealthRow {
+  display: grid;
+  grid-template-columns: 46px minmax(112px, 0.8fr) minmax(0, 1.3fr);
+  gap: 5px 8px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--dshb-div);
+  font-size: 12px;
+  line-height: 17px;
+}
+.dshBrowserCtlHealthState { font-weight: 600; color: var(--dshb-muted); }
+.dshBrowserCtlHealthRow[data-state='ok'] .dshBrowserCtlHealthState { color: var(--dshb-ok); }
+.dshBrowserCtlHealthRow[data-state='warn'] .dshBrowserCtlHealthState { color: var(--dshb-warn); }
+.dshBrowserCtlHealthRow[data-state='fail'] .dshBrowserCtlHealthState { color: var(--dshb-danger); }
+.dshBrowserCtlHealthLabel { font-weight: 600; }
+.dshBrowserCtlHealthDetail { color: var(--dshb-muted); overflow-wrap: anywhere; }
+@media (max-width: 520px) {
+  .dshBrowserCtlHealthRow { grid-template-columns: 46px minmax(0, 1fr); }
+  .dshBrowserCtlHealthDetail { grid-column: 2; }
+}
 
 /* ---------- B3.4 账号卡:内联样式收编目标类 ----------
    对应 account.jsx 现存 4 处内联 style(授权链接 / 「或」分隔行 / 密码登录输入框
