@@ -12315,7 +12315,7 @@ class GateHandler(BaseHTTPRequestHandler):
         if dev and dev in _gate_kicked_set():
             return None, None  # 已被踢下线,拒绝放行
         ip = self._client_ip()
-        ua = self.headers.get("User-Agent", "")[:120]
+        ua = self.headers.get("User-Agent", "")[:200]
         now = time.time()
         name = _friendly_device_name(ua)
         # 来源标记:App(WebView UA 带 DshRemote/) vs 网页(浏览器登录,含官网扫码)。
@@ -14019,7 +14019,7 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
                 old_dev = self._gate_active_dev()
                 dev = old_dev if (old_dev and old_dev not in _gate_kicked_set()) else _secrets.token_hex(8)
                 ip = self._client_ip()
-                ua = self.headers.get("User-Agent", "")[:120]
+                ua = self.headers.get("User-Agent", "")[:200]
                 now = time.time()
                 with _gate_lock:
                     _sessions[dev] = {
@@ -14404,7 +14404,7 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
         # 表现为"重新配对也没用、一直 403"。
         _process_kicks()
         ip = self._client_ip()
-        ua = self.headers.get("User-Agent", "")[:120]
+        ua = self.headers.get("User-Agent", "")[:200]
         # 读取手机传过来的持久设备标识(客户端侧生成的 device_id)
         from urllib.parse import urlsplit, parse_qs
         try:
@@ -15011,7 +15011,7 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
         # 先消费挂起的「踢全部」：claim 不经过 _gate_ok，否则新会话下一请求即被清掉
         _process_kicks()
         ip = self._client_ip()
-        ua = self.headers.get("User-Agent", "")[:120]
+        ua = self.headers.get("User-Agent", "")[:200]
         name = _friendly_device_name(ua) or "网页浏览器"
         dev = _secrets.token_hex(8)
         now = time.time()
@@ -16075,7 +16075,7 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
         if not code:
             if (cookie_dev and cookie_dev not in _gate_kicked_set()
                     and _device_known(cookie_dev) and not st.get("totp_enabled")):
-                ua = self.headers.get("User-Agent", "")[:120]
+                ua = self.headers.get("User-Agent", "")[:200]
                 name = _friendly_device_name(ua)
                 kind = "app" if self._is_app_ua() else "web"
                 with _gate_lock:
@@ -16150,7 +16150,7 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
                                         [d for d in (s.get("gate_kicked_devs") or []) if d != dev]})
             except Exception:
                 pass
-        ua = self.headers.get("User-Agent", "")[:120]
+        ua = self.headers.get("User-Agent", "")[:200]
         name = _friendly_device_name(ua)
         kind = "app" if self._is_app_ua() else "web"
         with _gate_lock:
@@ -16772,7 +16772,7 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
             dev = None
         if not dev:
             dev = _secrets.token_hex(8)
-        ua = self.headers.get("User-Agent", "")[:120]
+        ua = self.headers.get("User-Agent", "")[:200]
         name = _friendly_device_name(ua)
         kind = "app" if self._is_app_ua() else "web"
         # 新设备/新 IP 通知(2026-11-16):known 判定要在 _device_ensure 之前取
@@ -18783,9 +18783,11 @@ def _reqlog_record(self, t0, is_ws=False):
         ms = int((time.time() - t0) * 1000)
         _kind = str((info or {}).get("kind") or "")
         # 客户端 UA（2026-12-20 请求日志「版本」列）：服务端据此解析 App 版本 / 浏览器版本。
-        # 会话 UA 优先（登录时抓到的真实 WebView/浏览器 UA），未配对请求退回本请求头；
-        # 200 字符与心跳 devices[].ua 同口径，超长 UA 截断不影响版本令牌（都在前半段）。
-        _ua = str((info or {}).get("ua") or "") or (self.headers.get("User-Agent") or "")
+        # 2026-12-25：改回「本请求头优先」。会话 UA 原本统一截 120 字，Android WebView UA 的
+        # Chrome 令牌在 120 字之后、DshRemote/<版本> 更在 160 字之后 → clientLabel 恒空
+        # （线上 24h 有 5087 行看着有 UA，实际解析不出来）。请求头才是本请求的完整 UA；
+        # 缺失才退回会话 UA。入库仍截 200（与心跳 devices[].ua 同口径），足够包含版本令牌。
+        _ua = str(self.headers.get("User-Agent") or "") or str((info or {}).get("ua") or "")
         # 插件版本（2026-12-20 请求日志「版本」列）：插件 host 半启动时 POST /<GATE_PFX>/versions
         # 写进 state.client_versions（见 handler/push.py _gate_versions），这里逐行带上，
         # 管理后台就能按条看到「当时这台机器跑的插件版本」；老插件没报过则为空，服务端退回版本档案。
