@@ -2126,7 +2126,7 @@ var NS = "browserctl";
 var IS_TEST = /-test$/.test(NS);
 var PANEL_EVT = "bc:panel:" + NS;
 var STYLE_ID = NS + "/styles";
-var VERSION = true ? "1.1.44" : "dev";
+var VERSION = true ? "1.1.45" : "dev";
 var ABOUT_LINKS = {
   website: "https://remote.ymzcc.com/dsh-remote/",
   github: "https://github.com/Memorial-coder/dsh-remote-plugin",
@@ -4823,6 +4823,48 @@ var import_react22 = require("react");
 
 // src/client/hooks.js
 var import_react2 = require("react");
+
+// src/client/poll.js
+function startPoll(intervalMs, task) {
+  let stopped = false;
+  let next = null;
+  let deadline = null;
+  let current = null;
+  function cancel() {
+    clearTimeout(next);
+    clearTimeout(deadline);
+    current?.abort();
+    current = null;
+  }
+  function stop() {
+    stopped = true;
+    cancel();
+  }
+  async function refresh() {
+    if (stopped) return;
+    cancel();
+    const req = new AbortController();
+    current = req;
+    deadline = setTimeout(() => req.abort(), 2e4);
+    let keep = true;
+    try {
+      keep = await task(req.signal) !== false;
+    } catch {
+    }
+    if (current !== req) return;
+    clearTimeout(deadline);
+    current = null;
+    if (!keep) {
+      stop();
+      return;
+    }
+    next = setTimeout(refresh, intervalMs);
+  }
+  refresh();
+  return { refresh, stop };
+}
+
+// src/client/hooks.js
 function useToast(ms) {
   const [toast, setToast] = (0, import_react2.useState)(null);
   const ttl = ms || 2200;
@@ -4832,6 +4874,16 @@ function useToast(ms) {
     return () => clearTimeout(id);
   }, [toast, ttl]);
   return [toast, setToast];
+}
+function watchGrant(grant, onStatus) {
+  return startPoll(1500, async (signal) => {
+    const r = await fetch(API_P + "/browserctl/api/pair-status?g=" + encodeURIComponent(grant), { cache: "no-store", signal });
+    const j = await r.json();
+    if (signal.aborted || !j?.ok) return;
+    const remaining = j.exists ? j.remaining | 0 : 0;
+    onStatus(remaining, j.uses);
+    return remaining > 0;
+  }).stop;
 }
 function useQr(open, reloadToken, uses, t) {
   const [data, setData] = (0, import_react2.useState)(null);
@@ -4846,13 +4898,15 @@ function useQr(open, reloadToken, uses, t) {
     if (!open) return;
     let alive = true;
     let timer = null;
+    let stopWatching = null;
+    const req = new AbortController();
     let tries = 0;
     const MAX_TRIES = 30;
     setError(null);
     setRetrying(false);
     async function load() {
       try {
-        const r = await fetch(API_P + "/browserctl/api/pair?uses=" + usesRef.current, { method: "POST", cache: "no-store" });
+        const r = await fetch(API_P + "/browserctl/api/pair?uses=" + usesRef.current, { method: "POST", cache: "no-store", signal: req.signal });
         const tx = await r.text();
         let j;
         try {
@@ -4868,10 +4922,16 @@ function useQr(open, reloadToken, uses, t) {
         setData(j);
         setStatus({ uses: j.uses || 1, remaining: j.remaining || 1 });
         setExpiresAt(Date.now() + (j.ttl || 60) * 1e3);
+        if (j.grant) stopWatching = watchGrant(j.grant, (remaining, total) => {
+          const n = total || j.uses || 1;
+          setStatus((prev) => prev?.uses === n && prev.remaining === remaining ? prev : { uses: n, remaining });
+          if (remaining <= 0) setRefreshTick((x) => x + 1);
+        });
         return { ok: true };
       } catch (e1) {
+        if (!alive) return { ok: false, retryable: false };
         try {
-          const r2 = await fetch(API_P + "/browserctl/api/qr", { cache: "no-store" });
+          const r2 = await fetch(API_P + "/browserctl/api/qr", { cache: "no-store", signal: req.signal });
           const tx2 = await r2.text();
           let j2;
           try {
@@ -4917,30 +4977,11 @@ function useQr(open, reloadToken, uses, t) {
     loop();
     return () => {
       alive = false;
-      if (timer) clearTimeout(timer);
+      req.abort();
+      stopWatching?.();
+      clearTimeout(timer);
     };
   }, [open, reloadToken, refreshTick, uses]);
-  (0, import_react2.useEffect)(() => {
-    if (!open || !data || !data.grant) return;
-    let alive = true;
-    const tick = async () => {
-      try {
-        const r = await fetch(API_P + "/browserctl/api/pair-status?g=" + encodeURIComponent(data.grant), { cache: "no-store" });
-        const j = await r.json();
-        if (!alive || !j || !j.ok) return;
-        const remaining = j.exists ? j.remaining | 0 : 0;
-        setStatus({ uses: j.uses || data.uses || 1, remaining });
-        if (remaining <= 0) setRefreshTick((x) => x + 1);
-      } catch {
-      }
-    };
-    tick();
-    const id = setInterval(tick, 1500);
-    return () => {
-      alive = false;
-      clearInterval(id);
-    };
-  }, [open, data]);
   return { data, error, expiresAt, status, retrying, refresh: () => setRefreshTick((x) => x + 1) };
 }
 function useCountdown(expiresAt) {
@@ -4961,13 +5002,11 @@ function useCtlStatus(open, reloadToken) {
   const [ctl, setCtl] = (0, import_react2.useState)(null);
   (0, import_react2.useEffect)(() => {
     if (!open) return;
-    let alive = true;
-    let timer = null;
-    async function tick() {
+    return startPoll(5e3, async (signal) => {
       try {
-        const r = await fetch(API_P + "/browserctl/api/status", { cache: "no-store" });
+        const r = await fetch(API_P + "/browserctl/api/status", { cache: "no-store", signal });
         const j = await r.json().catch(() => ({}));
-        if (alive) {
+        if (!signal.aborted) {
           const next = {
             forwarder: !!j.forwarder,
             tunnelOk: !(j.tunnel && j.tunnel.ok === false),
@@ -4985,13 +5024,7 @@ function useCtlStatus(open, reloadToken) {
         }
       } catch {
       }
-      if (alive) timer = setTimeout(tick, 5e3);
-    }
-    tick();
-    return () => {
-      alive = false;
-      if (timer) clearTimeout(timer);
-    };
+    }).stop;
   }, [open, reloadToken]);
   return ctl;
 }
@@ -6015,25 +6048,11 @@ function PairLongSegment({ t, reloadToken }) {
     }
   }
   (0, import_react6.useEffect)(() => {
-    if (!data || !data.grant) return;
-    let alive = true;
-    const tick = async () => {
-      try {
-        const r = await fetch(API_P + "/browserctl/api/pair-status?g=" + encodeURIComponent(data.grant), { cache: "no-store" });
-        const j = await r.json();
-        if (!alive || !j || !j.ok) return;
-        const remaining = j.exists ? j.remaining | 0 : 0;
-        if (remaining <= 0 && !loadingRef.current) load();
-      } catch {
-      }
-    };
-    tick();
-    const id = setInterval(tick, 1500);
-    return () => {
-      alive = false;
-      clearInterval(id);
-    };
-  }, [data]);
+    if (loading || !data?.grant) return;
+    return watchGrant(data.grant, (remaining) => {
+      if (remaining <= 0 && !loadingRef.current) load();
+    });
+  }, [data, loading]);
   (0, import_react6.useEffect)(() => {
     load();
   }, [reloadToken]);
@@ -8889,25 +8908,21 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
     if (open) loadAcctMe();
   }, [open, reloadToken]);
   (0, import_react22.useEffect)(() => {
-    let alive = true;
-    fetch(API_P + "/browserctl/api/totp", { cache: "no-store" }).then((r) => r.text().then((tx) => {
-      try {
-        return JSON.parse(tx);
-      } catch {
-        return null;
+    if (!open) return;
+    const req = new AbortController();
+    fetch(API_P + "/browserctl/api/totp", { cache: "no-store", signal: req.signal }).then((r) => r.ok ? r.json() : null).then((j) => {
+      if (req.signal.aborted) return;
+      if (!Array.isArray(j?.sessions)) {
+        setPairedKnown(false);
+        return;
       }
-    })).then((j) => {
-      if (!alive) return;
-      const sessions = j && Array.isArray(j.sessions) ? j.sessions : [];
-      setHasPaired(sessions.filter((s) => kindOf(s) === "app").length > 0);
+      setHasPaired(j.sessions.some((s) => kindOf(s) === "app"));
       setPairedKnown(true);
     }).catch(() => {
-      if (alive) setPairedKnown(false);
+      if (!req.signal.aborted) setPairedKnown(false);
     });
-    return () => {
-      alive = false;
-    };
-  }, [reloadToken]);
+    return () => req.abort();
+  }, [open, reloadToken]);
   const loadMsgs = async () => {
     try {
       const r = await fetch(API_P + "/browserctl/api/server/messages", { cache: "no-store" });
@@ -9226,16 +9241,17 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   }, [actions, open, aboutOpen, configOpen, accountOpen, loginPrompt, ticketOpen, msgPopOpen, settingsOpen]);
   (0, import_react22.useEffect)(() => {
     if (!open) return;
-    let alive = true;
-    const beat = () => fetch(API_P + "/browserctl-gate/heartbeat", { cache: "no-store" }).catch(() => {
+    let first = true;
+    let deviceRefresh = null;
+    const hb = startPoll(12e4, async (signal) => {
+      const r = await fetch(API_P + "/browserctl-gate/heartbeat", { cache: "no-store", signal });
+      if (!first || !r.ok || signal.aborted) return;
+      first = false;
+      deviceRefresh = setTimeout(() => setDeviceToken((x) => x + 1), 400);
     });
-    beat().then(() => {
-      if (alive) setTimeout(() => setReloadToken((x) => x + 1), 400);
-    });
-    const hb = setInterval(beat, 12e4);
     return () => {
-      alive = false;
-      clearInterval(hb);
+      hb.stop();
+      clearTimeout(deviceRefresh);
     };
   }, [open]);
   (0, import_react22.useEffect)(() => {
@@ -9435,42 +9451,35 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   const [wpData, setWpData] = (0, import_react22.useState)(null);
   const [wpBusy, setWpBusy] = (0, import_react22.useState)("");
   const [wpErr, setWpErr] = (0, import_react22.useState)("");
+  const wpPoll = (0, import_react22.useRef)(null);
+  const denyWebpair = () => {
+    setWpErr(localOnlyNotice(t));
+    setWpData({ remoteDenied: true, enabled: false, pending: [], bindings: [] });
+  };
   (0, import_react22.useEffect)(() => {
     if (!open) return;
-    let alive = true;
-    let h = null;
-    const stop = () => {
-      if (h) {
-        clearInterval(h);
-        h = null;
-      }
-    };
-    const tick = () => {
-      fetch(API_P + "/browserctl/api/webpair", { cache: "no-store" }).then((r) => {
-        if (r && r.status === 403) {
-          stop();
-          if (alive) {
-            setWpErr(localOnlyNotice(t));
-            setWpData({ remoteDenied: true, enabled: false, pending: [], bindings: [] });
-          }
-          return null;
+    const poll = startPoll(3e3, async (signal) => {
+      try {
+        const r = await fetch(API_P + "/browserctl/api/webpair", { cache: "no-store", signal });
+        if (signal.aborted) return;
+        if (r.status === 403) {
+          denyWebpair();
+          return false;
         }
-        return r.json().catch(() => ({}));
-      }).then((j) => {
-        if (!alive || !j) return;
-        if (j.ok) {
+        const j = await r.json();
+        if (signal.aborted) return;
+        if (j?.ok) {
           setWpData(j);
           setWpErr("");
-        } else if (j.error) setWpErr(String(j.error));
-      }).catch(() => {
-        if (alive) setWpErr(t("wpLoadFail"));
-      });
-    };
-    h = setInterval(tick, 3e3);
-    tick();
+        } else setWpErr(String(j?.error || t("wpLoadFail")));
+      } catch {
+        if (!signal.aborted) setWpErr(t("wpLoadFail"));
+      }
+    });
+    wpPoll.current = poll;
     return () => {
-      alive = false;
-      stop();
+      poll.stop();
+      wpPoll.current = null;
     };
   }, [open, reloadToken]);
   (0, import_react22.useEffect)(() => {
@@ -9577,8 +9586,8 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
       });
       const j = await r.json().catch(() => ({}));
       if (r.status === 403) {
-        setWpData({ remoteDenied: true, enabled: false, pending: [], bindings: [] });
-        setWpErr(localOnlyNotice(t));
+        wpPoll.current?.stop();
+        denyWebpair();
         return false;
       }
       if (!j || !j.ok) {
@@ -9586,13 +9595,7 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
         return false;
       }
       if (body.action === "toggle") setWpData((d) => ({ ...d || {}, enabled: !!body.enabled }));
-      fetch(API_P + "/browserctl/api/webpair", { cache: "no-store" }).then((r2) => r2.json().catch(() => ({}))).then((j2) => {
-        if (j2 && j2.ok) {
-          setWpData(j2);
-          setWpErr("");
-        }
-      }).catch(() => {
-      });
+      wpPoll.current?.refresh();
       return true;
     } catch (e) {
       setWpErr(t("wpActionFail"));

@@ -5,6 +5,7 @@
 // (fmt.js pushKindLabel 同款模式,hooks 层不 import locale)。
 import { useState, useEffect, useRef } from 'react'
 import { API_P } from './const.js'
+import { startPoll } from './poll.js'
 
 // ---------- 行内反馈统一(B1:5 套手写收敛为一个 toast hook) ----------
 // 默认 2.2s 自动消失(kb/10 #2 口径),可传时长(copied 类 1.6s、App 配对卡 2.4s);
@@ -20,6 +21,19 @@ export function useToast(ms) {
     return () => clearTimeout(id)
   }, [toast, ttl])
   return [toast, setToast]
+}
+
+// 临时码和长期码分别监听各自的 grant。旧码用尽只触发一次换码，
+// 新码请求未返回期间不再轮询旧码。
+export function watchGrant(grant, onStatus) {
+  return startPoll(1500, async signal => {
+    const r = await fetch(API_P + '/browserctl/api/pair-status?g=' + encodeURIComponent(grant), { cache: 'no-store', signal })
+    const j = await r.json()
+    if (signal.aborted || !j?.ok) return
+    const remaining = j.exists ? (j.remaining | 0) : 0
+    onStatus(remaining, j.uses)
+    return remaining > 0
+  }).stop
 }
 
 export function useQr(open, reloadToken, uses, t) {
@@ -41,6 +55,8 @@ export function useQr(open, reloadToken, uses, t) {
     if (!open) return
     let alive = true
     let timer = null
+    let stopWatching = null
+    const req = new AbortController()
     let tries = 0
     const MAX_TRIES = 30
     setError(null)
@@ -48,7 +64,7 @@ export function useQr(open, reloadToken, uses, t) {
     // 返回 { ok, retryable, error }:retryable = 隧道还没就绪但在自愈中,值得再等一会儿
     async function load() {
       try {
-        const r = await fetch(API_P + '/browserctl/api/pair?uses=' + usesRef.current, { method: 'POST', cache: 'no-store' })
+        const r = await fetch(API_P + '/browserctl/api/pair?uses=' + usesRef.current, { method: 'POST', cache: 'no-store', signal: req.signal })
         const tx = await r.text()
         let j
         try { j = JSON.parse(tx) } catch { return { ok: false, retryable: false, error: t('pairRouteGone').replace('{code}', r.status) } }
@@ -63,11 +79,18 @@ export function useQr(open, reloadToken, uses, t) {
         setData(j)
         setStatus({ uses: j.uses || 1, remaining: j.remaining || 1 })
         setExpiresAt(Date.now() + (j.ttl || 60) * 1000)
+        // 只监听本轮申请到的码。重开面板时不能拿保留在 state 里的旧码触发第二次申请。
+        if (j.grant) stopWatching = watchGrant(j.grant, (remaining, total) => {
+          const n = total || j.uses || 1
+          setStatus(prev => prev?.uses === n && prev.remaining === remaining ? prev : { uses: n, remaining })
+          if (remaining <= 0) setRefreshTick(x => x + 1)
+        })
         return { ok: true }
       } catch (e1) {
+        if (!alive) return { ok: false, retryable: false }
         // 配对码端点不可用(老闸机/请求被拒)→ 回退长期链接
         try {
-          const r2 = await fetch(API_P + '/browserctl/api/qr', { cache: 'no-store' })
+          const r2 = await fetch(API_P + '/browserctl/api/qr', { cache: 'no-store', signal: req.signal })
           const tx2 = await r2.text()
           let j2
           try { j2 = JSON.parse(tx2) } catch { return { ok: false, retryable: false, error: t('pairRouteGone').replace('{code}', r2.status) } }
@@ -109,26 +132,8 @@ export function useQr(open, reloadToken, uses, t) {
       timer = setTimeout(loop, 1500)
     }
     loop()
-    return () => { alive = false; if (timer) clearTimeout(timer) }
+    return () => { alive = false; req.abort(); stopWatching?.(); clearTimeout(timer) }
   }, [open, reloadToken, refreshTick, uses])
-  // 轮询配对码状态:检测到有人扫码(剩余次数减少)→ 用尽自动换码
-  useEffect(() => {
-    if (!open || !data || !data.grant) return
-    let alive = true
-    const tick = async () => {
-      try {
-        const r = await fetch(API_P + '/browserctl/api/pair-status?g=' + encodeURIComponent(data.grant), { cache: 'no-store' })
-        const j = await r.json()
-        if (!alive || !j || !j.ok) return
-        const remaining = j.exists ? (j.remaining | 0) : 0
-        setStatus({ uses: j.uses || data.uses || 1, remaining })
-        if (remaining <= 0) setRefreshTick(x => x + 1) // 用尽(或一次性码被扫)→ 自动换新码
-      } catch {}
-    }
-    tick()
-    const id = setInterval(tick, 1500)
-    return () => { alive = false; clearInterval(id) }
-  }, [open, data])
   return { data, error, expiresAt, status, retrying, refresh: () => setRefreshTick(x => x + 1) }
 }
 
@@ -155,13 +160,11 @@ export function useCtlStatus(open, reloadToken) {
   const [ctl, setCtl] = useState(null)
   useEffect(() => {
     if (!open) return
-    let alive = true
-    let timer = null
-    async function tick() {
+    return startPoll(5000, async signal => {
       try {
-        const r = await fetch(API_P + '/browserctl/api/status', { cache: 'no-store' })
+        const r = await fetch(API_P + '/browserctl/api/status', { cache: 'no-store', signal })
         const j = await r.json().catch(() => ({}))
-        if (alive) {
+        if (!signal.aborted) {
           const next = {
             forwarder: !!j.forwarder,
             tunnelOk: !(j.tunnel && j.tunnel.ok === false),
@@ -186,10 +189,7 @@ export function useCtlStatus(open, reloadToken) {
       } catch {
         // /api/status 本身不可达 = DSH 宿主接口忙/重启中:保留上一拍,下一轮再纠正
       }
-      if (alive) timer = setTimeout(tick, 5000)
-    }
-    tick()
-    return () => { alive = false; if (timer) clearTimeout(timer) }
+    }).stop
   }, [open, reloadToken])
   return ctl
 }

@@ -5,6 +5,7 @@
 import { useState, useEffect, useRef } from 'react'
 import { IS_TEST, NS, lsGet, lsSet, msgIsSeen, msgLocalReadIds, API_P, VERSION, ABOUT_LINKS, LEGAL_LINKS, STAR_ASK_KEY, PANEL_EVT, hostVersionMismatch, HOT_RELOAD_SINCE, cmpVer3, versionCodeOf, PLUGIN_ADD_CMD } from './const.js'
 import { useQr, useCountdown, useCtlStatus } from './hooks.js'
+import { startPoll } from './poll.js'
 import { Svg } from './icons.jsx'
 import { Button, BaseModal, MODAL_Z_PROMPT, MODAL_STACK } from './ui.jsx'
 import { Tooltip, IconCloseOutlineRegular } from '@deepseek-ai/dsh-client-ui-primitives'
@@ -160,20 +161,21 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   }
   useEffect(() => { if (open) loadAcctMe() }, [open, reloadToken])
   // A2 引导判定数据:/api/totp 的 sessions 里 kind=app 的即已配对手机
-  // (与设备页「已配对的手机」同口径)。挂 reloadToken:刷新/重建隧道后重查。
+  // 每次开面板及手动刷新/重建隧道后重查，不依赖首拍心跳带动全局刷新。
   useEffect(() => {
-    let alive = true
-    fetch(API_P + '/browserctl/api/totp', { cache: 'no-store' })
-      .then(r => r.text().then(tx => { try { return JSON.parse(tx) } catch { return null } }))
+    if (!open) return
+    const req = new AbortController()
+    fetch(API_P + '/browserctl/api/totp', { cache: 'no-store', signal: req.signal })
+      .then(r => r.ok ? r.json() : null)
       .then(j => {
-        if (!alive) return
-        const sessions = j && Array.isArray(j.sessions) ? j.sessions : []
-        setHasPaired(sessions.filter(s => kindOf(s) === 'app').length > 0)
+        if (req.signal.aborted) return
+        if (!Array.isArray(j?.sessions)) { setPairedKnown(false); return }
+        setHasPaired(j.sessions.some(s => kindOf(s) === 'app'))
         setPairedKnown(true)
       })
-      .catch(() => { if (alive) setPairedKnown(false) })
-    return () => { alive = false }
-  }, [reloadToken])
+      .catch(() => { if (!req.signal.aborted) setPairedKnown(false) })
+    return () => req.abort()
+  }, [open, reloadToken])
   // 通知中心:面板打开即拉一次,之后每 60s 轮询红点(与闸机 2 分钟心跳错开也够用);
   // 关闭下拉时再拉一次——刚在列表里标了已读,徽标要立即归零,不等下一轮询。
   const loadMsgs = async () => {
@@ -539,11 +541,16 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   // "在线设备"卡片据此判断谁还在线;关闭面板即停止上报,10 分钟后自动转为历史设备。
   useEffect(() => {
     if (!open) return
-    let alive = true
-    const beat = () => fetch(API_P + '/browserctl-gate/heartbeat', { cache: 'no-store' }).catch(() => {})
-    beat().then(() => { if (alive) setTimeout(() => setReloadToken(x => x + 1), 400) })
-    const hb = setInterval(beat, 120000)
-    return () => { alive = false; clearInterval(hb) }
+    let first = true
+    let deviceRefresh = null
+    const hb = startPoll(120000, async signal => {
+      const r = await fetch(API_P + '/browserctl-gate/heartbeat', { cache: 'no-store', signal })
+      if (!first || !r.ok || signal.aborted) return
+      first = false
+      // 只让当前挂载的设备卡重取在线状态，不能因此换码、重拉账号、消息及网页配对。
+      deviceRefresh = setTimeout(() => setDeviceToken(x => x + 1), 400)
+    })
+    return () => { hb.stop(); clearTimeout(deviceRefresh) }
   }, [open])
 
   useEffect(() => {
@@ -776,39 +783,27 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   const [wpData, setWpData] = useState(null)
   const [wpBusy, setWpBusy] = useState('')   // '' | 'toggle' | uid
   const [wpErr, setWpErr] = useState('')
+  const wpPoll = useRef(null)
+  const denyWebpair = () => {
+    setWpErr(localOnlyNotice(t))
+    setWpData({ remoteDenied: true, enabled: false, pending: [], bindings: [] })
+  }
   useEffect(() => {
     if (!open) return
-    let alive = true
-    let h = null
-    const stop = () => { if (h) { clearInterval(h); h = null } }
-    const tick = () => {
-      fetch(API_P + '/browserctl/api/webpair', { cache: 'no-store' })
-        .then(r => {
-          // 远程面板按 H-04 必然 403(host/routes/webpair.js DENY_REMOTE:远程不能
-          // 代点同意)。拿到 403 立即停轮询——继续拉只会每 3s 刷一条 403 进服务器
-          // 流水(工单 T-20261218-930aa1 实测 3 分钟 100+ 条)。本机面板恒 200 不受影响。
-          if (r && r.status === 403) {
-            stop()
-            // P2-6(2026-12-20 审计):停轮询后必须落一个明确的远程限制错误态,
-            // 否则 wpData 永远为 null,分段里永久显示「读取中…」。
-            if (alive) {
-              setWpErr(localOnlyNotice(t))
-              setWpData({ remoteDenied: true, enabled: false, pending: [], bindings: [] })
-            }
-            return null
-          }
-          return r.json().catch(() => ({}))
-        })
-        .then(j => {
-          if (!alive || !j) return
-          if (j.ok) { setWpData(j); setWpErr('') }
-          else if (j.error) setWpErr(String(j.error))
-        })
-        .catch(() => { if (alive) setWpErr(t('wpLoadFail')) })
-    }
-    h = setInterval(tick, 3000)
-    tick()
-    return () => { alive = false; stop() }
+    const poll = startPoll(3000, async signal => {
+      try {
+        const r = await fetch(API_P + '/browserctl/api/webpair', { cache: 'no-store', signal })
+        if (signal.aborted) return
+        // 远程不能代点同意：明确显示本机限制，终止轮询，不持续刷 403。
+        if (r.status === 403) { denyWebpair(); return false }
+        const j = await r.json()
+        if (signal.aborted) return
+        if (j?.ok) { setWpData(j); setWpErr('') }
+        else setWpErr(String(j?.error || t('wpLoadFail')))
+      } catch { if (!signal.aborted) setWpErr(t('wpLoadFail')) }
+    })
+    wpPoll.current = poll
+    return () => { poll.stop(); wpPoll.current = null }
   }, [open, reloadToken])
   // 「one handle, one scope」配套:面板 store 属 session scope、按钮 store 属 root scope。
   // 按钮发出的打开事件必须在这里落到面板自己的 store;只改按钮 store 会让点击看似无效。
@@ -923,16 +918,13 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
       })
       const j = await r.json().catch(() => ({}))
       if (r.status === 403) {
-        setWpData({ remoteDenied: true, enabled: false, pending: [], bindings: [] })
-        setWpErr(localOnlyNotice(t))
+        wpPoll.current?.stop()
+        denyWebpair()
         return false
       }
       if (!j || !j.ok) { setWpErr((j && j.error) || t('wpActionFail')); return false }
       if (body.action === 'toggle') setWpData(d => ({ ...(d || {}), enabled: !!body.enabled }))
-      fetch(API_P + '/browserctl/api/webpair', { cache: 'no-store' })
-        .then(r => r.json().catch(() => ({})))
-        .then(j2 => { if (j2 && j2.ok) { setWpData(j2); setWpErr('') } })
-        .catch(() => {})
+      wpPoll.current?.refresh()
       return true
     } catch (e) {
       setWpErr(t('wpActionFail'))

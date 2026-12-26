@@ -8,7 +8,7 @@
 
 import { useState, useEffect, useRef } from 'react'
 import { API_P } from '../const.js'
-import { useToast } from '../hooks.js'
+import { useToast, watchGrant } from '../hooks.js'
 import { Button } from '../ui.jsx'
 import { copyText } from '../clipboard.js'
 
@@ -47,21 +47,11 @@ export function PairLongSegment({ t, reloadToken }) {
 
   // 轮询长期配对码状态:检测到有人扫码(剩余次数用尽) → 自动换新码(1.5s 节奏原样)
   useEffect(() => {
-    if (!data || !data.grant) return
-    let alive = true
-    const tick = async () => {
-      try {
-        const r = await fetch(API_P + '/browserctl/api/pair-status?g=' + encodeURIComponent(data.grant), { cache: 'no-store' })
-        const j = await r.json()
-        if (!alive || !j || !j.ok) return
-        const remaining = j.exists ? (j.remaining | 0) : 0
-        if (remaining <= 0 && !loadingRef.current) load()
-      } catch {}
-    }
-    tick()
-    const id = setInterval(tick, 1500)
-    return () => { alive = false; clearInterval(id) }
-  }, [data])
+    if (loading || !data?.grant) return
+    return watchGrant(data.grant, remaining => {
+      if (remaining <= 0 && !loadingRef.current) load()
+    })
+  }, [data, loading])
 
   useEffect(() => { load() }, [reloadToken])
 
