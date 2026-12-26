@@ -1740,9 +1740,11 @@ export function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
             {updateInfo.install && updateInfo.install.form !== 'local' && (
               <p className="dshBrowserCtlApCmd">{t('forceUpdCopy')}：<code>{PLUGIN_ADD_CMD}{updateInfo.profile ? ' --profile ' + updateInfo.profile : ''}</code></p>
             )}
+            {hotReloading && <p className="dshBrowserCtlLoginPromptText">{t('hotReloadDoing')}</p>}
+            {hotReloadMsg && <p className="dshBrowserCtlApErr">{hotReloadMsg}</p>}
             <div className="dshBrowserCtlLoginPromptActions dshBrowserCtlUpdActions">
               {updateInfo.install && updateInfo.install.form === 'local' && (
-                <UpdateApplyButton t={t} latest={String(updateInfo.latest)} variant="primary" onApplied={() => {}} />
+                <UpdateApplyButton t={t} latest={String(updateInfo.latest)} variant="primary" onApplied={() => { hotReloadNow() }} />
               )}
               {pluginUpdUrl && (
                 <Button variant="secondary" size="sm" onClick={() => { try { window.open(pluginUpdUrl, '_blank') } catch (_) {} }}>

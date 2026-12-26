@@ -4624,7 +4624,7 @@ function adminHeaders() {
   }
   return {};
 }
-var VERSION = true ? "1.1.43" : "dev";
+var VERSION = true ? "1.1.44" : "dev";
 var OFFICIAL_API_BASE = "https://remote.ymzcc.com/dsh-remote";
 var OAUTH_CLIENT_ID = "dsh-plugin-desktop";
 var PLUGIN_VERSION_API = OFFICIAL_API_BASE + "/api/plugin/version";
@@ -8006,6 +8006,7 @@ function pickOfficialZipMeta(j, du) {
     sha256: normalizeReleaseSha256(j && j.sha256) || normalizeReleaseSha256(meta && (meta.sha256 || meta.digest))
   };
 }
+var lastOfficialMinCode = 0;
 async function fetchLatestRelease(opts) {
   const siteOrigin = new URL(OFFICIAL_API_BASE).origin;
   const authHeader = officialBearerToken(opts);
@@ -8020,17 +8021,9 @@ async function fetchLatestRelease(opts) {
       const zipSha256 = zipMeta.sha256;
       if (!du && zipSize) du = String(Array.isArray(j && j.zips) && j.zips[0] && j.zips[0].url || "");
       if (du && du.startsWith("/")) du = siteOrigin + du;
-      const rel = {
-        latest,
-        downloadUrl: du,
-        notes: splitNotes(j && j.release_notes),
-        source: "official-api",
-        zipSize,
-        zipSha256,
-        // 插件强更线(2026-12-21 批次二):官网 plugin-config 的 min_supported_version_code
-        // (0=不强制);GitHub 兜底源没有这个字段,恒 0。
-        minCode: Math.max(0, Number(j && j.min_supported_version_code || 0)) || 0
-      };
+      const minCode = Math.max(0, Number(j && j.min_supported_version_code || 0)) || 0;
+      lastOfficialMinCode = minCode;
+      const rel = { latest, downloadUrl: du, notes: splitNotes(j && j.release_notes), source: "official-api", zipSize, zipSha256, minCode };
       if (zipSha256) return rel;
       officialWithoutSha = rel;
     }
@@ -8055,7 +8048,7 @@ async function fetchLatestRelease(opts) {
         source: "github",
         zipSize: zip ? Number(zip.size) || 0 : 0,
         zipSha256: normalizeReleaseSha256(zip && zip.digest),
-        minCode: 0
+        minCode: lastOfficialMinCode
       };
       if (officialWithoutSha && cmpVersion(officialWithoutSha.latest, latest) > 0) return officialWithoutSha;
       return rel;

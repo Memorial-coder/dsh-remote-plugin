@@ -2126,7 +2126,7 @@ var NS = "browserctl";
 var IS_TEST = /-test$/.test(NS);
 var PANEL_EVT = "bc:panel:" + NS;
 var STYLE_ID = NS + "/styles";
-var VERSION = true ? "1.1.43" : "dev";
+var VERSION = true ? "1.1.44" : "dev";
 var ABOUT_LINKS = {
   website: "https://remote.ymzcc.com/dsh-remote/",
   github: "https://github.com/Memorial-coder/dsh-remote-plugin",
@@ -10256,8 +10256,11 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
               updateInfo.profile ? " --profile " + updateInfo.profile : ""
             ] })
           ] }),
+          hotReloading && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("p", { className: "dshBrowserCtlLoginPromptText", children: t("hotReloadDoing") }),
+          hotReloadMsg && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("p", { className: "dshBrowserCtlApErr", children: hotReloadMsg }),
           /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "dshBrowserCtlLoginPromptActions dshBrowserCtlUpdActions", children: [
             updateInfo.install && updateInfo.install.form === "local" && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(UpdateApplyButton, { t, latest: String(updateInfo.latest), variant: "primary", onApplied: () => {
+              hotReloadNow();
             } }),
             pluginUpdUrl && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { variant: "secondary", size: "sm", onClick: () => {
               try {

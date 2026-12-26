@@ -162,6 +162,11 @@ function pickOfficialZipMeta(j, du) {
   }
 }
 
+// 最近一次官网接口成功响应里的强更线。GitHub API 没有 min_supported_version_code，
+// 兜底时不能把它当 0（那会让官方接口一抖动强更窗就消失）。官网成功响应（含 0）
+// 会覆盖它，进程重启归零；至少同进程内的官网短暂故障不会丢失已知底线。
+let lastOfficialMinCode = 0
+
 // 拉最新插件版本:① 官网自动同步接口 → ② GitHub API。成功返回
 // { latest, downloadUrl, notes, source },两条源都失败返回 null(调用方回 ok:false)。
 async function fetchLatestRelease(opts) {
@@ -181,10 +186,11 @@ async function fetchLatestRelease(opts) {
       const zipSha256 = zipMeta.sha256
       if (!du && zipSize) du = String((Array.isArray(j && j.zips) && j.zips[0] && j.zips[0].url) || '')
       if (du && du.startsWith('/')) du = siteOrigin + du
-      const rel = { latest, downloadUrl: du, notes: splitNotes(j && j.release_notes), source: 'official-api', zipSize, zipSha256,
-                    // 插件强更线(2026-12-21 批次二):官网 plugin-config 的 min_supported_version_code
-                    // (0=不强制);GitHub 兜底源没有这个字段,恒 0。
-                    minCode: Math.max(0, Number((j && j.min_supported_version_code) || 0)) || 0 }
+      // 插件强更线(2026-12-21 批次二):官网 plugin-config 的 min_supported_version_code
+      // (0=不强制);官网成功响应记为已知底线，GitHub 兜底没有该字段时沿用它。
+      const minCode = Math.max(0, Number((j && j.min_supported_version_code) || 0)) || 0
+      lastOfficialMinCode = minCode
+      const rel = { latest, downloadUrl: du, notes: splitNotes(j && j.release_notes), source: 'official-api', zipSize, zipSha256, minCode }
       // 官网旧元数据只有大小、没有摘要时，继续读取带 digest 的 GitHub 资产。
       if (zipSha256) return rel
       officialWithoutSha = rel
@@ -206,7 +212,7 @@ async function fetchLatestRelease(opts) {
       const rel = { latest, downloadUrl: du, notes: splitNotes(j && j.body), source: 'github',
                     zipSize: zip ? Number(zip.size) || 0 : 0,
                     zipSha256: normalizeReleaseSha256(zip && zip.digest),
-                    minCode: 0 }
+                    minCode: lastOfficialMinCode }
       // 官网版本更高时不能用较旧 GitHub Release 顶替，保留官网并 fail-closed。
       if (officialWithoutSha && cmpVersion(officialWithoutSha.latest, latest) > 0) return officialWithoutSha
       return rel
