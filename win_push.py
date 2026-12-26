@@ -72,11 +72,13 @@ def save_state(state):
     try:
         tmp.write_text(json.dumps(state, ensure_ascii=False), encoding="utf-8")
         tmp.replace(STATE_FILE)
+        return True
     except Exception:
         try:
             tmp.unlink(missing_ok=True)
         except Exception:
             pass
+        return False
 
 
 # ---- 推送轮询 ----
@@ -110,9 +112,9 @@ def poll(last_id):
 def show_toast(title, body):
     """通过 PowerShell Forms.NotifyIcon 弹窗显示 Windows 原生通知。"""
     if not TOAST_PS1.exists():
-        return
+        return False
     try:
-        subprocess.run(
+        done = subprocess.run(
             ["powershell", "-ExecutionPolicy", "Bypass", "-NoProfile", "-STA",
              "-File", str(TOAST_PS1),
              "-Title", str(title or "")[:64],
@@ -120,8 +122,40 @@ def show_toast(title, body):
             timeout=10,
             capture_output=True,
         )
+        return done.returncode == 0
     except Exception:
-        pass
+        return False
+
+
+def _pending_items(raw_items, last_id):
+    """只处理水位之后的通知，按 id 升序；水位只在成功显示后推进。"""
+    by_id = {}
+    for item in raw_items or []:
+        if not isinstance(item, dict):
+            continue
+        try:
+            nid = int(item.get("id") or 0)
+        except (TypeError, ValueError):
+            continue
+        if nid > last_id:
+            by_id[nid] = item
+    return [(nid, by_id[nid]) for nid in sorted(by_id)]
+
+
+def _compose_toast(items):
+    """积压合并成一条摘要，避免每条通知阻塞 PowerShell 3 秒形成数分钟延迟。"""
+    if len(items) == 1:
+        item = items[0][1] if isinstance(items[0], tuple) else items[0]
+        return str(item.get("title") or "")[:64], str(item.get("body") or "")[:256]
+    latest = items[-1][1] if isinstance(items[-1], tuple) else items[-1]
+    title = "DSH Remote · %d 条新通知" % len(items)
+    latest_title = " ".join(str(latest.get("title") or "").split())
+    latest_body = " ".join(str(latest.get("body") or "").split())
+    recent = latest_title + ("：" if latest_title and latest_body else "") + latest_body
+    body = "已合并 %d 条通知" % len(items)
+    if recent:
+        body += "；最新：" + recent
+    return title[:64], body[:256]
 
 
 # ---- 主循环 ----
@@ -166,6 +200,7 @@ def main():
     state = load_state()
     first_run = "last_id" not in state
     last_id = state.get("last_id", 0)
+    saved_id = last_id if not first_run else None
     backoff_idx = 0
 
     while running:
@@ -181,38 +216,42 @@ def main():
         items, enabled, since = result
         backoff_idx = 0  # 成功 → 重置退避
 
+        try:
+            since = int(since or 0)
+        except (TypeError, ValueError):
+            since = 0
+        # 闸机状态重置后 since 会回退；以服务端最新游标为准重建基线，
+        # 否则客户端一直带更大的 last 请求，新通知永远收不到。
+        if since < last_id:
+            last_id = since
+
         if first_run:
             # 首次运行不回放历史推送(否则一启动弹几十条旧通知),只记住当前水位。
             first_run = False
             last_id = since
-            save_state({"last_id": since})
-            _sleep(POLL_OK_SEC, running_ref=lambda: running)
-            continue
+        elif not enabled:
+            # 推送总开关关闭: 慢轮询, 记录最新 seq 但不弹通知
+            if since > 0 and since != last_id:
+                last_id = since
+        else:
+            # 一轮积压合并为一次弹窗；失败不推进水位，下一轮仍会从旧水位重试。
+            pending = _pending_items(items, last_id)
+            if pending:
+                title, body = _compose_toast(pending)
+                if (title or body) and show_toast(title, body):
+                    last_id = pending[-1][0]
+                elif title or body:
+                    print("[win_push] 通知显示失败，保留水位待重试", flush=True)
+
+        # 公共尾部：本轮推进了水位（或上次写盘失败）就补写；空回包也会重试上次失败的落盘。
+        if saved_id is None or last_id != saved_id:
+            if save_state({"last_id": last_id}):
+                saved_id = last_id
 
         if not enabled:
-            # 推送总开关关闭: 慢轮询, 记录最新 seq 但不弹通知
-            if since > 0:
-                last_id = since
-                save_state({"last_id": since})
             _sleep(POLL_SLOW_SEC, running_ref=lambda: running)
-            continue
-
-        # 处理新推送项
-        for item in items:
-            if not running:
-                break
-            title = item.get("title", "") or ""
-            body = item.get("body", "") or ""
-            if title or body:
-                show_toast(title, body)
-            nid = item.get("id", 0)
-            if nid > last_id:
-                last_id = nid
-
-        if last_id > 0:
-            save_state({"last_id": last_id})
-
-        _sleep(POLL_OK_SEC, running_ref=lambda: running)
+        else:
+            _sleep(POLL_OK_SEC, running_ref=lambda: running)
 
 
 def _sleep(sec, running_ref=None):
