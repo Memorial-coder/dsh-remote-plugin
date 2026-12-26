@@ -17658,7 +17658,6 @@ def gate_serve():
                 _owner_lease_tick()    # kb/06 #58:owner 租约字段低频续期(60s 节流,防被覆盖)
                 _webpair_poll_tick()   # webpair 开启时 5s 轻量轮询待同意申请(函数自带节流)
                 _ipbl_pull_tick()  # F-01 用户黑名单拉取(~5min 节流,失败沿用上次列表)
-                _reqlog_flush_tick()
                 _sysinfo_idle_tick()   # 状态面板关了(60s 无请求)就停掉常驻遥测采样
                 _process_kicks()
                 _prune_bootstrap()   # 丢弃已过期的引导链接使用计数
@@ -17702,6 +17701,8 @@ def gate_serve():
                 pass
 
     threading.Thread(target=housekeeping, daemon=True).start()
+    # 日志单独一个消费者；慢上报不阻塞心跳、网页配对和会话清理。服务重建循环外只启动一次。
+    threading.Thread(target=_reqlog_worker, name="bc-reqlog", daemon=True).start()
     # Windows 上 SO_REUSEADDR 允许多个进程绑同一端口(连接随机落到死进程,公网时好时坏)。
     # 改用 SO_EXCLUSIVEADDRUSE:独占绑定,第二个闸机绑不上就明确报错等待,而不是暗中劫持。
     if os.name == "nt":
@@ -18088,6 +18089,10 @@ def _gate_link_info(now):
             "sseActive": int(_sse_active),
             "sseMax": int(MAX_SSE_CONCURRENT),
         }
+        with _reqlog_lock:
+            info["reqlogPending"] = len(_reqlog_buf)
+            info["reqlogDropped"] = _reqlog_dropped
+            info["reqlogFailures"] = _reqlog_failures
         active = 0
         with _gate_lock:
             for dev in _sessions.values():
@@ -18291,10 +18296,15 @@ def _duration_session_active(info, now):
 
 # 逐请求日志（New API 风格）：fwd 进程缓冲，周期批量上报 /api/gate/requests。
 _reqlog_lock = threading.Lock()
-_reqlog_buf = deque(maxlen=2000)  # 待上报行（新→旧）
-_reqlog_last_flush = 0.0
-REQLOG_FLUSH_EVERY = 20.0     # 每 20s 上报一批
+_reqlog_buf = deque(maxlen=2000)  # 旧→新；队首含正在上报、尚未确认的行
+_reqlog_pending = None  # 仅消费者读写：(批次 ID, 本批行)，重试不混入新行
+_reqlog_dropped = 0
+_reqlog_failures = 0
+_reqlog_next = 0.0
+REQLOG_FLUSH_EVERY = 20.0
 REQLOG_MAX_BATCH = 300
+REQLOG_BURST_BATCHES = 4
+REQLOG_RETRY_DELAYS = (2, 4, 8, 16, 32, 60)
 
 _webpair_poll_next = 0.0
 
@@ -18811,57 +18821,92 @@ def _reqlog_record(self, t0, is_ws=False):
             # 本机插件版本（state.client_versions.plugin，插件 host 半自报）
             "pluginVer": str(_cv.get("plugin") or "")[:40],
         }
-        with _reqlog_lock:
-            _reqlog_buf.append(row)
+        _reqlog_enqueue(row)
     except Exception:
         pass
 
 
-def _reqlog_flush_tick():
-    """周期触发：每 REQLOG_FLUSH_EVERY 秒把缓冲批量上报。失败回填(有界)，不丢但不无限涨。
+def _reqlog_enqueue(row):
+    global _reqlog_dropped
+    with _reqlog_lock:
+        if len(_reqlog_buf) < _reqlog_buf.maxlen:
+            _reqlog_buf.append(row)
+            return
+        # deque 满时直接 append 会挤掉未确认的队首，导致重试或收到确认时错删新行。
+        _reqlog_dropped += 1
+        dropped = _reqlog_dropped
+    _aux_warn("reqlog-full", "请求日志队列已满，累计未入队 %d 条" % dropped)
 
-    2026-12-23：只摘 REQLOG_MAX_BATCH 条并消费掉；成功就继续下一批，失败才原地回填。
-    旧实现一次 clear 整个缓冲、只发前 300 条，成功时会把余下上千条静默丢掉。
-    """
-    global _reqlog_last_flush
-    now = time.time()
-    if now - _reqlog_last_flush < REQLOG_FLUSH_EVERY:
+
+def _reqlog_worker():
+    while True:
+        time.sleep(2)
+        _reqlog_flush_tick()
+
+
+def _reqlog_flush_tick():
+    """仅由日志线程调用。低流量按 20s 合批；满一批提前发，积压按轮限量排空。"""
+    global _reqlog_pending, _reqlog_next, _reqlog_failures
+    from itertools import islice
+
+    now = time.monotonic()
+    with _reqlog_lock:
+        queued = len(_reqlog_buf)
+    if not queued or (now < _reqlog_next and (_reqlog_failures or queued < REQLOG_MAX_BATCH)):
         return
-    _reqlog_last_flush = now
-    batch = []   # 先定义:异常发生在取批之前时,except 里的回填不再引用未定义名字
     try:
         st = read_state()
         port = int(st.get("remote_port") or 0)
         secret = st.get("link_secret")
         if port <= 0 or not secret:
+            _reqlog_next = now + REQLOG_FLUSH_EVERY
             return
-        with _reqlog_lock:
-            if not _reqlog_buf:
-                return
-            batch = [_reqlog_buf.popleft() for _ in range(min(len(_reqlog_buf), REQLOG_MAX_BATCH))]
-        if not batch:
-            return
-        payload = json.dumps({
-            "port": port,
-            "secret": secret,
-            "requests": batch,
-        }).encode("utf-8")
-        req = urllib.request.Request(
-            "https://%s/dsh-remote/api/gate/requests" % public_host(),
-            data=payload,
-            headers={"Content-Type": "application/json", "User-Agent": "browserctl-reqlog/1"},
-            method="POST",
-        )
-        with urllib.request.urlopen(req, timeout=8) as r:
-            r.read()
-    except Exception:
-        # 上报失败：回填（deque 有界，不会无限增长），下个周期重试
-        try:
+        for _ in range(REQLOG_BURST_BATCHES):
+            if _reqlog_pending is None:
+                with _reqlog_lock:
+                    batch = list(islice(_reqlog_buf, REQLOG_MAX_BATCH))
+                if not batch:
+                    return
+                _reqlog_pending = (_secrets.token_hex(16), batch)
+            batch_id, batch = _reqlog_pending
+            payload = json.dumps({
+                "port": port, "secret": secret, "batchId": batch_id, "requests": batch,
+            }, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            # 服务端请求体上限 1 MiB。首次发送前拆开长路径/多字节批次，不改变已发批次。
+            while len(payload) > 1024 * 1024 and len(batch) > 1:
+                batch = batch[:len(batch) // 2]
+                _reqlog_pending = (batch_id, batch)
+                payload = json.dumps({
+                    "port": port, "secret": secret, "batchId": batch_id, "requests": batch,
+                }, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            req = urllib.request.Request(
+                "https://%s/dsh-remote/api/gate/requests" % public_host(),
+                data=payload,
+                headers={"Content-Type": "application/json", "User-Agent": "browserctl-reqlog/1"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=8) as r:
+                ack = json.loads(r.read())
+                if (r.status != 200 or not isinstance(ack, dict) or ack.get("ok") is not True
+                        or type(ack.get("accepted")) is not int or ack["accepted"] != len(batch)):
+                    raise ValueError("请求日志未获整批确认")
             with _reqlog_lock:
-                for r_ in reversed(batch):
-                    _reqlog_buf.appendleft(r_)
-        except Exception:
-            pass
+                for _row in batch:
+                    _reqlog_buf.popleft()
+                _reqlog_pending = None
+                _reqlog_failures = 0
+                remaining = len(_reqlog_buf)
+            _reqlog_next = time.monotonic() + REQLOG_FLUSH_EVERY
+            if not remaining:
+                return
+    except Exception as exc:
+        with _reqlog_lock:
+            _reqlog_failures += 1
+            remaining = len(_reqlog_buf)
+        delay = REQLOG_RETRY_DELAYS[min(_reqlog_failures, len(REQLOG_RETRY_DELAYS)) - 1]
+        _reqlog_next = time.monotonic() + delay
+        _aux_warn("reqlog", "请求日志上报失败 (%s)，待确认 %d 条，%d 秒后重试"
+                  % (type(exc).__name__, remaining, delay))
 
 
 def _gate_balance_allowed():
@@ -20168,17 +20213,18 @@ def _owner_lease_publish():
                   flush=True)
             return False
         rec = dict(cur) if isinstance(cur, dict) else {}
+        # 首次启动或记录损坏时 read_owner() 返回 None。使用本进程的实际端口，
+        # 不能在此读 cur.get()，也不能留下端口 0 让后续自检误判。
         rec.update({
-            "pid": int(cur.get("pid") or os.getpid()),
+            "pid": int(rec.get("pid") or os.getpid()),
             "dir": fp["dir"],
             "sha": fp["sha"],
-            "port": int(cur.get("port") or 0),
-            "since": int(cur.get("since") or time.time()),
+            "port": int(rec.get("port") or FWD_PORT),
+            "since": int(rec.get("since") or time.time()),
             "host": socket.gethostname(),
         })
         rec.update(_fwd_lease.fields())
-        _atomic_json_write(OWNER_FILE, rec)
-        return True
+        return _atomic_json_write(OWNER_FILE, rec)
     except Exception as e:  # noqa: BLE001
         print("[警告] owner 租约发布失败(不影响运行): %s" % _redact_exc(e), flush=True)
         return False
