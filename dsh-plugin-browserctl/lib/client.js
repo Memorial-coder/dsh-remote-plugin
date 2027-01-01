@@ -3303,6 +3303,11 @@ button.dshBrowserCtlLauncher {
 /* ===== \u5E94\u7528\u5185\u5F39\u7A97\u516C\u544A + \u63D2\u4EF6\u5F3A\u66F4\u65B0\u7A97(2026-12-21,\u6279\u6B21\u4E8C) ===== */
 /* \u516C\u544A\u5F39\u7A97\u590D\u7528 LoginPrompt \u9AA8\u67B6;\u6B63\u6587\u5141\u8BB8\u6362\u884C\u5C55\u793A,\u94FE\u63A5\u6309\u94AE\u7EB5\u5411\u6392 */
 .dshBrowserCtlApPop .dshBrowserCtlPanel { width: min(440px, 94vw); }
+/* \u957F\u6807\u9898\u4E0D\u518D\u628A\u53F3\u4E0A\u89D2\u5173\u95ED\u94AE\u6324\u5230\u4E0B\u4E00\u884C\uFF08\u7A84\u89C6\u53E3\u4E0B BaseModal \u9875\u5934\u4F1A\u6574\u884C\u585E\u6807\u9898\uFF09\uFF1B
+   \u516C\u544A\u7684\u300C\u7A0D\u540E\u518D\u8BF4 / \u77E5\u9053\u4E86\u300D\u4E0E\u4E0A\u65B9\u94FE\u63A5\u6309\u94AE\u540C\u5BBD\uFF0C\u4E0D\u518D\u7F29\u5728\u53F3\u4E0B\u89D2\u3002 */
+.dshBrowserCtlApPop .dshBrowserCtlHeader { flex-wrap: nowrap; align-items: flex-start; }
+.dshBrowserCtlApPop .dshBrowserCtlHeader > div { flex: 1 1 0; min-width: 0; }
+.dshBrowserCtlApPop .dshBrowserCtlUpdActions > button { flex: 1 1 0; }
 .dshBrowserCtlApBody {
   white-space: pre-wrap;
   word-break: break-word;
@@ -11125,7 +11130,7 @@ var zh_default = {
     pluginUpdTitle: "\u53D1\u73B0\u63D2\u4EF6\u65B0\u7248\u672C v{v}",
     apTitle: "\u516C\u544A",
     apLater: "\u7A0D\u540E\u518D\u8BF4",
-    apAck: "\u6211\u5DF2\u8BFB",
+    apAck: "\u77E5\u9053\u4E86",
     apAckFail: "\u786E\u8BA4\u5931\u8D25\uFF0C\u8BF7\u91CD\u8BD5",
     apAckFailNet: "\u786E\u8BA4\u5931\u8D25\uFF1A\u7F51\u7EDC\u5F02\u5E38\uFF0C\u8BF7\u91CD\u8BD5",
     apViewLink: "\u67E5\u770B\u94FE\u63A5",

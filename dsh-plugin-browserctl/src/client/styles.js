@@ -1061,6 +1061,11 @@ button.dshBrowserCtlLauncher {
 /* ===== 应用内弹窗公告 + 插件强更新窗(2026-12-21,批次二) ===== */
 /* 公告弹窗复用 LoginPrompt 骨架;正文允许换行展示,链接按钮纵向排 */
 .dshBrowserCtlApPop .dshBrowserCtlPanel { width: min(440px, 94vw); }
+/* 长标题不再把右上角关闭钮挤到下一行（窄视口下 BaseModal 页头会整行塞标题）；
+   公告的「稍后再说 / 知道了」与上方链接按钮同宽，不再缩在右下角。 */
+.dshBrowserCtlApPop .dshBrowserCtlHeader { flex-wrap: nowrap; align-items: flex-start; }
+.dshBrowserCtlApPop .dshBrowserCtlHeader > div { flex: 1 1 0; min-width: 0; }
+.dshBrowserCtlApPop .dshBrowserCtlUpdActions > button { flex: 1 1 0; }
 .dshBrowserCtlApBody {
   white-space: pre-wrap;
   word-break: break-word;
