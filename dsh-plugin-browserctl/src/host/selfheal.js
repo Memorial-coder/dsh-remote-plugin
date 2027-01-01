@@ -14,12 +14,11 @@
  * 非手动停止——闸机 stop 自 2026-12-19 起显式写 tunnel_ok=false)且闸机没起,自动
  * 拉起,链路无感恢复;用户主动停过/有提权残留(会弹 UAC)时绝不代拉。
  */
-import { portOpen, gatePort, buildTunnel, tunnelReady } from './tunnel.js'
-import { readSecrets, readState, writeStateFields } from './state-io.js'
-import { tunnelState } from './tunnel-state.js'
+import { portOpen, gatePort, buildTunnel } from './tunnel.js'
+import { readSecrets, readState } from './state-io.js'
+import { tunnelState, SELF_HEAL_COOLDOWN_MS } from './tunnel-state.js'
 
 const SELF_HEAL_INTERVAL_MS = 60 * 1000
-const SELF_HEAL_COOLDOWN_MS = 10 * 60 * 1000
 const BOOT_ENSURE_DELAY_MS = 20 * 1000
 
 /** official 模式且持有 server_token 才参与自愈;selfhost/未配置一律不碰。 */
@@ -31,14 +30,19 @@ function officialReady() {
 }
 
 /** 与 lifecycle ensure 路由同款并发互斥:标志在创建 promise 前同步落位,无竞态窗口。 */
-async function runEnsure(reason) {
-  if (tunnelState.ensureRunning) return
+function busy() {
+  return !!(tunnelState.ensureRunning || tunnelState.stopRunning || tunnelState.repairRunning)
+}
+
+async function runEnsure() {
+  if (busy()) return
   let settle
   const gate = new Promise((r) => { settle = r })
   tunnelState.ensureRunning = gate
   try {
-    await buildTunnel()
-  } catch { /* 失败细节在 state.tunnel_error / lastEnsureError,留给面板展示 */ }
+    const result = await buildTunnel()
+    tunnelState.lastEnsureError = result?.ok === false ? String(result.error || '') : ''
+  } catch (error) { tunnelState.lastEnsureError = String(error?.message || error) }
   finally {
     if (tunnelState.ensureRunning === gate) tunnelState.ensureRunning = null
     settle()
@@ -47,23 +51,19 @@ async function runEnsure(reason) {
 
 /** lease_lost 自愈:重建隧道(stop→claim 新端口→start),成功即清标记。 */
 export async function selfHealTick() {
-  if (!officialReady()) return
+  if (busy() || !officialReady()) return
   const st = readState()
   if (st.lease_lost !== 1) return
   // 休眠/唤醒/停止是服务端编排的状态机,绝不代跑(会顶掉 stopping/sleeping/waking)。
   if (String(st.tunnel_mode || 'active') !== 'active') return
   // 闸机没在跑 = 用户主动停过,不代拉(点「开始控制」才起)。
   if (!(await portOpen(gatePort()))) return
+  const current = readState()
+  if (busy() || !officialReady() || current.lease_lost !== 1 || (current.tunnel_mode || 'active') !== 'active') return
   const now = Date.now()
   if (now - (tunnelState.lastSelfHealAt || 0) < SELF_HEAL_COOLDOWN_MS) return
   tunnelState.lastSelfHealAt = now
-  await runEnsure('lease_lost')
-  // 隧道重新就绪才清标记;失败留给闸机心跳/下一轮(有冷却,不会打爆服务端)。
-  try {
-    if (tunnelReady().ok && readState().lease_lost === 1) {
-      writeStateFields({ lease_lost: 0 })
-    }
-  } catch { /* 下一轮再清 */ }
+  await runEnsure()
 }
 
 /** DSH 重启后的开机恢复:只恢复「上次在跑」的隧道,绝不违背用户的停止意愿。 */
@@ -76,7 +76,8 @@ export async function bootEnsureTick() {
   if (await portOpen(gatePort())) return
   // 有提权残留时不自动动:cmd_start 清残留会弹 UAC,开机弹窗太惊吓,交给用户点按钮。
   if (Array.isArray(st.elevated_leftovers) && st.elevated_leftovers.length) return
-  await runEnsure('boot')
+  if (readState().tunnel_ok !== true || !officialReady()) return
+  await runEnsure()
 }
 
 let selfHealTimer = null

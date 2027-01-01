@@ -735,13 +735,13 @@ _dsh_probe_last_err = [0.0]
 
 # ---------------- DSH 端口探测 ----------------
 
-def _env_int(name):
-    """读 1..65535 的十进制整数(端口/PID);缺省/畸形返回 0(视为未提供)。"""
+def _env_int(name, maximum=65535):
+    """端口最多 65535；Windows 的进程 ID 是 DWORD，不能按端口截断。"""
     try:
         v = int(str(os.environ.get(name, "")).strip())
     except (TypeError, ValueError):
         return 0
-    return v if 1 <= v <= 65535 else 0
+    return v if 1 <= v <= maximum else 0
 
 
 # 宿主绑定(2026-12-19 多 DSH 感知):插件宿主半每次 spawn 闸机时注入——
@@ -760,7 +760,7 @@ BC_DSH_PORT = _env_int("BC_DSH_PORT")
 if BC_DSH_PIN and not BC_DSH_PORT:
     _m = re.search(r":(\d+)", os.environ.get("BC_DSH_ORIGIN", ""))
     BC_DSH_PORT = int(_m.group(1)) if _m else 0
-BC_DSH_HOST_PID = _env_int("BC_DSH_HOST_PID") if BC_DSH_PIN else 0
+BC_DSH_HOST_PID = _env_int("BC_DSH_HOST_PID", 0xffffffff) if BC_DSH_PIN else 0
 
 
 def dsh_candidates():
@@ -865,17 +865,59 @@ _DSH_401_MARKERS = (
 )
 
 
-def probe_dsh(port, timeout=2.0):
-    """确认该端口是 DSH Web(未带 Cookie 访问 / 应返回 401 + 特征文案)。"""
+def _probe_dsh_direct(port, timeout):
+    """只直连本机，不带凭据、不跟随重定向。返回空串表示已确认 DSH 身份。"""
+    # urllib 默认读取 Windows 系统代理，<local> 并不匹配 127.0.0.1。
+    # 与实际反代使用同一传输方式；不改全局 opener 或公网心跳的代理设置。
+    deadline = time.monotonic() + timeout
+    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
     try:
-        req = urllib.request.Request("http://127.0.0.1:%d/" % port)
-        urllib.request.urlopen(req, timeout=timeout)
-        return False  # 200 反而不像未鉴权 DSH
-    except urllib.error.HTTPError as e:
-        body = e.read(1024)
-        return e.code == 401 and any(m in body for m in _DSH_401_MARKERS)
-    except Exception:
+        conn.request("GET", "/", headers={"Connection": "close"})
+        with conn.getresponse() as resp:
+            if resp.status != 401:
+                return "HTTP %d，预期 401" % resp.status
+            # 分段读取，标题跨包也能识别；一旦匹配就关闭，不等待整个登录页。
+            body = bytearray()
+            limit = 4096 if BC_DSH_PIN and port == BC_DSH_PORT else 1024
+            while len(body) < limit:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError()
+                block = resp.read1(limit - len(body))
+                if not block:
+                    break
+                body.extend(block)
+                if any(marker in body for marker in _DSH_401_MARKERS):
+                    return ""
+            return "HTTP 401，登录页特征不匹配（已读 %d 字节）" % len(body)
+    finally:
+        conn.close()
+
+
+def probe_dsh(port, timeout=2.0):
+    """只对宿主明确提供的端口重试一次瞬时故障，不放宽 401 身份校验。"""
+    if not isinstance(port, int) or not 1 <= port <= 65535:
         return False
+    started = time.monotonic()
+    primary = BC_DSH_PIN and port == BC_DSH_PORT
+    timeouts = (timeout, timeout * 1.5) if primary else (timeout,)
+    for attempt, seconds in enumerate(timeouts, 1):
+        try:
+            reason = _probe_dsh_direct(port, seconds)
+            if not reason:
+                return True
+        except (socket.timeout, TimeoutError, ConnectionResetError, http.client.RemoteDisconnected) as e:
+            if primary and attempt == 1:
+                continue
+            reason = type(e).__name__
+        except (OSError, http.client.HTTPException, ValueError) as e:
+            # 不记录原始异常或响应正文，避免错误状态行、Cookie 等进入导出日志。
+            code = getattr(e, "winerror", None) or getattr(e, "errno", None)
+            reason = type(e).__name__ + (" (%d)" % code if isinstance(code, int) else "")
+        break
+    _aux_warn("dsh-probe" if primary else "dsh-candidate",
+              "本机直连失败 port=%d attempts=%d elapsed=%dms: %s" %
+              (port, attempt, (time.monotonic() - started) * 1000, reason))
+    return False
 
 
 def detect_port():
@@ -12587,7 +12629,7 @@ class GateHandler(BaseHTTPRequestHandler):
     def _relay_ws_inner(self, meter_dev=""):
         port = resolve_dsh()
         if not port:
-            self._send(502, "DSH 未启动", "text/plain")
+            self._send(502, "闸机暂时无法确认本机 DSH Web 服务，请稍后重试。", "text/plain; charset=utf-8")
             return
         head = self.raw_requestline
         _seg = []
@@ -13208,7 +13250,8 @@ class GateHandler(BaseHTTPRequestHandler):
             pass
         port = resolve_dsh()
         if not port:
-            self._send(502, "<h1>502</h1><p>DeepSeek 助手未在本机运行。</p>")
+            self._send(502, "<h1>502</h1><p>已连接到电脑，但闸机暂时无法确认 DeepSeek 助手的 Web 服务。</p>"
+                            "<p>请确认电脑上的助手已启动，稍后刷新。若持续出现，请在远程助手插件中导出诊断日志。</p>")
             return
         body = None
         length = self.headers.get("Content-Length")

@@ -78,6 +78,7 @@ const ensure = async (req, res, url) => {
                                  link: secretLink(), tunnel: tunnelReady().tunnel })
             return
           }
+          tunnelState.lastEnsureError = ''
           const inFlight = (async () => {
             try {
               const r = await buildTunnel()
@@ -107,7 +108,7 @@ const status = async (req, res, url) => {
           // 不含凭据,只有端口与 origin 形态)。
           const dsh = dshBindingInfo()
           sendJson(res, 200, { forwarder: fwd, link: secretLink(),
-                               startError: fwd ? '' : tunnelState.lastEnsureError,
+                               startError: fwd && ready.ok ? '' : tunnelState.lastEnsureError,
                                dsh: { pinned: !!dsh.pinned, port: dsh.port, origin: dsh.origin },
                                // 重启门(kb/34.7):host 半自报内存版本,client 侧比对判错配
                                // 2026-12-20:pid/startedAt 用于识破假重启;features 让新
@@ -123,7 +124,7 @@ const status = async (req, res, url) => {
                                tunnel: {
                                  ok: ready.ok,
                                  error: ready.ok ? '' : String(ready.error || ''),
-                                 port: Number(readState().remote_port) || 0,
+                                 port: ready.tunnel.port,
                                  // pending = 闸机正在自愈(启动中/重拉中):前端据此自动重试
                                  // 二维码,用户不必再点一次「开始控制」(2026-11-07 用户反馈)
                                  pending: !ready.ok && !!ready.tunnel.pending,
@@ -326,6 +327,12 @@ const repairTunnel = async (req, res, url) => {
             sendJson(res, 409, { ok: false, pending: true, error: '隧道正在启动/修复中,请稍后重试',
                                  tunnel: tunnelReady().tunnel })
             return
+          }
+          // 没有可复用的旧租约时，直接走已有互斥的 ensure，不先白等一轮就地修复。
+          const sec = readSecrets()
+          if (sec.server_mode === 'official' && sec.server_token
+              && (!(Number(sec.frp_remote_port) > 0) || readState().lease_lost === 1)) {
+            return ensure(req, res, url)
           }
           let settle = null
           const gate = new Promise((resolve) => { settle = resolve })

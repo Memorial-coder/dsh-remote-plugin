@@ -5,7 +5,10 @@
  * 多方读写,ESM 的 import 绑定只读,故收敛为下面的单一导出对象;
  * 读写语义不变,仅访问形式从裸变量改为 tunnelState.<字段>。
  */
+export const SELF_HEAL_COOLDOWN_MS = 10 * 60 * 1000
+
 export const tunnelState = {
+  lastSelfHealAt: 0,
   // 本 DSH 会话是否已建过隧道。首次 ensure(DSH 刚启动)必须重建:claim 全新随机端口,
   // 并清掉上次会话残留的分离 frpc/fwd(崩溃退出时 dispose 钩子不会跑)。会话内再次
   // ensure 只要隧道在跑就幂等返回 —— 开关插件面板绝不拆正在运行的隧道。

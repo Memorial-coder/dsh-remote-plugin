@@ -36,7 +36,7 @@ export function watchGrant(grant, onStatus) {
   }).stop
 }
 
-export function useQr(open, reloadToken, uses, t) {
+export function useQr(open, reloadToken, uses, t, port) {
   const [data, setData] = useState(null)
   const [error, setError] = useState(null)
   const [expiresAt, setExpiresAt] = useState(0) // >0 表示一次性配对,按秒倒数
@@ -45,13 +45,18 @@ export function useQr(open, reloadToken, uses, t) {
   const [refreshTick, setRefreshTick] = useState(0)
   const usesRef = useRef(uses)
   usesRef.current = uses || 1
-  // 生成配对码(闸机不可达时回退长期链接)
+  // 临时码请求失败不能静默换成有效期更长的引导链接。
   // ★ 自动重试(2026-11-07):闸机在「frpc 正在启动 / 看门狗重拉 / claim 换端口」的头几秒里
   //   会回 503 + tunnel.pending=true。旧代码只请求一次,失败就把红字钉死在二维码位置,
   //   必须再点一次「开始控制」才能恢复 —— 这就是用户说的"还要再点一次"。
   //   现在遇到隧道类瞬时失败会自动轮询(1.5s × 30 ≈ 45s),隧道一就绪立刻出二维码;
   //   只有真正的硬失败(闸机没启动 / 路由没加载)才立刻放弃,把「开始控制」留给用户。
   useEffect(() => {
+    setData(null)
+    setStatus(null)
+    setExpiresAt(0)
+    setError(null)
+    setRetrying(false)
     if (!open) return
     let alive = true
     let timer = null
@@ -59,25 +64,25 @@ export function useQr(open, reloadToken, uses, t) {
     const req = new AbortController()
     let tries = 0
     const MAX_TRIES = 30
-    setError(null)
-    setRetrying(false)
     // 返回 { ok, retryable, error }:retryable = 隧道还没就绪但在自愈中,值得再等一会儿
     async function load() {
       try {
         const r = await fetch(API_P + '/browserctl/api/pair?uses=' + usesRef.current, { method: 'POST', cache: 'no-store', signal: req.signal })
         const tx = await r.text()
         let j
-        try { j = JSON.parse(tx) } catch { return { ok: false, retryable: false, error: t('pairRouteGone').replace('{code}', r.status) } }
+        try { j = JSON.parse(tx) } catch {
+          return { ok: false, retryable: false, error: r.status === 404 ? t('pairRouteGone').replace('{code}', r.status) : t('pairFetchFailed') }
+        }
         if (!alive) return { ok: false, retryable: false }
-        if (j.error) {
+        if (!r.ok || j?.error || !j?.url || !j?.svg) {
           // 带 tunnel 字段 = 被隧道门禁拦下:只有 pending(闸机正在自愈/启动中)才值得
           // 自动重试;pending=false 是「闸机已死/从未启动」,没有任何东西会把它救活,
           // 重试 45s 只会让人对着转圈干等,必须立刻交回「开始控制」按钮(2026-11-29)。
-          return { ok: false, retryable: !!(j.tunnel && j.tunnel.ok === false && j.tunnel.pending !== false), error: j.error }
+          return { ok: false, retryable: !!(j?.tunnel && j.tunnel.ok === false && j.tunnel.pending !== false), error: j?.error || t('pairLongIncomplete') }
         }
         setError(null)
-        setData(j)
-        setStatus({ uses: j.uses || 1, remaining: j.remaining || 1 })
+        setData({ ...j, port, reloadToken, selectedUses: uses })
+        setStatus({ uses: j.uses || 1, remaining: j.remaining ?? 1 })
         setExpiresAt(Date.now() + (j.ttl || 60) * 1000)
         // 只监听本轮申请到的码。重开面板时不能拿保留在 state 里的旧码触发第二次申请。
         if (j.grant) stopWatching = watchGrant(j.grant, (remaining, total) => {
@@ -88,24 +93,7 @@ export function useQr(open, reloadToken, uses, t) {
         return { ok: true }
       } catch (e1) {
         if (!alive) return { ok: false, retryable: false }
-        // 配对码端点不可用(老闸机/请求被拒)→ 回退长期链接
-        try {
-          const r2 = await fetch(API_P + '/browserctl/api/qr', { cache: 'no-store', signal: req.signal })
-          const tx2 = await r2.text()
-          let j2
-          try { j2 = JSON.parse(tx2) } catch { return { ok: false, retryable: false, error: t('pairRouteGone').replace('{code}', r2.status) } }
-          if (!alive) return { ok: false, retryable: false }
-          if (j2.error) {
-            return { ok: false, retryable: !!(j2.tunnel && j2.tunnel.ok === false && j2.tunnel.pending !== false), error: j2.error }
-          }
-          setError(null)
-          setData(j2)
-          setExpiresAt(0)
-          return { ok: true }
-        } catch (e2) {
-          if (!alive) return { ok: false, retryable: false }
-          return { ok: false, retryable: false, error: String((e2 && e2.message) || e2) }
-        }
+        return { ok: false, retryable: false, error: t('pairFetchFailed') }
       }
     }
     async function loop() {
@@ -133,15 +121,16 @@ export function useQr(open, reloadToken, uses, t) {
     }
     loop()
     return () => { alive = false; req.abort(); stopWatching?.(); clearTimeout(timer) }
-  }, [open, reloadToken, refreshTick, uses])
-  return { data, error, expiresAt, status, retrying, refresh: () => setRefreshTick(x => x + 1) }
+  }, [open, reloadToken, refreshTick, uses, port])
+  const current = open && data?.port === port && data?.reloadToken === reloadToken && data?.selectedUses === uses ? data : null
+  return { data: current, error, expiresAt, status, retrying, refresh: () => setRefreshTick(x => x + 1) }
 }
 
 export function useCountdown(expiresAt) {
   const [left, setLeft] = useState(0)
   useEffect(() => {
     if (!expiresAt) { setLeft(0); return }
-    const tick = () => setLeft(Math.max(0, Math.round((expiresAt - Date.now()) / 1000)))
+    const tick = () => setLeft(Math.max(0, Math.ceil((expiresAt - Date.now()) / 1000)))
     tick()
     const id = setInterval(tick, 1000)
     return () => clearInterval(id)
@@ -158,17 +147,27 @@ export function useCountdown(expiresAt) {
 // 期间每 5s 轮询;开面板/刷新令牌变化时立即拉一拍,启停链路结束后即刻纠正。
 export function useCtlStatus(open, reloadToken) {
   const [ctl, setCtl] = useState(null)
+  const pendingSince = useRef(0)
   useEffect(() => {
-    if (!open) return
-    return startPoll(5000, async signal => {
+    if (!open) { setCtl(null); pendingSince.current = 0; return }
+    let active = true
+    const poll = startPoll(5000, async signal => {
       try {
         const r = await fetch(API_P + '/browserctl/api/status', { cache: 'no-store', signal })
         const j = await r.json().catch(() => ({}))
+        if (!r.ok || typeof j?.forwarder !== 'boolean' || (j.forwarder && typeof j.tunnel?.ok !== 'boolean')) {
+          throw new Error('status unavailable')
+        }
         if (!signal.aborted) {
+          // 没有进展的旧 pending 快照不应永久隐藏手动恢复入口。只解除按钮限制，不主动重启。
+          const waiting = j.forwarder && !j.tunnel.ok && j.tunnel.pending
+          if (!waiting) pendingSince.current = 0
+          else if (!pendingSince.current) pendingSince.current = Date.now()
           const next = {
             forwarder: !!j.forwarder,
-            tunnelOk: !(j.tunnel && j.tunnel.ok === false),
-            tunnelPending: !!(j.tunnel && j.tunnel.pending),
+            port: Number(j.tunnel?.port) || 0,
+            tunnelOk: j.tunnel?.ok === true,
+            tunnelPending: !!waiting && Date.now() - pendingSince.current < 150000,
             tunnelError: (j.tunnel && j.tunnel.error) || '',
             // 重启门(kb/34.7):host 半自 1.1.21 起上报自己的内存版本
             hostVersion: String((j.host && j.host.version) || ''),
@@ -181,15 +180,18 @@ export function useCtlStatus(open, reloadToken) {
           // 值没变就不换引用,避免每 5s 一次无意义重渲染
           setCtl(prev => (prev && prev.forwarder === next.forwarder && prev.tunnelOk === next.tunnelOk
             && prev.tunnelPending === next.tunnelPending && prev.tunnelError === next.tunnelError
-            && prev.hostVersion === next.hostVersion
+            && prev.port === next.port && prev.hostVersion === next.hostVersion
             && prev.hostPid === next.hostPid && prev.hostStartedAt === next.hostStartedAt
             && JSON.stringify(prev.hostFeatures) === JSON.stringify(next.hostFeatures)
             && JSON.stringify(prev.hotReload) === JSON.stringify(next.hotReload)) ? prev : next)
         }
       } catch {
-        // /api/status 本身不可达 = DSH 宿主接口忙/重启中:保留上一拍,下一轮再纠正
+        // 不把状态源故障误当成已停止或已就绪；保留已确认的版本信息。
+        if (active) setCtl(prev => prev?.unavailable ? prev : { unavailable: true, hostVersion: prev?.hostVersion,
+          hostPid: prev?.hostPid, hostStartedAt: prev?.hostStartedAt, hostFeatures: prev?.hostFeatures, hotReload: prev?.hotReload })
       }
-    }).stop
+    })
+    return () => { active = false; poll.stop() }
   }, [open, reloadToken])
   return ctl
 }

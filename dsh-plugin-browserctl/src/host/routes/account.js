@@ -213,36 +213,9 @@ const serverLogin = async (req, res, url) => {
               sendJson(res, r.ok ? 401 : r.status, { ok: false, error: (j && j.error) || '登录失败,请检查邮箱和密码' })
               return
             }
-            const sec = readSecretsForWrite()
-            sec.server_mode = 'official'
-            sec.server_token = j.token
-            sec.server_uid = j.uid || (j.user && j.user.uid) || sec.server_uid
-            sec.server_email = j.email || email
-            if (j.linkSecret) sec.server_link_secret = j.linkSecret
-            if (j.frpToken) sec.frp_token = j.frpToken
-            // 对齐 applyOfficialSession:写回本账号的端口/面板地址;新账号没有端口就
-            // 清掉旧账号残留,避免旧端口串号(指到别人机器或已释放端口)
-            sec.server_panel_url = j.panelUrl || ''
-            if (Number(j.remotePort) > 0) sec.frp_remote_port = Number(j.remotePort)
-            else delete sec.frp_remote_port
-            // S1(2026-12-10 测试报告):密码登录此前不回写 state.link_secret ——
-            // 「退出登录→密码重登」后 serverLogout 已把 state.link_secret 换成随机值,
-            // 闸机用随机密钥签 bc-gate Cookie,与边缘注册表(按服务端 linkSecret 验签)
-            // 永久失配 → 远端配对全 401;且租约复用让「重建隧道」不经过 claim,
-            // 没有任何自愈路径。必须与设备授权流(applyOfficialSession)同口径落 state。
-            if (j.linkSecret || Number(j.remotePort) > 0) {
-              try {
-                writeStateFields({
-                  ...(j.linkSecret ? { link_secret: j.linkSecret } : {}),
-                  ...(Number(j.remotePort) > 0 ? { remote_port: Number(j.remotePort) } : {}),
-                })
-              } catch (e) { /* state 写失败不阻断登录 */ }
-            }
-            // P7:对齐 config 切回官方模式——清掉自建覆盖字段,避免残留 ssh_host/frp_server_port
-            delete sec.ssh_host
-            delete sec.frp_server_port
-            writeSecrets(sec)
-            sendJson(res, 200, { ok: true, email: sec.server_email, uid: sec.server_uid })
+            const uid = j.uid || j.user?.uid
+            applyOfficialSession({ ...j, uid, email: j.email || email })
+            sendJson(res, 200, { ok: true, email: j.email || email, uid })
           } catch (e) {
             sendJson(res, 502, { ok: false, error: '登录请求失败:' + String((e && e.message) || e) })
           }
@@ -259,8 +232,12 @@ const serverMe = async (req, res, url) => {
               signal: AbortSignal.timeout(8000),
             })
             const j = await r.json().catch(() => ({}))
-            if (!r.ok || !j.ok) {
+            if (r.status === 401) {
               sendJson(res, 200, { ok: true, loggedIn: false, stale: true })
+              return
+            }
+            if (!r.ok || !j?.ok) {
+              sendJson(res, 502, { ok: false, error: '暂时无法确认账号状态，请稍后重试。' })
               return
             }
             sendJson(res, 200, { ok: true, loggedIn: true, email: j.email, uid: j.uid, remotePort: j.remotePort, panelUrl: j.panelUrl, status: j.status })

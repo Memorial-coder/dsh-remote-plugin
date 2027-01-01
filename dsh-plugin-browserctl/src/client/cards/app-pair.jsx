@@ -19,15 +19,18 @@ export function PairLongSegment({ t, reloadToken }) {
   // M5(2026-12-10 测试报告):防重入。慢网下轮询周期(1.5s)短于响应耗时,旧实现
   // 同一秒可连发多个 /api/pair-long,铸造多个 7 天 grant(孤儿 grant 堆积)。
   // state 跨 render 会读到闭包旧值,防重入判据必须放 ref。
-  const loadingRef = useRef(false)
+  const loadingRef = useRef(null)
 
   async function load() {
     if (loadingRef.current) return
-    loadingRef.current = true
+    const req = new AbortController()
+    loadingRef.current = req
+    setData(null)
     setLoading(true)
     try {
-      const r = await fetch(API_P + '/browserctl/api/pair-long', { cache: 'no-store' })
+      const r = await fetch(API_P + '/browserctl/api/pair-long', { cache: 'no-store', signal: req.signal })
       const j = await r.json().catch(() => ({}))
+      if (req.signal.aborted) return
       if (!r.ok) {
         setData({ error: (j && j.error) || ('HTTP ' + r.status) })
         return
@@ -38,10 +41,12 @@ export function PairLongSegment({ t, reloadToken }) {
       }
       setData(j)
     } catch (e) {
-      setData({ error: String((e && e.message) || e) })
+      if (!req.signal.aborted) setData({ error: t('pairFetchFailed') })
     } finally {
-      loadingRef.current = false
-      setLoading(false)
+      if (loadingRef.current === req) {
+        loadingRef.current = null
+        setLoading(false)
+      }
     }
   }
 
@@ -53,7 +58,10 @@ export function PairLongSegment({ t, reloadToken }) {
     })
   }, [data, loading])
 
-  useEffect(() => { load() }, [reloadToken])
+  useEffect(() => {
+    load()
+    return () => { loadingRef.current?.abort(); loadingRef.current = null }
+  }, [reloadToken])
 
   const ok = !!(data && data.url && !data.error)
 

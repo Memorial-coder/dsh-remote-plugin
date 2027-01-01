@@ -125,8 +125,11 @@ export function readHostVersions() {
     out.hostAppVersion = String(m.version || '').slice(0, 40)
     out.edition = classifyEdition(out.hostApp)
     out.editionLabel = editionLabel(out.edition)
-    // DSH 运行时版本:优先真装包 node_modules/@deepseek-ai/dsh/package.json,兜底宿主依赖声明
-    const dshPkg = readPkgJson(asar, 'node_modules/@deepseek-ai/dsh/package.json')
+    // 官方 Desktop 0.4 把运行时放在 app.asar/dsh/，NEXT 等仍在归档根目录。
+    const rt = 'node_modules/@deepseek-ai/dsh/package.json'
+    const dshPkg = m.name === '@deepseek-ai/dsh-desktop'
+      ? (readPkgJson(asar, 'dsh/' + rt) || readPkgJson(asar, rt))
+      : readPkgJson(asar, rt)
     if (dshPkg && dshPkg.version) out.dshVersion = String(dshPkg.version).slice(0, 40)
     if (!out.dshVersion && m.dependencies && m.dependencies['@deepseek-ai/dsh']) {
       out.dshVersion = String(m.dependencies['@deepseek-ai/dsh']).slice(0, 40)

@@ -21,7 +21,7 @@ import {
 import { pidAlive, readSecrets, readSecretsForWrite, readState, writeSecrets, writeStateFields } from './state-io.js'
 import { PY_NOT_FOUND, resolvePython } from './elevate.js'
 import { sendJson } from './auth.js'
-import { tunnelState } from './tunnel-state.js'
+import { tunnelState, SELF_HEAL_COOLDOWN_MS } from './tunnel-state.js'
 import { ensureDshIdentityEnv } from './dsh-identity.js'
 
 // ---- 生命周期超时(2026-12-20 审计 P1-3/P1-4) ------------------------------
@@ -178,14 +178,25 @@ function tunnelReady() {
   // 只看本地证据会「假就绪」,用户扫码拿到的全是 502「端口已释放」。这里优先拦下:
   // 文案可自愈 + pending=true 让二维码自动轮询;后台自愈定时器(host/selfheal.js)
   // 会 stop→claim 新端口→start,全程用户无感。旧闸机 state 无此字段,行为不变。
-  if (st.lease_lost === 1) {
+  if (st.lease_lost === 1 && readSecrets().server_mode !== 'selfhost') {
     const leaseErr = String(st.tunnel_error || '服务端已回收端口或连接密钥失效:正在自动重建隧道')
     tunnel.ok = false
     tunnel.error = leaseErr
-    tunnel.pending = true
+    tunnel.pending = !!tunnelState.ensureRunning || !tunnelState.lastSelfHealAt
+      || Date.now() - tunnelState.lastSelfHealAt >= SELF_HEAL_COOLDOWN_MS
+    if (!tunnel.pending) {
+      tunnel.error = tunnelState.lastEnsureError || '端口未能自动恢复，请重建隧道。'
+      return { ok: false, error: tunnel.error, tunnel }
+    }
     return { ok: false, error: leaseErr, tunnel }
   }
   const hasFlag = Object.prototype.hasOwnProperty.call(st, 'tunnel_ok')
+  // 远端端口相同并不能证明 frpc 仍指向本副本。避让端口后，在新映射生效前禁止出码。
+  if (pid > 0 && Number(st.frpc_local_port) > 0 && Number(st.fwd_port) > 0
+      && Number(st.frpc_local_port) !== Number(st.fwd_port) && pidAlive(pid)) {
+    const error = '本机转发端口已变化，隧道尚未切换到当前闸机。'
+    return { ok: false, error, tunnel: { ...tunnel, error, pending: pidAlive(st.watchdog_pid) } }
+  }
   // 自愈:state 说隧道没就绪,但 frpc 进程活着、且日志里最后一条 start proxy success
   // 正是当前端口 → 隧道其实在服务。典型来源:claim 换端口后的竞态、看门狗刚重拉完、
   // 上次判定被重复 frpc 的 "already exists" 带偏(state 指向失败的那份进程)。
@@ -219,6 +230,12 @@ function tunnelReady() {
       const frpcUp = pid > 0 && pidAlive(pid)
       const logText = readTextTail(FRPC_LOG)
       const logPort = want > 0 ? lastSuccessPort(logText) : 0
+      // 明确看到新的启动标记，就不能再沿用上次的 true。旧版没有标记时保持兼容。
+      if (want > 0 && frpcUp && !logPort && logText.includes(FRPC_START_MARK)
+          && !/already exists/.test(logSinceLastStart(logText))) {
+        const error = '正在等待当前隧道注册端口，请稍候。'
+        return { ok: false, error, tunnel: { ...tunnel, error, pending: true } }
+      }
       // state.tunnel_ok 可能是旧快照(1.1.28 之前的闸机误判把 true 写早了):
       // 本次 frpc 启动后还没有 success,且它在 already exists 重试 → 不是就绪,
       // 旧 state 的 true 也不能当证据。给 pending 让二维码轮询等待,而不是出码。
@@ -518,13 +535,15 @@ async function publicLeaseProbe(port) {
       redirect: 'manual',
       headers: { 'user-agent': 'browserctl-lease-probe' },
     })
-    if (r.status === 200 || r.status === 401) return 'alive'
     if (r.status === 403) {
       // 闸机自己的拒绝页有 HTML 体;注册表/池外拒绝是空体(实测校准)
-      const body = await r.text().catch(() => '')
+      const body = await r.text()
       return body.length > 0 ? 'alive' : 'broken'
     }
-    return 'broken'
+    if (r.body) await r.body.cancel().catch(() => {})
+    if (r.status === 200 || r.status === 401) return 'alive'
+    // 限流、上游维护或网关超时不代表原端口已被回收，不因此拆掉正在工作的隧道。
+    return r.status === 502 ? 'broken' : 'unknown'
   } catch {
     return 'unknown'
   }
@@ -540,7 +559,7 @@ async function tryReuseLease() {
   // 让用户误以为「第一次申请端口特别慢」。没有旧租约就没有复用对象,立即交给
   // buildTunnel 走首次 claim;有端口的老用户仍走原来的复用+公网探针流程。
   const sec = readSecretsForWrite()
-  if (!(Number(sec.frp_remote_port) > 0)) return null
+  if (!(Number(sec.frp_remote_port) > 0) || readState().lease_lost === 1) return null
   const result = runBrowserctl(['start'])
   if (result.started === false) return null
   const deadline = Date.now() + 100000
@@ -555,10 +574,27 @@ async function tryReuseLease() {
     await new Promise(r => setTimeout(r, 600))
   }
   if (!fwd || !tunnel.ok) return null
-  const probe = await publicLeaseProbe(readState().remote_port)
+  const probe = await publicLeaseProbe(tunnel.tunnel.port)
+  checkClaimAccount(sec)
+  const current = tunnelReady()
+  if (!current.ok || current.tunnel.port !== tunnel.tunnel.port) {
+    return { ok: false, started: true, forwarder: fwd, pending: true,
+      error: current.error || '线路状态已改变，请刷新后重试。', tunnel: current.tunnel }
+  }
   if (probe === 'broken') return null
   tunnelState.sessionTunnel = true
   return { ok: true, started: true, forwarder: true, tunnel: tunnel.tunnel, reusedLease: true }
+}
+
+// stop、网络请求期间用户可能已经退出或切换账号。旧操作不得替新账号写端口或启动。
+function checkClaimAccount(expected, uid) {
+  const current = readSecretsForWrite()
+  if (current.server_mode !== expected.server_mode || current.server_uid !== expected.server_uid
+      || current.server_token !== expected.server_token || current.frp_remote_port !== expected.frp_remote_port
+      || (uid && current.server_uid && uid !== current.server_uid)) {
+    throw new Error('账号或线路配置已改变，已取消本次连接，请刷新后重试。')
+  }
+  return current
 }
 
 // 幂等建隧道(/browserctl/api/ensure 路由与「DSH 启动自动建隧道」共用)。
@@ -583,8 +619,10 @@ async function buildTunnel(options = {}) {
   const stopWaitMs = Number(options && options.stopTimeoutMs) > 0
     ? Number(options.stopTimeoutMs)
     : stopTimeoutMs()
-  const startedAt = Date.now()
-  if (tunnelState.sessionTunnel) {
+  const sec = readSecretsForWrite()
+  const official = sec.server_mode === 'official' && !!sec.server_token
+  const needsClaim = official && (!(Number(sec.frp_remote_port) > 0) || readState().lease_lost === 1)
+  if (!needsClaim && tunnelState.sessionTunnel) {
     const fwd = await portOpen(gatePort())
     if (fwd) {
       const ready = tunnelReady()
@@ -594,17 +632,17 @@ async function buildTunnel(options = {}) {
   }
   // 当前 frpc 还卡在 frps 的 already exists 重试窗口:旧 KCP 连接约 30s 后才释放。
   // 此时再 stop/claim/start 会杀掉正在重试的 frpc,把 33 秒窗口从头开始。
-  if (frpcWaitingRelease()) {
+  if (!needsClaim && frpcWaitingRelease()) {
     return { ok: false, started: true, forwarder: await portOpen(gatePort()), pending: true,
              error: '隧道正在重建:旧连接正在释放(约 30 秒),请稍候;不要重复重启' }
   }
-  const sec = readSecrets()
-  if (sec.server_mode === 'official' && sec.server_token) {
+  if (official) {
     // ① 原端口复用(2026-12-03):租约还有效时绝不换端口——公网链接/手机收藏全部稳定,
     //    也消灭「重建期间端口不一致」的整段中间态(用户报:截图总拍在换端口中途)。
     //    只有公网探针判定租约真丢了(502/403)才落到 ② 的 claim 全新端口流程。
-    const reused = await tryReuseLease()
+    const reused = needsClaim ? null : await tryReuseLease()
     if (reused) return reused
+    checkClaimAccount(sec)
     // ② 官方模式:先停旧隧道并等它真正结束,再申请新端口。
     // 旧实现 stop 与 claim 并行,8s 超时又被静默忽略:stop 还没清杀完,插件已经写新端口
     // 并 start,旧 stop 的收尾 taskkill 可能把刚拉起的 fwd/frpc 杀掉,表现为「端口已换、
@@ -618,6 +656,7 @@ async function buildTunnel(options = {}) {
     if (stopRes.timedOut || stopRes.error || stopRes.started === false) {
       throw new Error('停止旧隧道失败,已取消本次端口申请与启动:' + String(stopRes.error || '超时'))
     }
+    checkClaimAccount(sec)
     const claimRes = await fetch(OFFICIAL_API_BASE + '/api/claim-port', {
       method: 'POST',
       headers: { authorization: 'Bearer ' + sec.server_token },
@@ -629,18 +668,19 @@ async function buildTunnel(options = {}) {
       throw new Error('无法获取端口:' + (j.error || ('HTTP ' + claimRes.status)))
     }
     // 持久化新端口与 linkSecret(此时 stop 已结束,旧 frpc 死透,新隧道才能绑新端口)
-    const sec2 = readSecrets()
+    const sec2 = checkClaimAccount(sec, j.uid)
     sec2.frp_remote_port = Number(j.remotePort)
     if (j.linkSecret) sec2.server_link_secret = j.linkSecret
     writeSecrets(sec2)
-    try {
-      // M6:字段级写(claim 只涉及 remote_port/link_secret 两个键)
-      writeStateFields({
-        remote_port: Number(j.remotePort),
-        ...(j.linkSecret ? { link_secret: j.linkSecret } : {}),
-      })
-    } catch (e) { /* state 写失败不影响启动 */ }
+    // 服务器已确认新租约，旧的 lease_lost 不得继续挡住新线路；注册成功前仍不出码。
+    writeStateFields({
+      remote_port: Number(j.remotePort), lease_lost: 0,
+      tunnel_ok: false, tunnel_error: '正在启动隧道，等待端口注册', tunnel_ts: Date.now() / 1000,
+      ...(j.linkSecret ? { link_secret: j.linkSecret } : {}),
+    })
   }
+  // 新启动的等待窗口从此处起算，不能被上一次复用和停止旧进程的耗时吃掉。
+  const startedAt = Date.now()
   const result = runBrowserctl(['start'])
   // 防呆(2026-11-07):上面的 stop 可能刚把 elevated_leftovers 标记写进 state(上次以管理员
   // 身份启动的提权进程普通权限杀不掉);cmd_start 会先自动弹 UAC 请求管理员权限清理再起闸机,

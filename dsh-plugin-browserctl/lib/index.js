@@ -4624,7 +4624,7 @@ function adminHeaders() {
   }
   return {};
 }
-var VERSION = true ? "1.1.45" : "dev";
+var VERSION = true ? "1.1.47" : "dev";
 var OFFICIAL_API_BASE = "https://remote.ymzcc.com/dsh-remote";
 var OAUTH_CLIENT_ID = "dsh-plugin-desktop";
 var PLUGIN_VERSION_API = OFFICIAL_API_BASE + "/api/plugin/version";
@@ -4833,7 +4833,8 @@ function readHostVersions() {
     out.hostAppVersion = String(m.version || "").slice(0, 40);
     out.edition = classifyEdition(out.hostApp);
     out.editionLabel = editionLabel(out.edition);
-    const dshPkg = readPkgJson(asar, "node_modules/@deepseek-ai/dsh/package.json");
+    const rt = "node_modules/@deepseek-ai/dsh/package.json";
+    const dshPkg = m.name === "@deepseek-ai/dsh-desktop" ? readPkgJson(asar, "dsh/" + rt) || readPkgJson(asar, rt) : readPkgJson(asar, rt);
     if (dshPkg && dshPkg.version) out.dshVersion = String(dshPkg.version).slice(0, 40);
     if (!out.dshVersion && m.dependencies && m.dependencies["@deepseek-ai/dsh"]) {
       out.dshVersion = String(m.dependencies["@deepseek-ai/dsh"]).slice(0, 40);
@@ -4862,7 +4863,9 @@ function versionsPayload(pluginVersion) {
 }
 
 // src/host/tunnel-state.js
+var SELF_HEAL_COOLDOWN_MS = 10 * 60 * 1e3;
 var tunnelState = {
+  lastSelfHealAt: 0,
   // 本 DSH 会话是否已建过隧道。首次 ensure(DSH 刚启动)必须重建:claim 全新随机端口,
   // 并清掉上次会话残留的分离 frpc/fwd(崩溃退出时 dispose 钩子不会跑)。会话内再次
   // ensure 只要隧道在跑就幂等返回 —— 开关插件面板绝不拆正在运行的隧道。
@@ -5755,14 +5758,22 @@ function tunnelReady() {
     ts: Number(st.tunnel_ts) || 0,
     pending: false
   };
-  if (st.lease_lost === 1) {
+  if (st.lease_lost === 1 && readSecrets().server_mode !== "selfhost") {
     const leaseErr = String(st.tunnel_error || "\u670D\u52A1\u7AEF\u5DF2\u56DE\u6536\u7AEF\u53E3\u6216\u8FDE\u63A5\u5BC6\u94A5\u5931\u6548:\u6B63\u5728\u81EA\u52A8\u91CD\u5EFA\u96A7\u9053");
     tunnel.ok = false;
     tunnel.error = leaseErr;
-    tunnel.pending = true;
+    tunnel.pending = !!tunnelState.ensureRunning || !tunnelState.lastSelfHealAt || Date.now() - tunnelState.lastSelfHealAt >= SELF_HEAL_COOLDOWN_MS;
+    if (!tunnel.pending) {
+      tunnel.error = tunnelState.lastEnsureError || "\u7AEF\u53E3\u672A\u80FD\u81EA\u52A8\u6062\u590D\uFF0C\u8BF7\u91CD\u5EFA\u96A7\u9053\u3002";
+      return { ok: false, error: tunnel.error, tunnel };
+    }
     return { ok: false, error: leaseErr, tunnel };
   }
   const hasFlag = Object.prototype.hasOwnProperty.call(st, "tunnel_ok");
+  if (pid > 0 && Number(st.frpc_local_port) > 0 && Number(st.fwd_port) > 0 && Number(st.frpc_local_port) !== Number(st.fwd_port) && pidAlive(pid)) {
+    const error = "\u672C\u673A\u8F6C\u53D1\u7AEF\u53E3\u5DF2\u53D8\u5316\uFF0C\u96A7\u9053\u5C1A\u672A\u5207\u6362\u5230\u5F53\u524D\u95F8\u673A\u3002";
+    return { ok: false, error, tunnel: { ...tunnel, error, pending: pidAlive(st.watchdog_pid) } };
+  }
   if ((!hasFlag || st.tunnel_ok !== true) && pid > 0 && pidAlive(pid)) {
     if (want > 0 && lastSuccessPort(readTextTail(FRPC_LOG)) === want) {
       try {
@@ -5779,6 +5790,10 @@ function tunnelReady() {
       const frpcUp = pid > 0 && pidAlive(pid);
       const logText = readTextTail(FRPC_LOG);
       const logPort = want > 0 ? lastSuccessPort(logText) : 0;
+      if (want > 0 && frpcUp && !logPort && logText.includes(FRPC_START_MARK) && !/already exists/.test(logSinceLastStart(logText))) {
+        const error2 = "\u6B63\u5728\u7B49\u5F85\u5F53\u524D\u96A7\u9053\u6CE8\u518C\u7AEF\u53E3\uFF0C\u8BF7\u7A0D\u5019\u3002";
+        return { ok: false, error: error2, tunnel: { ...tunnel, error: error2, pending: true } };
+      }
       const waitingRelease = logPort === 0 && frpcUp && /already exists/.test(logSinceLastStart(logText));
       if (waitingRelease) {
         const error2 = "\u96A7\u9053\u6B63\u5728\u91CD\u5EFA:\u65E7\u8FDE\u63A5\u6B63\u5728\u91CA\u653E(\u7EA6 30 \u79D2),\u8BF7\u7A0D\u5019;\u4E0D\u8981\u91CD\u590D\u91CD\u542F";
@@ -6059,19 +6074,21 @@ async function publicLeaseProbe(port) {
       redirect: "manual",
       headers: { "user-agent": "browserctl-lease-probe" }
     });
-    if (r.status === 200 || r.status === 401) return "alive";
     if (r.status === 403) {
-      const body = await r.text().catch(() => "");
+      const body = await r.text();
       return body.length > 0 ? "alive" : "broken";
     }
-    return "broken";
+    if (r.body) await r.body.cancel().catch(() => {
+    });
+    if (r.status === 200 || r.status === 401) return "alive";
+    return r.status === 502 ? "broken" : "unknown";
   } catch {
     return "unknown";
   }
 }
 async function tryReuseLease() {
   const sec = readSecretsForWrite();
-  if (!(Number(sec.frp_remote_port) > 0)) return null;
+  if (!(Number(sec.frp_remote_port) > 0) || readState().lease_lost === 1) return null;
   const result = runBrowserctl(["start"]);
   if (result.started === false) return null;
   const deadline = Date.now() + 1e5;
@@ -6086,10 +6103,29 @@ async function tryReuseLease() {
     await new Promise((r) => setTimeout(r, 600));
   }
   if (!fwd || !tunnel.ok) return null;
-  const probe = await publicLeaseProbe(readState().remote_port);
+  const probe = await publicLeaseProbe(tunnel.tunnel.port);
+  checkClaimAccount(sec);
+  const current = tunnelReady();
+  if (!current.ok || current.tunnel.port !== tunnel.tunnel.port) {
+    return {
+      ok: false,
+      started: true,
+      forwarder: fwd,
+      pending: true,
+      error: current.error || "\u7EBF\u8DEF\u72B6\u6001\u5DF2\u6539\u53D8\uFF0C\u8BF7\u5237\u65B0\u540E\u91CD\u8BD5\u3002",
+      tunnel: current.tunnel
+    };
+  }
   if (probe === "broken") return null;
   tunnelState.sessionTunnel = true;
   return { ok: true, started: true, forwarder: true, tunnel: tunnel.tunnel, reusedLease: true };
+}
+function checkClaimAccount(expected, uid) {
+  const current = readSecretsForWrite();
+  if (current.server_mode !== expected.server_mode || current.server_uid !== expected.server_uid || current.server_token !== expected.server_token || current.frp_remote_port !== expected.frp_remote_port || uid && current.server_uid && uid !== current.server_uid) {
+    throw new Error("\u8D26\u53F7\u6216\u7EBF\u8DEF\u914D\u7F6E\u5DF2\u6539\u53D8\uFF0C\u5DF2\u53D6\u6D88\u672C\u6B21\u8FDE\u63A5\uFF0C\u8BF7\u5237\u65B0\u540E\u91CD\u8BD5\u3002");
+  }
+  return current;
 }
 async function buildTunnel(options = {}) {
   if (!ROOT) return { ok: false, started: false, forwarder: false, error: coreNotFoundError() };
@@ -6110,15 +6146,17 @@ async function buildTunnel(options = {}) {
     };
   }
   const stopWaitMs = Number(options && options.stopTimeoutMs) > 0 ? Number(options.stopTimeoutMs) : stopTimeoutMs();
-  const startedAt = Date.now();
-  if (tunnelState.sessionTunnel) {
+  const sec = readSecretsForWrite();
+  const official = sec.server_mode === "official" && !!sec.server_token;
+  const needsClaim = official && (!(Number(sec.frp_remote_port) > 0) || readState().lease_lost === 1);
+  if (!needsClaim && tunnelState.sessionTunnel) {
     const fwd2 = await portOpen(gatePort());
     if (fwd2) {
       const ready = tunnelReady();
       if (ready.ok) return { ok: true, alreadyRunning: true, forwarder: true, tunnel: ready.tunnel };
     }
   }
-  if (frpcWaitingRelease()) {
+  if (!needsClaim && frpcWaitingRelease()) {
     return {
       ok: false,
       started: true,
@@ -6127,14 +6165,15 @@ async function buildTunnel(options = {}) {
       error: "\u96A7\u9053\u6B63\u5728\u91CD\u5EFA:\u65E7\u8FDE\u63A5\u6B63\u5728\u91CA\u653E(\u7EA6 30 \u79D2),\u8BF7\u7A0D\u5019;\u4E0D\u8981\u91CD\u590D\u91CD\u542F"
     };
   }
-  const sec = readSecrets();
-  if (sec.server_mode === "official" && sec.server_token) {
-    const reused = await tryReuseLease();
+  if (official) {
+    const reused = needsClaim ? null : await tryReuseLease();
     if (reused) return reused;
+    checkClaimAccount(sec);
     const stopRes = await runBrowserctlAsync(["stop"], 12e3);
     if (stopRes.timedOut || stopRes.error || stopRes.started === false) {
       throw new Error("\u505C\u6B62\u65E7\u96A7\u9053\u5931\u8D25,\u5DF2\u53D6\u6D88\u672C\u6B21\u7AEF\u53E3\u7533\u8BF7\u4E0E\u542F\u52A8:" + String(stopRes.error || "\u8D85\u65F6"));
     }
+    checkClaimAccount(sec);
     const claimRes = await fetch(OFFICIAL_API_BASE + "/api/claim-port", {
       method: "POST",
       headers: { authorization: "Bearer " + sec.server_token },
@@ -6144,18 +6183,20 @@ async function buildTunnel(options = {}) {
     if (!claimRes.ok || !j.ok || !(Number(j.remotePort) > 0)) {
       throw new Error("\u65E0\u6CD5\u83B7\u53D6\u7AEF\u53E3:" + (j.error || "HTTP " + claimRes.status));
     }
-    const sec2 = readSecrets();
+    const sec2 = checkClaimAccount(sec, j.uid);
     sec2.frp_remote_port = Number(j.remotePort);
     if (j.linkSecret) sec2.server_link_secret = j.linkSecret;
     writeSecrets(sec2);
-    try {
-      writeStateFields({
-        remote_port: Number(j.remotePort),
-        ...j.linkSecret ? { link_secret: j.linkSecret } : {}
-      });
-    } catch (e) {
-    }
+    writeStateFields({
+      remote_port: Number(j.remotePort),
+      lease_lost: 0,
+      tunnel_ok: false,
+      tunnel_error: "\u6B63\u5728\u542F\u52A8\u96A7\u9053\uFF0C\u7B49\u5F85\u7AEF\u53E3\u6CE8\u518C",
+      tunnel_ts: Date.now() / 1e3,
+      ...j.linkSecret ? { link_secret: j.linkSecret } : {}
+    });
   }
+  const startedAt = Date.now();
   const result = runBrowserctl(["start"]);
   const hasLeftovers = (() => {
     try {
@@ -6209,7 +6250,12 @@ import { closeSync as closeSync4, existsSync as existsSync5, openSync as openSyn
 import os2 from "node:os";
 import path6 from "node:path";
 function applyOfficialSession(j) {
+  if (!j.uid || !(j.access_token || j.token)) throw new Error("\u8D26\u53F7\u4FE1\u606F\u4E0D\u5B8C\u6574\uFF0C\u8BF7\u91CD\u65B0\u767B\u5F55\u3002");
   const sec = readSecretsForWrite();
+  if (sec.server_mode === "selfhost") {
+    if (sec.frp_token_official) sec.frp_token = sec.frp_token_official;
+    else delete sec.frp_token;
+  }
   sec.server_mode = "official";
   sec.server_uid = j.uid;
   sec.server_email = j.email || "";
@@ -6217,8 +6263,10 @@ function applyOfficialSession(j) {
   sec.server_link_secret = j.linkSecret || "";
   sec.server_panel_url = j.panelUrl || "";
   if (Number(j.remotePort) > 0) sec.frp_remote_port = Number(j.remotePort);
+  else delete sec.frp_remote_port;
   if (j.frpToken) sec.frp_token = j.frpToken;
   delete sec.ssh_host;
+  delete sec.frp_server_host;
   delete sec.frp_server_port;
   writeSecrets(sec);
   try {
@@ -6723,6 +6771,7 @@ var ensure = async (req, res, url) => {
     });
     return;
   }
+  tunnelState.lastEnsureError = "";
   const inFlight = (async () => {
     try {
       const r = await buildTunnel();
@@ -6747,7 +6796,7 @@ var status = async (req, res, url) => {
   sendJson(res, 200, {
     forwarder: fwd,
     link: secretLink(),
-    startError: fwd ? "" : tunnelState.lastEnsureError,
+    startError: fwd && ready.ok ? "" : tunnelState.lastEnsureError,
     dsh: { pinned: !!dsh.pinned, port: dsh.port, origin: dsh.origin },
     // 重启门(kb/34.7):host 半自报内存版本,client 侧比对判错配
     // 2026-12-20:pid/startedAt 用于识破假重启;features 让新
@@ -6763,7 +6812,7 @@ var status = async (req, res, url) => {
     tunnel: {
       ok: ready.ok,
       error: ready.ok ? "" : String(ready.error || ""),
-      port: Number(readState().remote_port) || 0,
+      port: ready.tunnel.port,
       // pending = 闸机正在自愈(启动中/重拉中):前端据此自动重试
       // 二维码,用户不必再点一次「开始控制」(2026-11-07 用户反馈)
       pending: !ready.ok && !!ready.tunnel.pending
@@ -6957,6 +7006,10 @@ var repairTunnel = async (req, res, url) => {
       tunnel: tunnelReady().tunnel
     });
     return;
+  }
+  const sec = readSecrets();
+  if (sec.server_mode === "official" && sec.server_token && (!(Number(sec.frp_remote_port) > 0) || readState().lease_lost === 1)) {
+    return ensure(req, res, url);
   }
   let settle = null;
   const gate = new Promise((resolve) => {
@@ -7633,29 +7686,9 @@ var serverLogin = async (req, res, url) => {
       sendJson(res, r.ok ? 401 : r.status, { ok: false, error: j && j.error || "\u767B\u5F55\u5931\u8D25,\u8BF7\u68C0\u67E5\u90AE\u7BB1\u548C\u5BC6\u7801" });
       return;
     }
-    const sec = readSecretsForWrite();
-    sec.server_mode = "official";
-    sec.server_token = j.token;
-    sec.server_uid = j.uid || j.user && j.user.uid || sec.server_uid;
-    sec.server_email = j.email || email;
-    if (j.linkSecret) sec.server_link_secret = j.linkSecret;
-    if (j.frpToken) sec.frp_token = j.frpToken;
-    sec.server_panel_url = j.panelUrl || "";
-    if (Number(j.remotePort) > 0) sec.frp_remote_port = Number(j.remotePort);
-    else delete sec.frp_remote_port;
-    if (j.linkSecret || Number(j.remotePort) > 0) {
-      try {
-        writeStateFields({
-          ...j.linkSecret ? { link_secret: j.linkSecret } : {},
-          ...Number(j.remotePort) > 0 ? { remote_port: Number(j.remotePort) } : {}
-        });
-      } catch (e) {
-      }
-    }
-    delete sec.ssh_host;
-    delete sec.frp_server_port;
-    writeSecrets(sec);
-    sendJson(res, 200, { ok: true, email: sec.server_email, uid: sec.server_uid });
+    const uid = j.uid || j.user?.uid;
+    applyOfficialSession({ ...j, uid, email: j.email || email });
+    sendJson(res, 200, { ok: true, email: j.email || email, uid });
   } catch (e) {
     sendJson(res, 502, { ok: false, error: "\u767B\u5F55\u8BF7\u6C42\u5931\u8D25:" + String(e && e.message || e) });
   }
@@ -7673,8 +7706,12 @@ var serverMe = async (req, res, url) => {
       signal: AbortSignal.timeout(8e3)
     });
     const j = await r.json().catch(() => ({}));
-    if (!r.ok || !j.ok) {
+    if (r.status === 401) {
       sendJson(res, 200, { ok: true, loggedIn: false, stale: true });
+      return;
+    }
+    if (!r.ok || !j?.ok) {
+      sendJson(res, 502, { ok: false, error: "\u6682\u65F6\u65E0\u6CD5\u786E\u8BA4\u8D26\u53F7\u72B6\u6001\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002" });
       return;
     }
     sendJson(res, 200, { ok: true, loggedIn: true, email: j.email, uid: j.uid, remotePort: j.remotePort, panelUrl: j.panelUrl, status: j.status });
@@ -8336,6 +8373,20 @@ var sysinfo = async (req, res, url) => {
   }
   return;
 };
+function serverHost(raw) {
+  const host = String(raw || "").trim().replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+  if (!host || /[\s/@?#\\%"']/.test(host) || host.includes(":") && !/^\[[\da-f:]+\]$/i.test(host)) return "";
+  try {
+    return new URL("https://" + host).hostname;
+  } catch {
+    return "";
+  }
+}
+function configPort(raw, fallback) {
+  const text = String(raw || "").trim();
+  if (!text) return fallback;
+  return /^\d+$/.test(text) && Number(text) >= 1 && Number(text) <= 65535 ? Number(text) : NaN;
+}
 var config = async (req, res, url) => {
   if (req.method === "POST" || req.method === "PUT") {
     if (!isLocalCall(req)) {
@@ -8344,41 +8395,64 @@ var config = async (req, res, url) => {
     }
     const mode = (url.searchParams.get("mode") || "official").trim();
     try {
-      const sec2 = readSecretsForWrite();
-      if (sec2.frp_token && !sec2.frp_token_official) {
-        sec2.frp_token_official = sec2.frp_token;
+      if (!["official", "selfhost"].includes(mode)) {
+        sendJson(res, 400, { ok: false, error: "\u8BF7\u9009\u62E9\u5B98\u65B9\u6216\u81EA\u5EFA\u670D\u52A1\u5668\u3002" });
+        return;
       }
+      let body = {};
       if (mode === "selfhost") {
-        const host = (url.searchParams.get("host") || "").trim().replace(/^https?:\/\//, "").replace(/\/+$/, "");
-        const port = parseInt(url.searchParams.get("port") || "17000", 10);
-        const remotePort = parseInt(url.searchParams.get("remotePort") || "", 10);
-        let tokenBody = {};
         try {
-          tokenBody = JSON.parse((await readRawBody(req)).toString("utf-8") || "{}");
+          body = JSON.parse((await readRawBody(req)).toString("utf-8") || "{}");
         } catch {
-          tokenBody = {};
+          sendJson(res, 400, { ok: false, error: "\u65E0\u6CD5\u8BFB\u53D6\u7EBF\u8DEF\u914D\u7F6E\uFF0C\u8BF7\u91CD\u8BD5\u3002" });
+          return;
         }
-        const token = String(tokenBody.frp_token || url.searchParams.get("token") || "").trim();
+      }
+      const sec2 = readSecretsForWrite();
+      const previous = { ...sec2 };
+      if (mode === "selfhost") {
+        const host = serverHost(url.searchParams.get("host"));
+        const port = configPort(url.searchParams.get("port"), 17e3);
+        const remotePort = configPort(url.searchParams.get("remotePort"), 0);
         if (!host) {
-          sendJson(res, 400, { ok: false, error: "\u7F3A\u5C11 host \u53C2\u6570" });
+          sendJson(res, 400, { ok: false, error: "\u670D\u52A1\u5668\u5730\u5740\u53EA\u586B\u57DF\u540D\u6216 IP\uFF0C\u7AEF\u53E3\u8BF7\u5355\u72EC\u586B\u5199\u3002" });
           return;
         }
-        if (!token && sec2.frp_token_official && sec2.frp_token === sec2.frp_token_official) {
-          sendJson(res, 400, { ok: false, error: "\u8BF7\u586B\u5199\u81EA\u5EFA frps token:\u5F53\u524D\u4FDD\u5B58\u7684\u662F\u5B98\u65B9\u670D\u52A1\u5668\u5206\u914D\u7684 token,\u7559\u7A7A\u4F1A\u5BFC\u81F4\u81EA\u5EFA\u96A7\u9053\u8BA4\u8BC1\u5931\u8D25" });
+        if (!Number.isFinite(port) || !Number.isFinite(remotePort) || port === remotePort) {
+          sendJson(res, 400, { ok: false, error: "\u7AEF\u53E3\u5E94\u4E3A 1 \u5230 65535 \u7684\u6574\u6570\uFF0C\u8FDC\u7A0B\u7AEF\u53E3\u4E0D\u80FD\u4E0E frps \u7AEF\u53E3\u76F8\u540C\u3002" });
           return;
         }
+        const token = String(body?.frp_token || url.searchParams.get("token") || "").trim();
+        const sameHost = sec2.server_mode === "selfhost" && host === serverHost(sec2.ssh_host);
+        if (!token && !(sameHost && sec2.frp_token && sec2.frp_token !== sec2.frp_token_official)) {
+          sendJson(res, 400, { ok: false, error: "\u9996\u6B21\u914D\u7F6E\u6216\u66F4\u6362\u81EA\u5EFA\u670D\u52A1\u5668\u65F6\uFF0C\u8BF7\u586B\u5199\u8BE5\u670D\u52A1\u5668\u7684 FRP token\u3002" });
+          return;
+        }
+        if (sec2.server_mode === "official" && sec2.frp_token) sec2.frp_token_official = sec2.frp_token;
+        if (!sameHost) delete sec2.frp_server_host;
         sec2.server_mode = "selfhost";
         sec2.ssh_host = host;
-        sec2.frp_server_port = Number.isFinite(port) && port > 0 ? port : 17e3;
-        sec2.frp_remote_port = Number.isFinite(remotePort) && remotePort > 0 ? remotePort : void 0;
-        if (!sec2.frp_remote_port) delete sec2.frp_remote_port;
+        sec2.frp_server_port = port;
+        if (remotePort) sec2.frp_remote_port = remotePort;
+        else delete sec2.frp_remote_port;
         if (token) sec2.frp_token = token;
       } else {
+        if (sec2.server_mode === "selfhost") {
+          if (sec2.frp_token_official) sec2.frp_token = sec2.frp_token_official;
+          else delete sec2.frp_token;
+          delete sec2.frp_remote_port;
+        }
         sec2.server_mode = "official";
-        if (sec2.frp_token_official) sec2.frp_token = sec2.frp_token_official;
         if (!sec2.server_uid) delete sec2.frp_remote_port;
         delete sec2.ssh_host;
+        delete sec2.frp_server_host;
         delete sec2.frp_server_port;
+      }
+      const st = readState();
+      const changed = ["server_mode", "ssh_host", "frp_server_host", "frp_server_port", "frp_remote_port", "frp_token"].some((key) => previous[key] !== sec2[key]);
+      if (changed && (tunnelState.ensureRunning || tunnelState.repairRunning || tunnelState.stopRunning || pidAlive(st.frpc_pid) || pidAlive(st.watchdog_pid) || pidAlive(st.fwd_pid))) {
+        sendJson(res, 409, { ok: false, error: "\u5F53\u524D\u7EBF\u8DEF\u4ECD\u5728\u4F7F\u7528\uFF0C\u8BF7\u5148\u505C\u6B62\u63A7\u5236\uFF0C\u518D\u4FEE\u6539\u7EBF\u8DEF\u3002" });
+        return;
       }
       writeSecrets(sec2);
       sendJson(res, 200, {
@@ -8957,6 +9031,8 @@ var ticketExportDiag = async (req, res, url) => {
   try {
     const fwdPort = Number(st.fwd_port) || 3080;
     const remotePort = Number(st.remote_port) || 0;
+    const binding = dshBindingInfo();
+    const dshPort = binding.port;
     const probeTcp = (host, port, timeoutMs) => new Promise((resolve) => {
       let done = false;
       const t0 = Date.now();
@@ -8993,6 +9069,7 @@ var ticketExportDiag = async (req, res, url) => {
     parts.push("---- \u8FDE\u901A\u6027\u63A2\u6D4B ----");
     const probes = [
       probeTcp("127.0.0.1", fwdPort, 1500).then((r) => "\u672C\u673A\u95F8\u673A\u7AEF\u53E3 " + fwdPort + ": " + r),
+      binding.pinned && Number.isInteger(dshPort) && dshPort > 0 && dshPort <= 65535 ? probeTcp("127.0.0.1", dshPort, 2e3).then((r) => "\u5BBF\u4E3B\u4E0A\u62A5\u7684 DSH \u7AEF\u53E3 " + dshPort + "\uFF08TCP \u76F4\u8FDE\uFF09: " + r) : Promise.resolve("\u5BBF\u4E3B\u672A\u4E0A\u62A5 DSH \u7AEF\u53E3\uFF0C\u672A\u505A TCP \u76F4\u8FDE\u6D4B\u8BD5"),
       remotePort > 0 ? probeHttp("https://remote.ymzcc.com/p/" + remotePort + "/", 6e3).then((r) => "\u516C\u7F51\u5165\u53E3 /p/" + remotePort + "/: " + r) : Promise.resolve("\u516C\u7F51\u5165\u53E3: \u672A\u5206\u914D\u516C\u7F51\u7AEF\u53E3"),
       probeHttp(OFFICIAL_API_BASE + "/api/health", 6e3).then((r) => "\u5B98\u65B9\u670D\u52A1\u5668 /api/health: " + r)
     ];
@@ -9318,7 +9395,6 @@ var ROUTES8 = {
 
 // src/host/selfheal.js
 var SELF_HEAL_INTERVAL_MS = 60 * 1e3;
-var SELF_HEAL_COOLDOWN_MS = 10 * 60 * 1e3;
 var BOOT_ENSURE_DELAY_MS = 20 * 1e3;
 function officialReady() {
   let sec = null;
@@ -9330,37 +9406,38 @@ function officialReady() {
   if (!sec || sec.server_mode !== "official" || !sec.server_token) return null;
   return sec;
 }
-async function runEnsure(reason) {
-  if (tunnelState.ensureRunning) return;
+function busy() {
+  return !!(tunnelState.ensureRunning || tunnelState.stopRunning || tunnelState.repairRunning);
+}
+async function runEnsure() {
+  if (busy()) return;
   let settle;
   const gate = new Promise((r) => {
     settle = r;
   });
   tunnelState.ensureRunning = gate;
   try {
-    await buildTunnel();
-  } catch {
+    const result = await buildTunnel();
+    tunnelState.lastEnsureError = result?.ok === false ? String(result.error || "") : "";
+  } catch (error) {
+    tunnelState.lastEnsureError = String(error?.message || error);
   } finally {
     if (tunnelState.ensureRunning === gate) tunnelState.ensureRunning = null;
     settle();
   }
 }
 async function selfHealTick() {
-  if (!officialReady()) return;
+  if (busy() || !officialReady()) return;
   const st = readState();
   if (st.lease_lost !== 1) return;
   if (String(st.tunnel_mode || "active") !== "active") return;
   if (!await portOpen(gatePort())) return;
+  const current = readState();
+  if (busy() || !officialReady() || current.lease_lost !== 1 || (current.tunnel_mode || "active") !== "active") return;
   const now = Date.now();
   if (now - (tunnelState.lastSelfHealAt || 0) < SELF_HEAL_COOLDOWN_MS) return;
   tunnelState.lastSelfHealAt = now;
-  await runEnsure("lease_lost");
-  try {
-    if (tunnelReady().ok && readState().lease_lost === 1) {
-      writeStateFields({ lease_lost: 0 });
-    }
-  } catch {
-  }
+  await runEnsure();
 }
 async function bootEnsureTick() {
   if (!officialReady()) return;
@@ -9369,7 +9446,8 @@ async function bootEnsureTick() {
   if (st.tunnel_ok !== true) return;
   if (await portOpen(gatePort())) return;
   if (Array.isArray(st.elevated_leftovers) && st.elevated_leftovers.length) return;
-  await runEnsure("boot");
+  if (readState().tunnel_ok !== true || !officialReady()) return;
+  await runEnsure();
 }
 var selfHealTimer = null;
 var bootTimer = null;

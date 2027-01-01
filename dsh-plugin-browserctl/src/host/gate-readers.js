@@ -24,8 +24,13 @@ import { decodeLogBuffer } from './tunnel.js'
 // 闸机每次请求都现读 state,热切换立即生效;frp_remote_port 由 client 触发
 // stop+start 重建隧道后生效。绝不把 token 明文返回给前端。
 function applyOfficialSession(j) {
+  if (!j.uid || !(j.access_token || j.token)) throw new Error('账号信息不完整，请重新登录。')
   // 写路径必须用严格读:secrets 损坏/不可读时不能拿空对象重建账号文件。
   const sec = readSecretsForWrite()
+  if (sec.server_mode === 'selfhost') {
+    if (sec.frp_token_official) sec.frp_token = sec.frp_token_official
+    else delete sec.frp_token
+  }
   sec.server_mode = 'official'
   sec.server_uid = j.uid
   sec.server_email = j.email || ''
@@ -33,11 +38,13 @@ function applyOfficialSession(j) {
   sec.server_link_secret = j.linkSecret || ''
   sec.server_panel_url = j.panelUrl || ''
   if (Number(j.remotePort) > 0) sec.frp_remote_port = Number(j.remotePort)
+  else delete sec.frp_remote_port
   // 官方 frps token 由服务器下发(不进插件源码);服务器没配则保留现值
   if (j.frpToken) sec.frp_token = j.frpToken
   // P7(2026-12-10 测试报告):对齐 config 切回官方模式——清掉自建覆盖字段,
   // 避免残留 ssh_host/frp_server_port 影响后续面板链接与自建隧道判定。
   delete sec.ssh_host
+  delete sec.frp_server_host
   delete sec.frp_server_port
   writeSecrets(sec)
   try {

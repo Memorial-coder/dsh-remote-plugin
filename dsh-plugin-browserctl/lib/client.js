@@ -2126,7 +2126,7 @@ var NS = "browserctl";
 var IS_TEST = /-test$/.test(NS);
 var PANEL_EVT = "bc:panel:" + NS;
 var STYLE_ID = NS + "/styles";
-var VERSION = true ? "1.1.45" : "dev";
+var VERSION = true ? "1.1.47" : "dev";
 var ABOUT_LINKS = {
   website: "https://remote.ymzcc.com/dsh-remote/",
   github: "https://github.com/Memorial-coder/dsh-remote-plugin",
@@ -4885,7 +4885,7 @@ function watchGrant(grant, onStatus) {
     return remaining > 0;
   }).stop;
 }
-function useQr(open, reloadToken, uses, t) {
+function useQr(open, reloadToken, uses, t, port) {
   const [data, setData] = (0, import_react2.useState)(null);
   const [error, setError] = (0, import_react2.useState)(null);
   const [expiresAt, setExpiresAt] = (0, import_react2.useState)(0);
@@ -4895,6 +4895,11 @@ function useQr(open, reloadToken, uses, t) {
   const usesRef = (0, import_react2.useRef)(uses);
   usesRef.current = uses || 1;
   (0, import_react2.useEffect)(() => {
+    setData(null);
+    setStatus(null);
+    setExpiresAt(0);
+    setError(null);
+    setRetrying(false);
     if (!open) return;
     let alive = true;
     let timer = null;
@@ -4902,8 +4907,6 @@ function useQr(open, reloadToken, uses, t) {
     const req = new AbortController();
     let tries = 0;
     const MAX_TRIES = 30;
-    setError(null);
-    setRetrying(false);
     async function load() {
       try {
         const r = await fetch(API_P + "/browserctl/api/pair?uses=" + usesRef.current, { method: "POST", cache: "no-store", signal: req.signal });
@@ -4912,15 +4915,15 @@ function useQr(open, reloadToken, uses, t) {
         try {
           j = JSON.parse(tx);
         } catch {
-          return { ok: false, retryable: false, error: t("pairRouteGone").replace("{code}", r.status) };
+          return { ok: false, retryable: false, error: r.status === 404 ? t("pairRouteGone").replace("{code}", r.status) : t("pairFetchFailed") };
         }
         if (!alive) return { ok: false, retryable: false };
-        if (j.error) {
-          return { ok: false, retryable: !!(j.tunnel && j.tunnel.ok === false && j.tunnel.pending !== false), error: j.error };
+        if (!r.ok || j?.error || !j?.url || !j?.svg) {
+          return { ok: false, retryable: !!(j?.tunnel && j.tunnel.ok === false && j.tunnel.pending !== false), error: j?.error || t("pairLongIncomplete") };
         }
         setError(null);
-        setData(j);
-        setStatus({ uses: j.uses || 1, remaining: j.remaining || 1 });
+        setData({ ...j, port, reloadToken, selectedUses: uses });
+        setStatus({ uses: j.uses || 1, remaining: j.remaining ?? 1 });
         setExpiresAt(Date.now() + (j.ttl || 60) * 1e3);
         if (j.grant) stopWatching = watchGrant(j.grant, (remaining, total) => {
           const n = total || j.uses || 1;
@@ -4930,27 +4933,7 @@ function useQr(open, reloadToken, uses, t) {
         return { ok: true };
       } catch (e1) {
         if (!alive) return { ok: false, retryable: false };
-        try {
-          const r2 = await fetch(API_P + "/browserctl/api/qr", { cache: "no-store", signal: req.signal });
-          const tx2 = await r2.text();
-          let j2;
-          try {
-            j2 = JSON.parse(tx2);
-          } catch {
-            return { ok: false, retryable: false, error: t("pairRouteGone").replace("{code}", r2.status) };
-          }
-          if (!alive) return { ok: false, retryable: false };
-          if (j2.error) {
-            return { ok: false, retryable: !!(j2.tunnel && j2.tunnel.ok === false && j2.tunnel.pending !== false), error: j2.error };
-          }
-          setError(null);
-          setData(j2);
-          setExpiresAt(0);
-          return { ok: true };
-        } catch (e2) {
-          if (!alive) return { ok: false, retryable: false };
-          return { ok: false, retryable: false, error: String(e2 && e2.message || e2) };
-        }
+        return { ok: false, retryable: false, error: t("pairFetchFailed") };
       }
     }
     async function loop() {
@@ -4981,8 +4964,9 @@ function useQr(open, reloadToken, uses, t) {
       stopWatching?.();
       clearTimeout(timer);
     };
-  }, [open, reloadToken, refreshTick, uses]);
-  return { data, error, expiresAt, status, retrying, refresh: () => setRefreshTick((x) => x + 1) };
+  }, [open, reloadToken, refreshTick, uses, port]);
+  const current = open && data?.port === port && data?.reloadToken === reloadToken && data?.selectedUses === uses ? data : null;
+  return { data: current, error, expiresAt, status, retrying, refresh: () => setRefreshTick((x) => x + 1) };
 }
 function useCountdown(expiresAt) {
   const [left, setLeft] = (0, import_react2.useState)(0);
@@ -4991,7 +4975,7 @@ function useCountdown(expiresAt) {
       setLeft(0);
       return;
     }
-    const tick = () => setLeft(Math.max(0, Math.round((expiresAt - Date.now()) / 1e3)));
+    const tick = () => setLeft(Math.max(0, Math.ceil((expiresAt - Date.now()) / 1e3)));
     tick();
     const id = setInterval(tick, 1e3);
     return () => clearInterval(id);
@@ -5000,17 +4984,30 @@ function useCountdown(expiresAt) {
 }
 function useCtlStatus(open, reloadToken) {
   const [ctl, setCtl] = (0, import_react2.useState)(null);
+  const pendingSince = (0, import_react2.useRef)(0);
   (0, import_react2.useEffect)(() => {
-    if (!open) return;
-    return startPoll(5e3, async (signal) => {
+    if (!open) {
+      setCtl(null);
+      pendingSince.current = 0;
+      return;
+    }
+    let active = true;
+    const poll = startPoll(5e3, async (signal) => {
       try {
         const r = await fetch(API_P + "/browserctl/api/status", { cache: "no-store", signal });
         const j = await r.json().catch(() => ({}));
+        if (!r.ok || typeof j?.forwarder !== "boolean" || j.forwarder && typeof j.tunnel?.ok !== "boolean") {
+          throw new Error("status unavailable");
+        }
         if (!signal.aborted) {
+          const waiting = j.forwarder && !j.tunnel.ok && j.tunnel.pending;
+          if (!waiting) pendingSince.current = 0;
+          else if (!pendingSince.current) pendingSince.current = Date.now();
           const next = {
             forwarder: !!j.forwarder,
-            tunnelOk: !(j.tunnel && j.tunnel.ok === false),
-            tunnelPending: !!(j.tunnel && j.tunnel.pending),
+            port: Number(j.tunnel?.port) || 0,
+            tunnelOk: j.tunnel?.ok === true,
+            tunnelPending: !!waiting && Date.now() - pendingSince.current < 15e4,
             tunnelError: j.tunnel && j.tunnel.error || "",
             // 重启门(kb/34.7):host 半自 1.1.21 起上报自己的内存版本
             hostVersion: String(j.host && j.host.version || ""),
@@ -5020,11 +5017,23 @@ function useCtlStatus(open, reloadToken) {
             hostFeatures: j.host && j.host.features || null,
             hotReload: j.host && j.host.hotReload || null
           };
-          setCtl((prev) => prev && prev.forwarder === next.forwarder && prev.tunnelOk === next.tunnelOk && prev.tunnelPending === next.tunnelPending && prev.tunnelError === next.tunnelError && prev.hostVersion === next.hostVersion && prev.hostPid === next.hostPid && prev.hostStartedAt === next.hostStartedAt && JSON.stringify(prev.hostFeatures) === JSON.stringify(next.hostFeatures) && JSON.stringify(prev.hotReload) === JSON.stringify(next.hotReload) ? prev : next);
+          setCtl((prev) => prev && prev.forwarder === next.forwarder && prev.tunnelOk === next.tunnelOk && prev.tunnelPending === next.tunnelPending && prev.tunnelError === next.tunnelError && prev.port === next.port && prev.hostVersion === next.hostVersion && prev.hostPid === next.hostPid && prev.hostStartedAt === next.hostStartedAt && JSON.stringify(prev.hostFeatures) === JSON.stringify(next.hostFeatures) && JSON.stringify(prev.hotReload) === JSON.stringify(next.hotReload) ? prev : next);
         }
       } catch {
+        if (active) setCtl((prev) => prev?.unavailable ? prev : {
+          unavailable: true,
+          hostVersion: prev?.hostVersion,
+          hostPid: prev?.hostPid,
+          hostStartedAt: prev?.hostStartedAt,
+          hostFeatures: prev?.hostFeatures,
+          hotReload: prev?.hotReload
+        });
       }
-    }).stop;
+    });
+    return () => {
+      active = false;
+      poll.stop();
+    };
   }, [open, reloadToken]);
   return ctl;
 }
@@ -6023,14 +6032,17 @@ function PairLongSegment({ t, reloadToken }) {
   const [data, setData] = (0, import_react6.useState)(null);
   const [loading, setLoading] = (0, import_react6.useState)(false);
   const [copied, setCopied] = useToast(1600);
-  const loadingRef = (0, import_react6.useRef)(false);
+  const loadingRef = (0, import_react6.useRef)(null);
   async function load() {
     if (loadingRef.current) return;
-    loadingRef.current = true;
+    const req = new AbortController();
+    loadingRef.current = req;
+    setData(null);
     setLoading(true);
     try {
-      const r = await fetch(API_P + "/browserctl/api/pair-long", { cache: "no-store" });
+      const r = await fetch(API_P + "/browserctl/api/pair-long", { cache: "no-store", signal: req.signal });
       const j = await r.json().catch(() => ({}));
+      if (req.signal.aborted) return;
       if (!r.ok) {
         setData({ error: j && j.error || "HTTP " + r.status });
         return;
@@ -6041,10 +6053,12 @@ function PairLongSegment({ t, reloadToken }) {
       }
       setData(j);
     } catch (e) {
-      setData({ error: String(e && e.message || e) });
+      if (!req.signal.aborted) setData({ error: t("pairFetchFailed") });
     } finally {
-      loadingRef.current = false;
-      setLoading(false);
+      if (loadingRef.current === req) {
+        loadingRef.current = null;
+        setLoading(false);
+      }
     }
   }
   (0, import_react6.useEffect)(() => {
@@ -6055,6 +6069,10 @@ function PairLongSegment({ t, reloadToken }) {
   }, [data, loading]);
   (0, import_react6.useEffect)(() => {
     load();
+    return () => {
+      loadingRef.current?.abort();
+      loadingRef.current = null;
+    };
   }, [reloadToken]);
   const ok = !!(data && data.url && !data.error);
   return /* @__PURE__ */ (0, import_jsx_runtime6.jsxs)(import_jsx_runtime6.Fragment, { children: [
@@ -7763,6 +7781,7 @@ function ConfigPanel({ t, onClose, onSaved }) {
         setRemotePort(j.remotePort ? String(j.remotePort) : "");
       }
     }).catch(() => {
+      if (alive) setErr(t("configLoadFailed"));
     });
     return () => {
       alive = false;
@@ -7780,8 +7799,15 @@ function ConfigPanel({ t, onClose, onSaved }) {
       }
       params.set("mode", "selfhost");
       params.set("host", h);
-      params.set("port", String(parseInt(port, 10) || 17e3));
-      if (remotePort.trim()) params.set("remotePort", String(parseInt(remotePort, 10) || ""));
+      const p = port.trim() || "17000";
+      const rp = remotePort.trim();
+      const valid = (s) => /^\d+$/.test(s) && Number(s) >= 1 && Number(s) <= 65535;
+      if (!valid(p) || rp && (!valid(rp) || Number(p) === Number(rp))) {
+        setErr(t("configInvalidPort"));
+        return;
+      }
+      params.set("port", p);
+      if (rp) params.set("remotePort", rp);
     } else {
       params.set("mode", "official");
     }
@@ -7849,7 +7875,7 @@ function ConfigPanel({ t, onClose, onSaved }) {
             type: "password",
             value: token,
             onChange: (e) => setToken(e.target.value),
-            placeholder: cfg && cfg.hasToken ? t("configTokenKeep") : t("configTokenPh"),
+            placeholder: cfg?.hasToken && cfg.host === host.trim() ? t("configTokenKeep") : t("configTokenPh"),
             autoComplete: "new-password",
             spellCheck: false
           }
@@ -7860,7 +7886,7 @@ function ConfigPanel({ t, onClose, onSaved }) {
     err && /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("p", { className: "dshBrowserCtlCfgErr", children: err }),
     /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)("div", { className: "dshBrowserCtlCfgActions", children: [
       /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Button, { variant: "secondary", size: "sm", className: "dshBrowserCtlCfgSave", disabled: saving === "loading", onClick: onClose, children: t("cancel") }),
-      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Button, { variant: "primary", size: "sm", className: "dshBrowserCtlCfgSave", disabled: saving === "loading", onClick: save, children: saving === "loading" ? t("saving") : saving === "done" ? /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(import_jsx_runtime17.Fragment, { children: [
+      /* @__PURE__ */ (0, import_jsx_runtime17.jsx)(Button, { variant: "primary", size: "sm", className: "dshBrowserCtlCfgSave", disabled: !cfg || saving === "loading", onClick: save, children: saving === "loading" ? t("saving") : saving === "done" ? /* @__PURE__ */ (0, import_jsx_runtime17.jsxs)(import_jsx_runtime17.Fragment, { children: [
         /* @__PURE__ */ (0, import_jsx_runtime17.jsx)("span", { "aria-hidden": "true", children: Svg.check }),
         t("saved")
       ] }) : t("save") })
@@ -8832,7 +8858,6 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   const [copied, setCopied] = (0, import_react22.useState)(false);
   const [busy, setBusy] = (0, import_react22.useState)("");
   const busyRef = (0, import_react22.useRef)(false);
-  const startPendingRef = (0, import_react22.useRef)(false);
   const [tab, setTab] = (0, import_react22.useState)(initialTab || "connect");
   const [uses, setUses] = (0, import_react22.useState)(1);
   const [aboutOpen, setAboutOpen] = (0, import_react22.useState)(false);
@@ -8877,8 +8902,17 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   };
   const panel = (0, import_react22.useRef)(null);
   const bellRef = (0, import_react22.useRef)(null);
-  const healTriedRef = (0, import_react22.useRef)(0);
-  const { data, error, expiresAt, status, retrying } = useQr(open, reloadToken, uses, t);
+  const ctl = useCtlStatus(open, reloadToken);
+  const [accountState, setAccountState] = (0, import_react22.useState)("loading");
+  const needsAccount = cfgMode === "official" && !acctMe;
+  const ctlFwd = !!ctl?.forwarder;
+  const ctlReady = ctlFwd && ctl.tunnelOk;
+  const ctlBuilding = ctlFwd && !ctl.tunnelOk;
+  const ctlDown = ctl?.forwarder === false;
+  const changing = ["start", "rebuild", "stop", "elevate"].includes(busy);
+  const qrLive = ctlReady && !changing && !needsAccount && !hostVersionMismatch(VERSION, ctl.hostVersion);
+  const requestTemp = open && tab === "connect" && pairSeg === "temp" && qrLive && !guideVisible;
+  const { data, error, expiresAt, status, retrying } = useQr(requestTemp, reloadToken, uses, t, ctl?.port);
   const left = useCountdown(expiresAt);
   const run = async (label, fn) => {
     if (busyRef.current) return false;
@@ -8895,17 +8929,26 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
     await new Promise((r) => setTimeout(r, 60));
     setReloadToken((x) => x + 1);
   });
-  const loadAcctMe = async () => {
-    try {
-      const r = await fetch(API_P + "/browserctl/api/server/me", { cache: "no-store" });
-      const j = await r.json().catch(() => ({}));
-      setAcctMe(j && j.loggedIn ? j : null);
-    } catch {
-      setAcctMe(null);
-    }
-  };
   (0, import_react22.useEffect)(() => {
-    if (open) loadAcctMe();
+    if (!open) {
+      setAcctMe(null);
+      setAccountState("loading");
+      return;
+    }
+    const req = new AbortController();
+    fetch(API_P + "/browserctl/api/server/me", { cache: "no-store", signal: req.signal }).then(async (r) => {
+      const j = await r.json();
+      if (req.signal.aborted) return;
+      if (!r.ok || typeof j?.loggedIn !== "boolean") throw new Error("status unavailable");
+      setAcctMe(j.loggedIn ? j : null);
+      setAccountState("known");
+    }).catch(() => {
+      if (!req.signal.aborted) {
+        setAcctMe(null);
+        setAccountState("unavailable");
+      }
+    });
+    return () => req.abort();
   }, [open, reloadToken]);
   (0, import_react22.useEffect)(() => {
     if (!open) return;
@@ -8976,158 +9019,87 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
   }, [open]);
   (0, import_react22.useEffect)(() => {
     if (!open) return;
-    fetch(API_P + "/browserctl/api/config", { cache: "no-store" }).then((r) => r.json().then((j) => {
-      if (j && j.mode) setCfgMode(j.mode);
-      if (j && typeof j.canElevate === "boolean") setCanElevate(j.canElevate);
-      if (j && typeof j.canFixAv === "boolean") setCanFixAv(j.canFixAv);
+    const req = new AbortController();
+    fetch(API_P + "/browserctl/api/config", { cache: "no-store", signal: req.signal }).then((r) => r.json()).then((j) => {
+      if (req.signal.aborted) return;
+      if (j?.mode) setCfgMode(j.mode);
+      if (typeof j?.canElevate === "boolean") setCanElevate(j.canElevate);
+      if (typeof j?.canFixAv === "boolean") setCanFixAv(j.canFixAv);
     }).catch(() => {
-    })).catch(() => {
     });
-  }, [open]);
-  const startChain = async () => {
-    if (startPendingRef.current || busyRef.current) return false;
-    startPendingRef.current = true;
-    try {
-      try {
-        const c = await fetch(API_P + "/browserctl/api/config", { cache: "no-store" }).then((r) => r.json()).catch(() => ({}));
-        if (c && c.mode === "official") {
-          const m = await fetch(API_P + "/browserctl/api/server/me", { cache: "no-store" }).then((r) => r.json()).catch(() => ({}));
-          if (!(m && m.loggedIn)) {
-            setLoginPrompt(true);
-            return false;
-          }
-        }
-      } catch {
-      }
-      setStartErr("");
-      return run("start", async () => {
-        if (await repairTunnelOnce()) {
-          await new Promise((r) => setTimeout(r, 400));
-          setReloadToken((x) => x + 1);
-          return;
-        }
-        const lastErr = await fullRebuildTunnel();
-        setStartErr(lastErr);
-        setElevNeed(lastErr ? "start" : "");
-        await new Promise((r) => setTimeout(r, 600));
-        setReloadToken((x) => x + 1);
-      });
-    } finally {
-      startPendingRef.current = false;
-    }
-  };
+    return () => req.abort();
+  }, [open, reloadToken]);
+  const startChain = () => run("start", rebuildTunnel);
   const stopChain = () => run("stop", async () => {
-    let stopErr = "";
-    try {
-      const sr = await fetch(API_P + "/browserctl/api/stop", { cache: "no-store" });
-      const sj = await sr.json().catch(() => ({}));
-      if (!sr.ok || !sj || sj.ok === false) {
-        stopErr = String(sj && sj.error || "HTTP " + sr.status);
-      }
-    } catch (e) {
-      stopErr = String(e && e.message || e);
-    }
-    const deadline = Date.now() + 65e3;
-    let still = false;
-    for (; ; ) {
-      let fwd = true;
-      try {
-        const r = await fetch(API_P + "/browserctl/api/status", { cache: "no-store" });
-        const j = await r.json();
-        fwd = !!j.forwarder;
-      } catch {
-        fwd = false;
-      }
-      if (!fwd) break;
-      if (Date.now() >= deadline) {
-        still = true;
-        break;
-      }
-      await new Promise((r) => setTimeout(r, 300));
-    }
-    const lockLike = !!(stopErr && /(锁|启动|停止|lock|busy|正在)/i.test(stopErr));
-    setElevNeed(still && !lockLike ? "stop" : "");
-    if (stopErr) setStartErr(stopErr);
-    else if (still) setStartErr(t("elevateStopHint"));
-    await new Promise((r) => setTimeout(r, 200));
-    setReloadToken((x) => x + 1);
-  });
-  const repairTunnelOnce = async () => {
-    try {
-      const r = await fetch(API_P + "/browserctl/api/repair-tunnel", { cache: "no-store" });
-      if (r.status === 404) return false;
-      const j = await r.json().catch(() => ({}));
-      if (j && j.ok) return true;
-      setStartErr(j && j.error || "HTTP " + r.status);
-      return false;
-    } catch (e) {
-      setStartErr(String(e && e.message || e));
-      return false;
-    }
-  };
-  const fullRebuildTunnel = async () => {
-    try {
-      await fetch(API_P + "/browserctl/api/stop", { cache: "no-store" });
-    } catch {
-    }
-    const stopDl = Date.now() + 12e3;
-    for (; ; ) {
-      let fwd = true;
-      try {
-        const j = await fetch(API_P + "/browserctl/api/status", { cache: "no-store" }).then((r) => r.json());
-        fwd = !!j.forwarder;
-      } catch {
-        fwd = false;
-      }
-      if (!fwd || Date.now() >= stopDl) break;
-      await new Promise((r) => setTimeout(r, 300));
-    }
-    let lastErr = "";
-    try {
-      const r = await fetch(API_P + "/browserctl/api/ensure", { cache: "no-store" });
-      const j = await r.json().catch(() => ({}));
-      if (!(j && (j.ok || j.pending))) lastErr = j && j.error || "HTTP " + r.status;
-    } catch (e) {
-      lastErr = String(e && e.message || e);
-    }
-    {
-      const dl = Date.now() + 1e5;
-      let ready = false;
-      while (Date.now() < dl) {
-        try {
-          const j = await fetch(API_P + "/browserctl/api/status", { cache: "no-store" }).then((r) => r.json());
-          const tun = j.tunnel;
-          if (j.forwarder && (!tun || tun.ok !== false)) {
-            ready = true;
-            break;
-          }
-          if (j.startError) {
-            lastErr = String(j.startError);
-            break;
-          }
-        } catch {
-        }
-        await new Promise((r) => setTimeout(r, 400));
-      }
-      if (ready) lastErr = "";
-      else if (!lastErr) lastErr = t("startTimeout");
-    }
-    return lastErr;
-  };
-  const rebuildTunnel = async () => {
-    healTriedRef.current += 1;
     setStartErr("");
     setElevNeed("");
-    if (await repairTunnelOnce()) {
-      await new Promise((r) => setTimeout(r, 400));
+    try {
+      await stopAndConfirm();
+    } catch (e) {
+      setStartErr(e.message || t("netError"));
+      if (e.stillRunning) setElevNeed("stop");
+    } finally {
       setReloadToken((x) => x + 1);
-      return;
     }
-    const lastErr = await fullRebuildTunnel();
-    setStartErr(lastErr);
-    if (lastErr) setElevNeed("start");
-    await new Promise((r) => setTimeout(r, 400));
-    setReloadToken((x) => x + 1);
+  });
+  const stopAndConfirm = async () => {
+    const r = await fetch(API_P + "/browserctl/api/stop", { method: "POST", cache: "no-store" });
+    const j = await r.json().catch(() => null);
+    if (!r.ok || j?.ok !== true || j.stopped === false) throw new Error(j?.error || t("stopUnknown"));
+    const deadline = Date.now() + 12e3;
+    let stillRunning = false;
+    do {
+      try {
+        const res = await fetch(API_P + "/browserctl/api/status", { cache: "no-store" });
+        const status2 = await res.json();
+        if (res.ok && status2?.forwarder === false) return;
+        stillRunning = res.ok && status2?.forwarder === true;
+      } catch {
+        stillRunning = false;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 500));
+    } while (Date.now() < deadline);
+    throw Object.assign(new Error(stillRunning ? t("elevateStopHint") : t("stopUnknown")), { stillRunning });
+  };
+  const rebuildTunnel = async () => {
+    setStartErr("");
+    setElevNeed("");
+    let stage = "config";
+    try {
+      const configRes = await fetch(API_P + "/browserctl/api/config", { cache: "no-store" });
+      const cfg = await configRes.json().catch(() => null);
+      if (!configRes.ok || !["official", "selfhost"].includes(cfg?.mode)) throw new Error(t("configLoadFailed"));
+      if (cfg.mode === "official") {
+        stage = "account";
+        const me = await fetch(API_P + "/browserctl/api/server/me", { cache: "no-store" });
+        const account = await me.json().catch(() => null);
+        if (!me.ok || typeof account?.loggedIn !== "boolean") throw new Error(t("configAcctLoadFail"));
+        if (!account.loggedIn) {
+          setLoginPrompt(true);
+          return;
+        }
+      }
+      stage = "repair";
+      const post = (path) => fetch(API_P + "/browserctl/api/" + path, { method: "POST", cache: "no-store" });
+      let r = await post("repair-tunnel");
+      let result = await r.json().catch(() => null);
+      if (r.status === 404 && /^unknown( route)?$/i.test(result?.error || "")) {
+        stage = "stop";
+        await stopAndConfirm();
+        stage = "ensure";
+        r = await post("ensure");
+        result = await r.json().catch(() => null);
+      }
+      if (r.ok && result?.ok === true) return;
+      const message = result?.error || "HTTP " + r.status;
+      setStartErr(message);
+      if (!result?.pending && !result?.tunnel?.pending && r.status !== 409 && (r.status === 200 || /WinError|权限|拒绝访问|Access is denied/i.test(message))) setElevNeed("start");
+    } catch (e) {
+      if (e.stillRunning) setElevNeed("stop");
+      setStartErr(stage === "account" ? t("configAcctLoadFail") : e.message || t("netError"));
+    } finally {
+      setReloadToken((x) => x + 1);
+    }
   };
   const rebuildChain = () => run("rebuild", rebuildTunnel);
   const fixAvChain = () => run("avfix", async () => {
@@ -9184,36 +9156,25 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
     try {
       const r = await fetch(API_P + "/browserctl/api/elevate?action=" + act, { cache: "no-store" });
       const j = await r.json().catch(() => ({}));
-      if (!j || !j.ok) lastErr = j && j.error || "HTTP " + r.status;
+      if (!r.ok || !j?.ok) lastErr = j?.error || "HTTP " + r.status;
     } catch (e) {
       lastErr = String(e && e.message || e);
     }
     if (!lastErr) {
       const wantUp = act === "start";
       const deadline = Date.now() + 45e3;
-      let fwd = !wantUp;
+      let confirmed = false;
       while (Date.now() < deadline) {
         try {
-          const j = await fetch(API_P + "/browserctl/api/status", { cache: "no-store" }).then((x) => x.json());
-          fwd = !!j.forwarder;
-          const tun = j.tunnel;
-          const tunnelOk = !tun || tun.ok !== false;
-          if (wantUp ? fwd && tunnelOk : !fwd) break;
-          if (wantUp && j.startError) {
-            lastErr = String(j.startError);
-            break;
-          }
+          const res = await fetch(API_P + "/browserctl/api/status", { cache: "no-store" });
+          const j = await res.json();
+          confirmed = res.ok && (wantUp ? j.forwarder === true && j.tunnel?.ok === true : j.forwarder === false);
+          if (confirmed) break;
         } catch {
-          fwd = false;
         }
         await new Promise((r) => setTimeout(r, 400));
       }
-      if (!lastErr && wantUp && !fwd) {
-        lastErr = t("elevateStartTimeout");
-      }
-      if (!lastErr && !wantUp && fwd) {
-        lastErr = t("elevateStopTimeout");
-      }
+      if (!confirmed) lastErr = t(wantUp ? "elevateStartTimeout" : "stopUnknown");
     }
     setStartErr(lastErr);
     setElevNeed(lastErr ? act : "");
@@ -9264,11 +9225,10 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
     const id = setTimeout(() => setStopConfirm(false), 2600);
     return () => clearTimeout(id);
   }, [stopConfirm]);
-  const ctl = useCtlStatus(open, reloadToken);
   const hostVersion = ctl ? String(ctl.hostVersion || "") : "";
   const hostSupportsHotReload = !!(ctl && (ctl.hostFeatures && ctl.hostFeatures.hotReload === true || hostVersion !== "" && cmpVer3(hostVersion, HOT_RELOAD_SINCE) >= 0));
   const hostSupportsDshRestart = !!(ctl && ctl.hostFeatures && ctl.hostFeatures.dshRestart === true);
-  const gateVisible = !!(open && ctl && hostVersionMismatch(VERSION, ctl.hostVersion));
+  const gateVisible = !!(open && ctl && (!ctl.unavailable || ctl.hostVersion) && hostVersionMismatch(VERSION, ctl.hostVersion));
   (0, import_react22.useEffect)(() => {
     if (!gateVisible) {
       setUnlagAvailable(false);
@@ -9433,21 +9393,19 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
     setHotReloadMsg("");
     setReloadToken((x) => x + 1);
   };
-  const ctlFwd = !!(ctl && ctl.forwarder);
-  const ctlReady = !!(ctl && ctl.forwarder && ctl.tunnelOk);
-  const ctlBuilding = !!(ctl && ctl.forwarder && !ctl.tunnelOk);
-  const ctlDown = !!(ctl && !ctl.forwarder);
-  const qrLive = !ctl || ctlFwd && ctl.tunnelOk;
-  const showStart = !startErr && !(error && !ctl) && (ctl ? !ctlReady && !ctlBuilding : !data);
-  const showStop = ctl ? ctlFwd : !!data;
-  const showRebuild = !!(ctl && ctlFwd && !ctlReady || startErr && !busy || error && (!ctl || ctlFwd));
-  const lastErrText = String(ctl && ctl.tunnelError || startErr || error || "");
-  const avLikely = !!(canFixAv && /杀软|杀毒|Defender|PUA|WinError\s*5|拒绝访问|Access is denied|受保护|权限/i.test(lastErrText));
-  const uiErr = ctl && ctlBuilding && ctl.tunnelError ? ctl.tunnelError : startErr || error || "";
+  const tempLive = requestTemp && data && (!data.once || expiresAt > Date.now() && status?.remaining !== 0);
+  const showStart = !startErr && ctlDown;
+  const showStop = ctlFwd;
+  const showRebuild = !!(ctl && ctlFwd && !ctlReady || startErr && !busy && ctlDown);
+  const lastErrText = String(ctl?.tunnelError || startErr || "");
+  const avLikely = !!(ctlDown && canFixAv && elevNeed !== "stop" && /杀软|杀毒|Defender|PUA/i.test(lastErrText));
   const actionErr = startErr || "";
   (0, import_react22.useEffect)(() => {
-    if (ctlReady && startErr) setStartErr("");
-  }, [ctlReady, startErr]);
+    if (ctlReady) {
+      setStartErr("");
+      setElevNeed("");
+    }
+  }, [ctlReady]);
   const [wpData, setWpData] = (0, import_react22.useState)(null);
   const [wpBusy, setWpBusy] = (0, import_react22.useState)("");
   const [wpErr, setWpErr] = (0, import_react22.useState)("");
@@ -9612,7 +9570,7 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
     { id: "log", icon: "clip", label: t("tabLog") }
   ];
   if (!open) return null;
-  if (ctl && hostVersionMismatch(VERSION, ctl.hostVersion)) {
+  if (ctl && (!ctl.unavailable || ctl.hostVersion) && hostVersionMismatch(VERSION, ctl.hostVersion)) {
     const hv = ctl.hostVersion ? "v" + ctl.hostVersion : t("restartGateHostOld");
     return /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "dshBrowserCtlOverlay", role: "dialog", "aria-modal": "true", "aria-label": t("tab"), children: [
       /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("button", { className: "dshBrowserCtlOverlayMask", type: "button", "aria-label": t("close"), onClick: () => actions.close() }),
@@ -9735,9 +9693,9 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
         "div",
         {
           className: "dshBrowserCtlStatus",
-          "data-ok": busy === "start" || busy === "rebuild" || retrying && !ctlDown || ctlBuilding && ctl.tunnelPending ? "wait" : (ctl ? ctlReady : !!data) ? "true" : "false",
+          "data-ok": !ctl || changing || retrying && !ctlDown || ctlBuilding && ctl.tunnelPending ? "wait" : (ctl ? ctlReady : !!data) ? "true" : "false",
           children: [
-            busy === "start" ? t("starting") : busy === "rebuild" ? t("tunnelRebuilding") : ctl ? ctlReady ? t("statusReady") : ctlBuilding ? ctl.tunnelPending ? t("statusTunnelStartingNow") : t("statusTunnelStuck") : t("statusNoSecret") : retrying ? t("statusTunnelBuilding") : error ? t("statusNoSecret") : data ? t("statusReady") : t("statusLoading"),
+            busy === "stop" ? t("stopping") : busy === "elevate" ? t("elevating") : busy === "start" ? t("starting") : busy === "rebuild" ? t("tunnelRebuilding") : ctl?.unavailable ? t("statusUnknown") : ctl ? ctlReady ? t("statusReady") : ctlBuilding ? ctl.tunnelPending ? t("statusTunnelStartingNow") : t("statusTunnelStuck") : t("statusNoSecret") : t("statusChecking"),
             (ctl ? ctlBuilding && !ctl.tunnelPending ? ctl.tunnelError || "" : "" : error && busy !== "start" && !retrying ? error : "") ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { title: ctl ? ctl.tunnelError || "" : error, style: { opacity: 0.8, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }, children: ctl ? ctl.tunnelError || "" : error }) : null
           ]
         }
@@ -9854,13 +9812,13 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
                     }
                   )
                 ] }),
-                pairSeg !== "web" && guideVisible ? (
+                pairSeg !== "web" && needsAccount && ctlReady ? /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "dshBrowserCtlQrBox", style: { height: 128, flexDirection: "column", gap: 10 }, children: [
+                  /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { style: { fontSize: 12, padding: "0 14px", textAlign: "center" }, children: accountState === "unavailable" ? t("configAcctLoadFail") : accountState === "loading" ? t("checkingAccount") : t("loginRequiredDesc") }),
+                  accountState === "known" && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { variant: "primary", size: "sm", onClick: () => setAccountOpen(true), children: t("loginOfficialAccount") })
+                ] }) : pairSeg !== "web" && guideVisible ? (
                   /* A2:零配对设备先给三步引导(含官方下载码),点按钮或配对成功后出码 */
                   /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { style: { paddingTop: 12 }, children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(FirstRunGuide, { t, onSkip: () => setGuideHidden(true) }) })
-                ) : pairSeg === "temp" ? data && data.svg && qrLive ? cfgMode === "official" && !acctMe ? /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "dshBrowserCtlQrBox", style: { height: 128, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 10 }, children: [
-                  /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { style: { color: "#666", fontSize: 12, padding: "0 14px", textAlign: "center" }, children: t("loginRequiredDesc") }),
-                  /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { variant: "primary", size: "sm", onClick: () => setAccountOpen(true), children: t("loginOfficialAccount") })
-                ] }) : /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { children: [
+                ) : pairSeg === "long" && qrLive ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(PairLongSegment, { t, reloadToken }, String(ctl.port) + ":" + reloadToken) : pairSeg !== "web" ? tempLive && data.svg ? /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { children: [
                   /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { className: "dshBrowserCtlQrBox", children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("img", { alt: t("qrAlt"), src: "data:image/svg+xml;charset=utf-8," + encodeURIComponent(data.svg) }) }),
                   /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("p", { style: {
                     margin: "4px 0 0",
@@ -9887,18 +9845,18 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
                     ] })
                   ] }) : data.once ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { children: t("pairExpired") }) : /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { style: { color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("pairStatic") }) }),
                   data.once ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("p", { style: { margin: "4px 0 0", fontSize: 11, textAlign: "center", color: "var(--dsw-alias-label-tertiary,#8b8f98)" }, children: t("pairAppTempNote") }) : null
-                ] }) : /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { className: "dshBrowserCtlQrBox", style: { height: 128 }, children: busy === "start" || busy === "rebuild" ? /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("span", { className: "dshBrowserCtlQrLoading", children: [
+                ] }) : /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { className: "dshBrowserCtlQrBox", style: { height: 128 }, children: changing ? /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("span", { className: "dshBrowserCtlQrLoading", children: [
                   /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
-                  busy === "rebuild" ? t("tunnelRebuilding") : t("starting")
+                  busy === "stop" ? t("stopping") : busy === "elevate" ? t("elevating") : busy === "rebuild" ? t("tunnelRebuilding") : t("starting")
                 ] }) : retrying ? (
                   // 隧道正在自愈:自动轮询中,二维码一就绪就会出现,不需要用户再点一次
                   /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("span", { className: "dshBrowserCtlQrLoading", children: [
                     /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
                     t("statusTunnelStartingNow")
                   ] })
-                ) : ctl && !qrLive ? (
+                ) : !ctl || ctl.unavailable ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { role: "status", children: t(ctl ? "statusUnknown" : "statusChecking") }) : !qrLive ? (
                   // 实时状态说闸机不在/隧道断:如实说原因,不再「加载中…」装没事
-                  ctl.tunnelPending ? /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("span", { className: "dshBrowserCtlQrLoading", children: [
+                  !ctlDown && ctl.tunnelPending ? /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("span", { className: "dshBrowserCtlQrLoading", children: [
                     /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
                     t("statusTunnelStartingNow")
                   ] }) : /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { style: {
@@ -9911,7 +9869,7 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
                     maxHeight: 120,
                     lineHeight: 1.5,
                     display: "block"
-                  }, children: ctl.tunnelError || t("qrGateDown") })
+                  }, children: ctlDown ? t("qrGateDown") : ctl.tunnelError || t("statusTunnelStuck") })
                 ) : startErr ? /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("span", { style: {
                   color: "var(--dsw-alias-state-error-primary,#e5655c)",
                   fontSize: 11,
@@ -9940,7 +9898,7 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
                     lineHeight: 1.5,
                     display: "block"
                   }, children: error })
-                ) : /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { style: { color: "#666", fontSize: 12, padding: "0 14px", textAlign: "center" }, children: t("statusLoading") }) }) : pairSeg === "long" ? /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(PairLongSegment, { t, reloadToken }) : (
+                ) : /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { style: { color: "var(--dsw-alias-label-secondary,#666)", fontSize: 12, padding: "0 14px", textAlign: "center" }, children: data?.once && !tempLive ? t("pairExpired") : t("statusLoading") }) }) : (
                   /* 第三分段「网页配对」：审批入口（总开关 + 待同意申请 + 已授权账号）。
                      数据/动作在 overlay（wpData/webpairAct），这里只呈现。 */
                   /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { style: { paddingTop: 12 }, children: /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
@@ -9955,7 +9913,7 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
                     }
                   ) })
                 ),
-                pairSeg === "temp" && data && qrLive && !guideVisible && !(cfgMode === "official" && !acctMe) && /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "dshBrowserCtlUrlRow", children: [
+                tempLive && /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "dshBrowserCtlUrlRow", children: [
                   /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { className: "dshBrowserCtlUrl", title: data.url, children: data.url }),
                   /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { variant: "ghost", size: "sm", onClick: () => {
                     copyText(data.url).then((ok) => {
@@ -9965,7 +9923,7 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
                 ] })
               ] }) }),
               /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("div", { className: "dshBrowserCtlCard", style: { padding: 12 }, children: /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("div", { className: "dshBrowserCtlActions", children: [
-                ctlBuilding && /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("span", { className: "dshBrowserCtlActionWait", role: "status", children: [
+                ctlBuilding && ctl.tunnelPending && /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("span", { className: "dshBrowserCtlActionWait", role: "status", children: [
                   /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "dshBrowserCtlSpinner", "aria-hidden": "true" }),
                   t("starting")
                 ] }),
@@ -9994,8 +9952,11 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
                   " ",
                   t("elevating")
                 ] }) : t("elevateStop") }),
-                /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(Button, { variant: "secondary", size: "sm", disabled: gating, onClick: refreshAll, children: busy === "refresh" ? t("refresh") + "\u2026" : t("refresh") }),
-                data && data.grant && !(cfgMode === "official" && !acctMe) && /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(import_jsx_runtime22.Fragment, { children: [
+                (pairSeg === "temp" || needsAccount || !ctlReady) && /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(Button, { variant: "secondary", size: "sm", disabled: gating, onClick: refreshAll, children: [
+                  pairSeg === "temp" && qrLive && !guideVisible ? t("refresh") : t("refreshStatus"),
+                  busy === "refresh" ? "\u2026" : ""
+                ] }),
+                tempLive && data.grant && /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)(import_jsx_runtime22.Fragment, { children: [
                   /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { style: { fontSize: 12, color: "var(--dsw-alias-label-tertiary,#8b8f98)", whiteSpace: "nowrap", alignSelf: "center" }, children: t("pairUsesLabel") }),
                   /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
                     "select",
@@ -10017,7 +9978,7 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
                     }
                   )
                 ] }),
-                data && data.panel && !(cfgMode === "official" && !acctMe) && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
+                qrLive && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
                   Button,
                   {
                     variant: startErr || ctl && !ctlReady || avLikely ? "secondary" : "primary",
@@ -10031,7 +9992,6 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
                     ] }) : t("openPanel")
                   }
                 ),
-                data && !data.panel && !(cfgMode === "official" && !acctMe) && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { style: { fontSize: 12, color: "var(--dsw-alias-label-tertiary,#8b8f98)", display: "inline-flex", alignItems: "center" }, children: t("loginRequired") }),
                 showStop && stopConfirm && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "dshBrowserCtlConfirmHint", role: "alert", style: { textAlign: "center" }, children: t("stopCtlWarn") }),
                 showStop && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(
                   Button,
@@ -10062,11 +10022,7 @@ function BrowserCtlOverlay({ useStore, actions, t, initialTab }) {
                   textAlign: "center",
                   color: "var(--dsw-alias-state-error-primary,#e5655c)"
                 }, children: avLikely && canFixAv ? t("avFixHint") : elevNeed === "stop" ? t("elevateStopHint") : t("elevateHint") }),
-                actionErr && /* @__PURE__ */ (0, import_jsx_runtime22.jsxs)("span", { className: "dshBrowserCtlActionErr", role: "alert", title: actionErr, children: [
-                  t("startFailed"),
-                  " ",
-                  actionErr
-                ] })
+                actionErr && /* @__PURE__ */ (0, import_jsx_runtime22.jsx)("span", { className: "dshBrowserCtlActionErr", role: "alert", title: actionErr, children: actionErr })
               ] }) }),
               /* @__PURE__ */ (0, import_jsx_runtime22.jsx)(IosGuideCard, { t })
             ] }),
@@ -10965,6 +10921,8 @@ var zh_default = {
     configHost: "\u670D\u52A1\u5668\u5730\u5740 (host)",
     configHostPh: "\u4F8B\u5982 frps.example.com",
     configHostRequired: "\u8BF7\u586B\u5199\u670D\u52A1\u5668\u5730\u5740",
+    configLoadFailed: "\u8BFB\u53D6\u7EBF\u8DEF\u914D\u7F6E\u5931\u8D25\uFF0C\u8BF7\u91CD\u65B0\u6253\u5F00\u914D\u7F6E\u3002",
+    configInvalidPort: "\u8BF7\u8F93\u5165 1 \u5230 65535 \u7684\u6574\u6570\u3002\u8FDC\u7A0B\u7AEF\u53E3\u53EF\u4EE5\u7559\u7A7A\uFF0C\u4F46\u4E0D\u80FD\u4E0E frps \u7AEF\u53E3\u76F8\u540C\u3002",
     configOfficial: "\u5B98\u65B9\u670D\u52A1\u5668",
     configOfficialHint: "\u6CE8\u518C / \u767B\u5F55\u5B98\u65B9\u8D26\u53F7,\u5F00\u7BB1\u5373\u7528",
     configOfficialNote: "\u4F7F\u7528\u5B98\u65B9\u670D\u52A1\u5668:\u767B\u5F55(\u6216\u6CE8\u518C)\u8D26\u53F7\u540E\u81EA\u52A8\u5206\u914D\u4E13\u5C5E\u5165\u53E3,\u65E0\u9700\u624B\u5DE5\u586B\u5199\u4EFB\u4F55\u670D\u52A1\u5668\u4FE1\u606F\u3002",
@@ -11027,8 +10985,8 @@ var zh_default = {
     elevateStart: "\u4EE5\u7BA1\u7406\u5458\u8EAB\u4EFD\u542F\u52A8",
     elevateStop: "\u4EE5\u7BA1\u7406\u5458\u8EAB\u4EFD\u505C\u6B62",
     elevateStopHint: "\u505C\u6B62\u6CA1\u751F\u6548:\u8FD9\u5957\u8FDB\u7A0B\u53EF\u80FD\u4EE5\u7BA1\u7406\u5458\u8EAB\u4EFD\u5728\u8DD1,\u666E\u901A\u6743\u9650\u6740\u4E0D\u6389\u3002",
-    elevateStartTimeout: "\u63D0\u6743\u542F\u52A8\u540E 45 \u79D2\u5185\u95F8\u673A(3080)\u4ECD\u672A\u5C31\u7EEA,\u8BF7\u67E5\u770B browserctl_start.log \u4E0E browserctl_fwd.log\u3002",
-    elevateStopTimeout: "\u63D0\u6743\u505C\u6B62\u540E\u95F8\u673A(3080)\u4ECD\u5728\u8FD0\u884C,\u8BF7\u67E5\u770B browserctl_fwd.log\u3002",
+    elevateStartTimeout: "\u7B49\u5F85 45 \u79D2\u540E\u4ECD\u672A\u786E\u8BA4\u8FDE\u63A5\u5C31\u7EEA\uFF0C\u8BF7\u5237\u65B0\u72B6\u6001\u6216\u67E5\u770B\u542F\u52A8\u65E5\u5FD7\u3002",
+    elevateStopTimeout: "\u672A\u80FD\u786E\u8BA4\u95F8\u673A\u5DF2\u7ECF\u505C\u6B62\uFF0C\u8BF7\u5237\u65B0\u72B6\u6001\u540E\u518D\u8BD5\u3002",
     elevating: "\u7B49\u5F85\u63D0\u6743\u786E\u8BA4\u2026",
     avFix: "\u4FEE\u590D\u6740\u8F6F\u62E6\u622A(\u9700\u7BA1\u7406\u5458)",
     avFixing: "\u6B63\u5728\u4FEE\u590D\u6740\u8F6F\u62E6\u622A\u2026",
@@ -11151,11 +11109,15 @@ var zh_default = {
     pairSegLong: "\u957F\u671F\u7801",
     pairSegTemp: "\u4E34\u65F6\u7801",
     pairExpired: '\u914D\u5BF9\u5DF2\u8FC7\u671F,\u70B9"\u5237\u65B0\u4E8C\u7EF4\u7801"\u91CD\u65B0\u751F\u6210',
-    qrGateDown: "\u95F8\u673A\u672A\u8FD0\u884C\uFF1A\u70B9\u4E0B\u65B9\u300C\u5F00\u59CB\u63A7\u5236\u300D\u542F\u52A8\u96A7\u9053\u540E\u624D\u80FD\u626B\u7801\u914D\u5BF9",
+    qrGateDown: "\u672C\u673A\u95F8\u673A\u672A\u8FDE\u63A5\uFF0C\u8FDE\u63A5\u6062\u590D\u540E\u624D\u80FD\u626B\u7801\u914D\u5BF9\u3002",
     pairLeft: "\u5269\u4F59",
     pairOnce: "\u4E00\u6B21\u6027\u914D\u5BF9\u94FE\u63A5",
     pairStatic: "\u5F15\u5BFC\u94FE\u63A5(24 \u5C0F\u65F6\u6709\u6548)",
-    pairUses: "\u5DF2\u626B\u7801",
+    pairUses: "\u5269\u4F59\u6B21\u6570",
+    pairFetchFailed: "\u672A\u80FD\u83B7\u53D6\u914D\u5BF9\u7801\uFF0C\u8BF7\u68C0\u67E5\u8FDE\u63A5\u540E\u5237\u65B0\u4E8C\u7EF4\u7801\u3002",
+    checkingAccount: "\u6B63\u5728\u786E\u8BA4\u8D26\u53F7\u72B6\u6001\u2026",
+    stopUnknown: "\u65E0\u6CD5\u786E\u8BA4\u505C\u6B62\u7ED3\u679C\uFF0C\u8BF7\u5237\u65B0\u72B6\u6001\u540E\u518D\u8BD5\u3002",
+    refreshStatus: "\u5237\u65B0\u72B6\u6001",
     pairUsesLabel: "\u626B\u7801\u6B21\u6570",
     pairUsesOne: "1 \u6B21(\u626B\u5B8C\u6362\u7801)",
     pairUsesTimes: "\u6B21",
@@ -11294,11 +11256,13 @@ var zh_default = {
     startTimeoutShort: "\u672C\u673A\u95F8\u673A(127.0.0.1:3080)\u5728 100 \u79D2\u5185\u6CA1\u6709\u5C31\u7EEA,\u8BF7\u67E5\u770B kit \u76EE\u5F55\u4E0B\u7684\u65E5\u5FD7\u6587\u4EF6\u3002",
     starting: "\u6B63\u5728\u542F\u52A8\u96A7\u9053\u2026",
     statusLoading: "\u6B63\u5728\u751F\u6210\u4E8C\u7EF4\u7801\u2026",
-    statusNoSecret: '\u96A7\u9053\u672A\u5C31\u7EEA:\u70B9\u4E0B\u65B9"\u5F00\u59CB\u63A7\u5236"\u542F\u52A8\u672C\u673A\u7A7F\u900F,\u51E0\u79D2\u540E\u81EA\u52A8\u51FA\u4E8C\u7EF4\u7801',
-    statusReady: "\u96A7\u9053\u5C31\u7EEA,\u626B\u7801\u5373\u53EF\u6253\u5F00\u9762\u677F",
+    statusNoSecret: "\u5F53\u524D\u672A\u8FDE\u63A5",
+    statusChecking: "\u6B63\u5728\u68C0\u67E5\u8FDE\u63A5\u72B6\u6001\u2026",
+    statusUnknown: "\u6682\u65F6\u65E0\u6CD5\u786E\u8BA4\u8FDE\u63A5\u72B6\u6001\uFF0C\u8BF7\u7A0D\u540E\u5237\u65B0\u3002",
+    statusReady: "\u96A7\u9053\u5DF2\u5C31\u7EEA",
     statusTunnelBuilding: "\u96A7\u9053\u6B63\u5728\u5EFA\u7ACB,\u51E0\u79D2\u540E\u81EA\u52A8\u51FA\u4E8C\u7EF4\u7801(\u65E0\u9700\u518D\u70B9\u300C\u5F00\u59CB\u63A7\u5236\u300D)",
     statusTunnelStarting: "\u96A7\u9053\u6B63\u5728\u5EFA\u7ACB,\u8BF7\u7A0D\u5019\u51E0\u79D2\u540E\u5237\u65B0\u4E8C\u7EF4\u7801",
-    statusTunnelStartingNow: "\u96A7\u9053\u6B63\u5728\u5EFA\u7ACB,\u51E0\u79D2\u540E\u81EA\u52A8\u51FA\u4E8C\u7EF4\u7801",
+    statusTunnelStartingNow: "\u6B63\u5728\u5EFA\u7ACB\u8FDE\u63A5\uFF0C\u8FDE\u901A\u540E\u4F1A\u81EA\u52A8\u663E\u793A\u914D\u5BF9\u7801\u3002",
     statusTunnelStuck: "\u96A7\u9053\u672A\u80FD\u81EA\u52A8\u5EFA\u7ACB,\u9700\u8981\u624B\u52A8\u4FEE\u590D\u2014\u2014\u8BF7\u70B9\u300C\u91CD\u5EFA\u96A7\u9053\u300D",
     tunnelRebuild: "\u91CD\u5EFA\u96A7\u9053",
     tunnelRebuilding: "\u6B63\u5728\u91CD\u5EFA\u96A7\u9053\u2026",
@@ -11462,7 +11426,7 @@ var zh_default = {
     platScript: "\u811A\u672C/API",
     platBrowser: "\u6D4F\u89C8\u5668",
     pairRouteGone: "\u8DEF\u7531\u672A\u52A0\u8F7D(HTTP {code});\u8BF7\u91CD\u542F DSH \u540E\u91CD\u8BD5",
-    pairHealTimeout: "\u96A7\u9053\u4ECD\u5728\u81EA\u6108\u4E2D,\u7B49\u5F85\u8D85\u65F6;\u53EF\u518D\u70B9\u4E00\u6B21\u300C\u5F00\u59CB\u63A7\u5236\u300D\u91CD\u8BD5\u3002",
+    pairHealTimeout: "\u7B49\u5F85\u914D\u5BF9\u7801\u8D85\u65F6\uFF0C\u8BF7\u5237\u65B0\u72B6\u6001\u540E\u91CD\u8BD5\u3002",
     banReasonAdmin: "\u7BA1\u7406\u5458\u5C01\u7981"
   }
 };
@@ -11537,6 +11501,8 @@ var en_default = {
     configHost: "Server address (host)",
     configHostPh: "e.g. frps.example.com",
     configHostRequired: "Server address is required",
+    configLoadFailed: "Could not read the server settings. Close and reopen settings to retry.",
+    configInvalidPort: "Use a whole number from 1 to 65535. Leave the remote port blank or use a different port from frps.",
     configOfficial: "Official server",
     configOfficialHint: "Register / sign in to your official account \u2014 works out of the box",
     configOfficialNote: "Official server: sign in (or register) and a dedicated entry is assigned automatically \u2014 no server details to fill in.",
@@ -11599,8 +11565,8 @@ var en_default = {
     elevateStart: "Start as administrator",
     elevateStop: "Stop as administrator",
     elevateStopHint: "Stop did not take effect: these processes may be running as administrator.",
-    elevateStartTimeout: "The gate (3080) was still not ready 45 seconds after elevated start; check browserctl_start.log and browserctl_fwd.log.",
-    elevateStopTimeout: "The gate (3080) is still running after elevated stop; check browserctl_fwd.log.",
+    elevateStartTimeout: "Connection not confirmed after 45 seconds. Refresh the status or check the startup log.",
+    elevateStopTimeout: "Could not confirm the gate stopped. Refresh the status and retry.",
     elevating: "Waiting for elevation\u2026",
     avFix: "Fix antivirus block (admin)",
     avFixing: "Fixing antivirus block\u2026",
@@ -11723,11 +11689,15 @@ var en_default = {
     pairSegLong: "Long-term",
     pairSegTemp: "Temporary",
     pairExpired: "Pairing expired \u2014 refresh to generate a new one",
-    qrGateDown: 'Gate is not running: click "Start" below \u2014 the pairing QR stays hidden until the tunnel is up.',
+    qrGateDown: "The local gate is disconnected. Pairing will be available once it reconnects.",
     pairLeft: "expires in",
     pairOnce: "One-time pairing link",
     pairStatic: "Bootstrap link (valid for 24 hours)",
-    pairUses: "used",
+    pairUses: "Uses left",
+    pairFetchFailed: "Could not get a pairing code. Check the connection and refresh the code.",
+    checkingAccount: "Checking account status\u2026",
+    stopUnknown: "Could not confirm the stop. Refresh the status before trying again.",
+    refreshStatus: "Refresh status",
     pairUsesLabel: "Uses",
     pairUsesOne: "1 use (rotate after scan)",
     pairUsesTimes: "uses",
@@ -11866,11 +11836,13 @@ var en_default = {
     startTimeoutShort: "The local gate (127.0.0.1:3080) was not ready within 100 seconds; check the log files in the kit folder.",
     starting: "Starting tunnel\u2026",
     statusLoading: "Generating QR code\u2026",
-    statusNoSecret: 'Tunnel not ready: click "Start control" below, QR appears in a few seconds',
-    statusReady: "Tunnel ready \u2014 scan to open the panel",
+    statusNoSecret: "Disconnected",
+    statusChecking: "Checking connection\u2026",
+    statusUnknown: "Connection status is unavailable. Refresh the status shortly.",
+    statusReady: "Tunnel ready",
     statusTunnelBuilding: "Tunnel is starting \u2014 the QR appears automatically in a few seconds (no need to click Start again)",
     statusTunnelStarting: "Tunnel starting; refresh the QR in a few seconds",
-    statusTunnelStartingNow: "Tunnel is starting \u2014 the QR appears automatically in a few seconds",
+    statusTunnelStartingNow: "Connecting. The pairing code will appear when the tunnel is ready.",
     statusTunnelStuck: "Tunnel failed to auto-establish \u2014 manual fix required, click Rebuild tunnel",
     tunnelRebuild: "Rebuild tunnel",
     tunnelRebuilding: "Rebuilding tunnel\u2026",
@@ -12034,7 +12006,7 @@ var en_default = {
     platScript: "Script/API",
     platBrowser: "Browser",
     pairRouteGone: "Route not loaded (HTTP {code}); restart DSH and try again",
-    pairHealTimeout: 'Tunnel still self-healing and timed out; click "Start control" to retry.',
+    pairHealTimeout: "Timed out waiting for a pairing code. Refresh the status and retry.",
     banReasonAdmin: "Banned by administrator"
   }
 };

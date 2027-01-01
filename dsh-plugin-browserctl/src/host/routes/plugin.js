@@ -25,12 +25,14 @@ import {
   adminHeaders,
   name,
 } from '../const.js'
-import { readSecrets, readSecretsForWrite, readState, writeSecrets } from '../state-io.js'
+import { pidAlive, readSecrets, readSecretsForWrite, readState, writeSecrets } from '../state-io.js'
+import { tunnelState } from '../tunnel-state.js'
 import { gatePort, runBrowserctl, runBrowserctlAsync, stopTimeoutMs } from '../tunnel.js'
 import { PY_NOT_FOUND, resolvePython } from '../elevate.js'
 import { apiAuthorized, csrfBlocked, isLocalCall, readRawBody, sendJson } from '../auth.js'
 import { TICKET_DIAG_LOG_SPECS, diagRedact, exportDir, tailLogText } from '../gate-readers.js'
 import { hostVersionLines, readHostVersions } from '../hostver.js'
+import { dshBindingInfo } from '../dsh-identity.js'
 import { hotReload } from '../hotreload.js'
 import {
   cmpVersion,
@@ -160,6 +162,19 @@ const sysinfo = async (req, res, url) => {
           return
 }
 
+function serverHost(raw) {
+  const host = String(raw || '').trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '')
+  // 端口单独填写，不能把路径或用户信息拼进配对地址。
+  if (!host || /[\s/@?#\\%"']/.test(host) || (host.includes(':') && !/^\[[\da-f:]+\]$/i.test(host))) return ''
+  try { return new URL('https://' + host).hostname } catch { return '' }
+}
+
+function configPort(raw, fallback) {
+  const text = String(raw || '').trim()
+  if (!text) return fallback
+  return /^\d+$/.test(text) && Number(text) >= 1 && Number(text) <= 65535 ? Number(text) : NaN
+}
+
 const config = async (req, res, url) => {
           if (req.method === 'POST' || req.method === 'PUT') {
             // 宿主级写操作(审计 P0-2,2026-12-20):改 server_mode / 自建 frps 地址与
@@ -169,45 +184,57 @@ const config = async (req, res, url) => {
             // 写入连接配置。注意:DSH webServer 会排空请求体,参数一律从 query 读(历史大坑)。
             const mode = (url.searchParams.get('mode') || 'official').trim()
             try {
-              const sec = readSecretsForWrite()
-              // 切换模式前,先把当前官方 token 备份到 frp_token_official(保官方 token 不丢)
-              if (sec.frp_token && !sec.frp_token_official) {
-                sec.frp_token_official = sec.frp_token
+              if (!['official', 'selfhost'].includes(mode)) {
+                sendJson(res, 400, { ok: false, error: '请选择官方或自建服务器。' }); return
               }
+              // 先读完请求再获取最新配置，避免上传期间发生的登录或切换被旧快照覆盖。
+              let body = {}
               if (mode === 'selfhost') {
-                const host = (url.searchParams.get('host') || '').trim().replace(/^https?:\/\//, '').replace(/\/+$/, '')
-                const port = parseInt(url.searchParams.get('port') || '17000', 10)
-                const remotePort = parseInt(url.searchParams.get('remotePort') || '', 10)
-                // frp token 优先从 POST body 读(字段 frp_token;client 已不再把 token 放 URL ——
-                // URL 会进闸机 reqlog 并被自动上报官方);兼容旧版 client 仍从 query 读。
-                let tokenBody = {}
-                try { tokenBody = JSON.parse((await readRawBody(req)).toString('utf-8') || '{}') } catch { tokenBody = {} }
-                const token = String(tokenBody.frp_token || url.searchParams.get('token') || '').trim()
-                if (!host) { sendJson(res, 400, { ok: false, error: '缺少 host 参数' }); return }
-                // token 留空本意=保持现有 token;但若现有的其实是官方下发的 frp token
-                // (frp_token_official 备份还在且两者相等),留空会把官方 token 误用到
-                // 自建 frps → 必然认证失败,这里直接拒绝并说明,不再静默写错值
-                if (!token && sec.frp_token_official && sec.frp_token === sec.frp_token_official) {
-                  sendJson(res, 400, { ok: false, error: '请填写自建 frps token:当前保存的是官方服务器分配的 token,留空会导致自建隧道认证失败' })
-                  return
+                try { body = JSON.parse((await readRawBody(req)).toString('utf-8') || '{}') }
+                catch { sendJson(res, 400, { ok: false, error: '无法读取线路配置，请重试。' }); return }
+              }
+              const sec = readSecretsForWrite()
+              const previous = { ...sec }
+              if (mode === 'selfhost') {
+                const host = serverHost(url.searchParams.get('host'))
+                const port = configPort(url.searchParams.get('port'), 17000)
+                const remotePort = configPort(url.searchParams.get('remotePort'), 0)
+                if (!host) { sendJson(res, 400, { ok: false, error: '服务器地址只填域名或 IP，端口请单独填写。' }); return }
+                if (!Number.isFinite(port) || !Number.isFinite(remotePort) || port === remotePort) {
+                  sendJson(res, 400, { ok: false, error: '端口应为 1 到 65535 的整数，远程端口不能与 frps 端口相同。' }); return
                 }
+                const token = String(body?.frp_token || url.searchParams.get('token') || '').trim()
+                const sameHost = sec.server_mode === 'selfhost' && host === serverHost(sec.ssh_host)
+                if (!token && !(sameHost && sec.frp_token && sec.frp_token !== sec.frp_token_official)) {
+                  sendJson(res, 400, { ok: false, error: '首次配置或更换自建服务器时，请填写该服务器的 FRP token。' }); return
+                }
+                if (sec.server_mode === 'official' && sec.frp_token) sec.frp_token_official = sec.frp_token
+                if (!sameHost) delete sec.frp_server_host
                 sec.server_mode = 'selfhost'
                 sec.ssh_host = host
-                sec.frp_server_port = Number.isFinite(port) && port > 0 ? port : 17000
-                sec.frp_remote_port = Number.isFinite(remotePort) && remotePort > 0 ? remotePort : undefined
-                if (!sec.frp_remote_port) delete sec.frp_remote_port
-                // token 留空 = 保持现有 token(不清空);填了才覆盖
+                sec.frp_server_port = port
+                if (remotePort) sec.frp_remote_port = remotePort
+                else delete sec.frp_remote_port
                 if (token) sec.frp_token = token
               } else {
-                // 官方模式:清掉自建覆盖。注意:不清 server_* 账号与分配端口——
-                // 「切到官方模式」≠「退出账号」,账号走 /server/logout。
+                // 切回官方后重新申请端口，不沿用自建服务器的端口、主机或 token。
+                if (sec.server_mode === 'selfhost') {
+                  if (sec.frp_token_official) sec.frp_token = sec.frp_token_official
+                  else delete sec.frp_token
+                  delete sec.frp_remote_port
+                }
                 sec.server_mode = 'official'
-                // 切回官方:还原官方下发的 frp token(若曾备份),避免自建 token 残留
-                // 导致官方 frps 认证失败(备份只在此前的切换时写入)
-                if (sec.frp_token_official) sec.frp_token = sec.frp_token_official
                 if (!sec.server_uid) delete sec.frp_remote_port
                 delete sec.ssh_host
+                delete sec.frp_server_host
                 delete sec.frp_server_port
+              }
+              const st = readState()
+              const changed = ['server_mode', 'ssh_host', 'frp_server_host', 'frp_server_port', 'frp_remote_port', 'frp_token']
+                .some(key => previous[key] !== sec[key])
+              if (changed && (tunnelState.ensureRunning || tunnelState.repairRunning || tunnelState.stopRunning
+                  || pidAlive(st.frpc_pid) || pidAlive(st.watchdog_pid) || pidAlive(st.fwd_pid))) {
+                sendJson(res, 409, { ok: false, error: '当前线路仍在使用，请先停止控制，再修改线路。' }); return
               }
               writeSecrets(sec)
               // 任何响应都不返回 token 明文
@@ -801,11 +828,12 @@ const ticketExportDiag = async (req, res, url) => {
             }
             parts.push('')
           } catch { /* 系统信息拿不到不阻塞日志导出 */ }
-          // 连通性探测：本地闸机端口(TCP) / 公网入口(HTTP) / 官方服务器(HTTP)。
-          // 判读：入口 401/403 = 在线等鉴权（正常）；502 = 隧道或闸机断；超时 = 边缘/网络问题。
+          // 公网入口 200 可能只是闸机引导页。另测宿主上报的回环端口，不使用旧 state 猜测。
           try {
             const fwdPort = Number(st.fwd_port) || 3080
             const remotePort = Number(st.remote_port) || 0
+            const binding = dshBindingInfo()
+            const dshPort = binding.port
             const probeTcp = (host, port, timeoutMs) => new Promise((resolve) => {
               let done = false
               const t0 = Date.now()
@@ -836,6 +864,9 @@ const ticketExportDiag = async (req, res, url) => {
             parts.push('---- 连通性探测 ----')
             const probes = [
               probeTcp('127.0.0.1', fwdPort, 1500).then((r) => '本机闸机端口 ' + fwdPort + ': ' + r),
+              binding.pinned && Number.isInteger(dshPort) && dshPort > 0 && dshPort <= 65535
+                ? probeTcp('127.0.0.1', dshPort, 2000).then((r) => '宿主上报的 DSH 端口 ' + dshPort + '（TCP 直连）: ' + r)
+                : Promise.resolve('宿主未上报 DSH 端口，未做 TCP 直连测试'),
               remotePort > 0
                 ? probeHttp('https://remote.ymzcc.com/p/' + remotePort + '/', 6000).then((r) => '公网入口 /p/' + remotePort + '/: ' + r)
                 : Promise.resolve('公网入口: 未分配公网端口'),

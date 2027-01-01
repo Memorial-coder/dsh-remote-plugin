@@ -37,7 +37,7 @@ export function ConfigPanel({ t, onClose, onSaved }) {
           setRemotePort(j.remotePort ? String(j.remotePort) : '')
         }
       })
-      .catch(() => {})
+      .catch(() => { if (alive) setErr(t('configLoadFailed')) })
     return () => { alive = false }
   }, [])
 
@@ -50,8 +50,14 @@ export function ConfigPanel({ t, onClose, onSaved }) {
       if (!h) { setErr(t('configHostRequired')); return }
       params.set('mode', 'selfhost')
       params.set('host', h)
-      params.set('port', String(parseInt(port, 10) || 17000))
-      if (remotePort.trim()) params.set('remotePort', String(parseInt(remotePort, 10) || ''))
+      const p = port.trim() || '17000'
+      const rp = remotePort.trim()
+      const valid = s => /^\d+$/.test(s) && Number(s) >= 1 && Number(s) <= 65535
+      if (!valid(p) || (rp && (!valid(rp) || Number(p) === Number(rp)))) {
+        setErr(t('configInvalidPort')); return
+      }
+      params.set('port', p)
+      if (rp) params.set('remotePort', rp)
     } else {
       params.set('mode', 'official')
     }
@@ -126,7 +132,7 @@ export function ConfigPanel({ t, onClose, onSaved }) {
                 type="password"
                 value={token}
                 onChange={e => setToken(e.target.value)}
-                placeholder={cfg && cfg.hasToken ? t('configTokenKeep') : t('configTokenPh')}
+                placeholder={cfg?.hasToken && cfg.host === host.trim() ? t('configTokenKeep') : t('configTokenPh')}
                 autoComplete="new-password"
                 spellCheck={false}
               />
@@ -139,7 +145,7 @@ export function ConfigPanel({ t, onClose, onSaved }) {
           <Button variant="secondary" size="sm" className="dshBrowserCtlCfgSave" disabled={saving === 'loading'} onClick={onClose}>
             {t('cancel')}
           </Button>
-          <Button variant="primary" size="sm" className="dshBrowserCtlCfgSave" disabled={saving === 'loading'} onClick={save}>
+          <Button variant="primary" size="sm" className="dshBrowserCtlCfgSave" disabled={!cfg || saving === 'loading'} onClick={save}>
             {saving === 'loading' ? t('saving') : saving === 'done' ? (<><span aria-hidden="true">{Svg.check}</span>{t('saved')}</>) : t('save')}
           </Button>
         </div>
