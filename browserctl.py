@@ -33,9 +33,11 @@ import http.client
 import ipaddress
 import json
 import os
+import platform
 import random
 import re
 import secrets as _secrets
+import signal
 import socket
 import struct
 import subprocess
@@ -68,7 +70,165 @@ del _std_stream
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
-FRPC = HERE / "frpc.exe"
+
+
+def _pick_frpc_binary():
+    """按运行平台挑 frpc 可执行文件(Linux 支持,2027-01-01)。
+
+    - Windows: 随包 frpc.exe
+    - Linux x86_64 / aarch64: 随包 frpc-linux-amd64 / frpc-linux-arm64
+    - 其它平台(或 Linux 其它架构): 用户自备的 frpc
+    - BC_FRPC_BIN 可显式覆盖(测试/排障)
+    """
+    override = os.environ.get("BC_FRPC_BIN")
+    if override:
+        return Path(override)
+    if os.name == "nt":
+        return HERE / "frpc.exe"
+    arch = (platform.machine() or "").strip().lower()
+    arch = {"x86_64": "amd64", "amd64": "amd64",
+            "aarch64": "arm64", "arm64": "arm64"}.get(arch, "")
+    cands = []
+    if arch:
+        cands.append(HERE / ("frpc-linux-%s" % arch))
+    cands.append(HERE / "frpc")   # 用户自备(macOS / 其它架构)沿用旧约定
+    for cand in cands:
+        if cand.exists():
+            return cand
+    return cands[0]
+
+
+FRPC = _pick_frpc_binary()
+
+
+def _ensure_frpc_executable():
+    """POSIX: 确保 frpc 有执行位(zip 解包 / 网页更新后常见 0644)。失败留给 spawn 报错。"""
+    if os.name == "nt":
+        return
+    try:
+        if FRPC.exists() and not os.access(str(FRPC), os.X_OK):
+            os.chmod(str(FRPC), 0o755)
+    except OSError:
+        pass
+
+
+def _linux_listen_table():
+    """Linux /proc/net/tcp(4|6) 的 LISTEN 表 -> [(port, inode, loopback_reachable)]。"""
+    out = []
+    for fn, fam in (("/proc/net/tcp", 4), ("/proc/net/tcp6", 6)):
+        try:
+            with open(fn, "r", encoding="ascii", errors="replace") as fh:
+                next(fh, None)
+                for line in fh:
+                    f = line.split()
+                    if len(f) < 10 or f[3] != "0A":
+                        continue
+                    try:
+                        addr_hex, port_hex = f[1].rsplit(":", 1)
+                        port = int(port_hex, 16)
+                        inode = f[9]
+                        if fam == 4:
+                            raw = struct.pack("<I", int(addr_hex, 16))
+                            reach = raw[0] == 127 or raw == b"\x00\x00\x00\x00"
+                        else:
+                            reach = int(addr_hex, 16) == 0  # [::] 通配
+                    except (ValueError, struct.error):
+                        continue
+                    out.append((port, inode, bool(reach)))
+        except OSError:
+            continue
+    return out
+
+
+def _linux_pids_for_inodes(inodes):
+    """Linux: socket inode 集合 -> 持有它的 pid 集合(扫描 /proc/<pid>/fd)。"""
+    wanted = set(str(x) for x in inodes if x)
+    pids = set()
+    if not wanted:
+        return pids
+    try:
+        names = os.listdir("/proc")
+    except OSError:
+        return pids
+    for name in names:
+        if not name.isdigit():
+            continue
+        fddir = "/proc/%s/fd" % name
+        try:
+            fds = os.listdir(fddir)
+        except OSError:
+            continue
+        for fd in fds:
+            try:
+                target = os.readlink(fddir + "/" + fd)
+            except OSError:
+                continue
+            if target.startswith("socket:[") and target[8:-1] in wanted:
+                pids.add(int(name))
+                break
+    return pids
+
+
+def _linux_ports_of_pid(pid):
+    """Linux: 指定 pid 持有的 LISTEN 端口(升序去重)。"""
+    try:
+        fddir = "/proc/%d/fd" % int(pid)
+        inodes = set()
+        for fd in os.listdir(fddir):
+            try:
+                target = os.readlink(fddir + "/" + fd)
+                if target.startswith("socket:["):
+                    inodes.add(target[8:-1])
+            except OSError:
+                continue
+        return sorted({p for p, i, _r in _linux_listen_table() if i in inodes})
+    except Exception:
+        return []
+
+
+def _linux_loopback_listen_ports():
+    """Linux 兜底探测候选:127.0.0.1 可达的 LISTEN 端口(升序去重)。"""
+    try:
+        return sorted({p for p, _i, r in _linux_listen_table() if r})
+    except Exception:
+        return []
+
+
+def _kill_pid(pid, timeout=3.0):
+    """结束单个进程:Windows 仍走 taskkill /T /F;POSIX 用 SIGTERM → 等 → SIGKILL。"""
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return
+    if pid <= 0:
+        return
+    try:
+        if os.name == "nt":
+            _run_hidden(["taskkill", "/PID", str(pid), "/T", "/F"],
+                        capture_output=True, timeout=15)
+            return
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            return
+        except PermissionError:
+            pass
+        end = time.time() + timeout
+        while time.time() < end:
+            if _pid_alive(pid) is False:
+                return
+            time.sleep(0.05)
+        if _pid_alive(pid) is True:
+            try:
+                os.kill(pid, signal.SIGKILL)
+            except OSError:
+                pass
+            for _ in range(20):
+                if _pid_alive(pid) is False:
+                    return
+                time.sleep(0.05)
+    except Exception:
+        return
 # 多 DSH 感知(2026-12-19):插件宿主半会注入 BC_DSH_CRED 指向「本 app」的凭据文件
 # (~/.dsh-harness/.credentials.yaml 等,由 DSH_PROFILE_DIR 上两级推导)。
 # 一台机器装多个 DSH(原版 + DSH NEXT)时,写死 ~/.dsh 会把别的 app 的密钥当成
@@ -752,7 +912,7 @@ def _env_int(name, maximum=65535):
 # 一台机器同时跑原版(DeepSeek Harness)和 DSH NEXT 时,旧探测链会把别的 app 当成自己:
 # state 缓存是装另一个 app 之前落下的旧值;全局 netstat 按端口号升序枚举,实测
 # 52359 < 63963,原版永远排在后面——用户在原版里扫码,手机被带进 dsh next 的面板。
-# 所以只要宿主报了名,就【只信宿主】:候选 = 宿主端口 + 本宿主 PID 的 LISTENING 端口,
+# 所以只要宿主报了名,就【只信宿主】:已给端口就只探这个端口；缺端口才按 PID 查找。
 # 绝不回退 state 缓存/DSH_WEB_URL/全局扫描。GUI 暂时没起来时宁可探测失败(fwd 会按
 # 请求热路径重试),也不能错控到另一个 DSH。BC_DSH_* 全缺省时走旧链,老环境逐字节不变。
 BC_DSH_PIN = str(os.environ.get("BC_DSH_PIN", "")).strip() != "0"
@@ -761,13 +921,26 @@ if BC_DSH_PIN and not BC_DSH_PORT:
     _m = re.search(r":(\d+)", os.environ.get("BC_DSH_ORIGIN", ""))
     BC_DSH_PORT = int(_m.group(1)) if _m else 0
 BC_DSH_HOST_PID = _env_int("BC_DSH_HOST_PID", 0xffffffff) if BC_DSH_PIN else 0
+# 仅在启动时选择。实验性 Remote 由官方浏览器配对签发逐设备会话，不复用旧令牌。
+_DSH_AUTH_MODE = os.environ.get("BC_DSH_AUTH_MODE", "").strip().lower() or "compat"
+if _DSH_AUTH_MODE not in ("compat", "remote"):
+    raise SystemExit("BC_DSH_AUTH_MODE 只能为 compat 或 remote")
+_DSH_REMOTE = _DSH_AUTH_MODE == "remote"
+if _DSH_REMOTE:
+    # 禁用 PID 猜测、旧缓存与全局扫描。只支持宿主明确声明的 IPv4 回环 HTTP。
+    _origin = os.environ.get("BC_DSH_ORIGIN", "").strip()
+    if (not BC_DSH_PIN or not _env_int("BC_DSH_PORT") or not BC_DSH_HOST_PID or
+            (_origin and _origin not in ("http://127.0.0.1:%d" % BC_DSH_PORT,
+                                         "http://127.0.0.1:%d/" % BC_DSH_PORT))):
+        raise SystemExit("官方浏览器配对需要明确绑定当前宿主进程和本机 HTTP 回环端口。")
+_dsh_probe_state = {"reason": "", "port": None}
 
 
 def dsh_candidates():
     """候选端口。
 
     宿主绑定(BC_DSH_PORT/BC_DSH_HOST_PID 存在且 BC_DSH_PIN≠0)时【只信宿主】:
-      ① BC_DSH_PORT(宿主 origin 解析) → ② 本宿主 PID 名下的 127.0.0.1 LISTENING 端口。
+      优先 BC_DSH_PORT；仅旧环境未提供时才按 PID 查 127.0.0.1 LISTENING。
     绝不回退 state 缓存/DSH_WEB_URL/全局 netstat 扫描——多 DSH 机器上那三条会把
     别的 app 当成自己(缓存陈旧 + netstat 按端口号升序,见上方块注释)。
 
@@ -775,26 +948,33 @@ def dsh_candidates():
     state 缓存 → DSH_WEB_URL 环境变量 → netstat(按 DSH 进程名,兼容 DSH NEXT.exe /
     DeepSeek Harness.exe)。
     """
-    if BC_DSH_PIN and (BC_DSH_PORT or BC_DSH_HOST_PID):
+    if BC_DSH_PIN and BC_DSH_PORT:
+        # 同一 PID 可以同时运行官方 Web 和 WorkBuddy 等其他服务，不能把凭据送错。
+        return [BC_DSH_PORT]
+    if _DSH_REMOTE:
+        return []  # 原生配对不能从缓存或端口扫描推断上游
+    if BC_DSH_PIN and BC_DSH_HOST_PID:
         ports = []
-        if BC_DSH_PORT:
-            ports.append(BC_DSH_PORT)
         if BC_DSH_HOST_PID:
             try:
-                # 只按 PID 精确匹配本宿主进程的 127.0.0.1 LISTENING,不需要 tasklist——
-                # GUI 监听者就是插件宿主所在进程(实测原版 42072→63963、NEXT 36012→52359)。
-                ns = _run_hidden(
-                    ["netstat", "-ano", "-p", "tcp"], capture_output=True, text=True,
-                    errors="replace", timeout=15,
-                ).stdout
-                for line in ns.splitlines():
-                    f = line.split()
-                    if len(f) >= 5 and f[3] == "LISTENING" and f[1].startswith("127.0.0.1:"):
-                        try:
-                            if int(f[4]) == BC_DSH_HOST_PID:
-                                ports.append(int(f[1].rsplit(":", 1)[1]))
-                        except ValueError:
-                            pass
+                if os.name != "nt":
+                    # Linux: /proc/<pid>/fd 的 socket inode → /proc/net/tcp 的 LISTEN 端口
+                    ports = _linux_ports_of_pid(BC_DSH_HOST_PID)
+                else:
+                    # 只按 PID 精确匹配本宿主进程的 127.0.0.1 LISTENING,不需要 tasklist——
+                    # GUI 监听者就是插件宿主所在进程(实测原版 42072→63963、NEXT 36012→52359)。
+                    ns = _run_hidden(
+                        ["netstat", "-ano", "-p", "tcp"], capture_output=True, text=True,
+                        errors="replace", timeout=15,
+                    ).stdout
+                    for line in ns.splitlines():
+                        f = line.split()
+                        if len(f) >= 5 and f[3] == "LISTENING" and f[1].startswith("127.0.0.1:"):
+                            try:
+                                if int(f[4]) == BC_DSH_HOST_PID:
+                                    ports.append(int(f[1].rsplit(":", 1)[1]))
+                            except ValueError:
+                                pass
             except Exception as e:
                 # 不能裸吞,节流记日志,口径同旧链(kb/04 第 12 条)
                 now = time.time()
@@ -818,31 +998,36 @@ def dsh_candidates():
     if m:
         ports.append(int(m.group(1)))
     try:
-        # 不用 /FI 按名过滤:一次全列,本地按名字集合筛——两个进程名一次拿全,
-        # 也避开 /FI 参数里带空格的名字在不同系统上的引号差异。
-        # errors="replace":个别机器 locale 编码对不上时只损显示,不炸整个探测。
-        out = _run_hidden(
-            ["tasklist", "/FO", "CSV", "/NH"],
-            capture_output=True, text=True, errors="replace", timeout=15,
-        ).stdout
-        pids = set()
-        for x in out.splitlines():
-            f = x.split('","')
-            if len(f) >= 2 and f[0].strip('"').lower() in DSH_PROCESS_NAMES:
-                try:
-                    pids.add(int(f[1]))
-                except ValueError:
-                    pass
-        if pids:
-            ns = _run_hidden(
-                ["netstat", "-ano", "-p", "tcp"], capture_output=True, text=True, errors="replace", timeout=15,
+        if os.name != "nt":
+            # Linux 兜底(无宿主绑定):/proc/net/tcp 里 127.0.0.1 可达的 LISTEN 端口,
+            # 交给 probe_dsh 的 401 登录页特征复核身份。正常插件路径走 BC_DSH_PORT。
+            ports.extend(_linux_loopback_listen_ports())
+        else:
+            # 不用 /FI 按名过滤:一次全列,本地按名字集合筛——两个进程名一次拿全,
+            # 也避开 /FI 参数里带空格的名字在不同系统上的引号差异。
+            # errors="replace":个别机器 locale 编码对不上时只损显示,不炸整个探测。
+            out = _run_hidden(
+                ["tasklist", "/FO", "CSV", "/NH"],
+                capture_output=True, text=True, errors="replace", timeout=15,
             ).stdout
-            for line in ns.splitlines():
-                f = line.split()
-                if len(f) >= 5 and f[3] == "LISTENING" and f[1].startswith("127.0.0.1:"):
-                    pid = int(f[4])
-                    if pid in pids:
-                        ports.append(int(f[1].rsplit(":", 1)[1]))
+            pids = set()
+            for x in out.splitlines():
+                f = x.split('","')
+                if len(f) >= 2 and f[0].strip('"').lower() in DSH_PROCESS_NAMES:
+                    try:
+                        pids.add(int(f[1]))
+                    except ValueError:
+                        pass
+            if pids:
+                ns = _run_hidden(
+                    ["netstat", "-ano", "-p", "tcp"], capture_output=True, text=True, errors="replace", timeout=15,
+                ).stdout
+                for line in ns.splitlines():
+                    f = line.split()
+                    if len(f) >= 5 and f[3] == "LISTENING" and f[1].startswith("127.0.0.1:"):
+                        pid = int(f[4])
+                        if pid in pids:
+                            ports.append(int(f[1].rsplit(":", 1)[1]))
     except Exception as e:
         # 不能裸吞:旧版编码问题炸在这里时,日志只剩「未探测到 DSH Web 端口」,
         # 根因(解码失败/超时/被 AV 拦 tasklist)一条都看不到,只能靠猜。
@@ -878,7 +1063,11 @@ def _probe_dsh_direct(port, timeout):
                 return "HTTP %d，预期 401" % resp.status
             # 分段读取，标题跨包也能识别；一旦匹配就关闭，不等待整个登录页。
             body = bytearray()
-            limit = 4096 if BC_DSH_PIN and port == BC_DSH_PORT else 1024
+            primary = BC_DSH_PIN and port == BC_DSH_PORT
+            mime = (resp.getheader("Content-Type") or "").split(";", 1)[0].strip().lower()
+            if mime and mime not in ("text/plain", "text/html"):
+                return "HTTP 401，非 DSH 登录页类型"
+            limit = 32768 if primary and mime == "text/html" else (4096 if primary else 1024)
             while len(body) < limit:
                 if time.monotonic() >= deadline:
                     raise TimeoutError()
@@ -886,8 +1075,14 @@ def _probe_dsh_direct(port, timeout):
                 if not block:
                     break
                 body.extend(block)
-                if any(marker in body for marker in _DSH_401_MARKERS):
+                if not _DSH_REMOTE and any(marker in body for marker in _DSH_401_MARKERS):
                     return ""
+                # 标题会随版本/语言变化。新版还可由宿主绑定 + 成对出现的官方组件和脚本确认。
+                if primary and mime == "text/html" and b"<dsh-device-pairing>" in body \
+                        and b'./pairing/client.js' in body:
+                    return ""
+            if primary and body == b"unauthorized" and mime in ("", "text/plain"):
+                return "HTTP 401，未加载 DSH 登录页，请在电脑端运行连接体检"
             return "HTTP 401，登录页特征不匹配（已读 %d 字节）" % len(body)
     finally:
         conn.close()
@@ -904,6 +1099,8 @@ def probe_dsh(port, timeout=2.0):
         try:
             reason = _probe_dsh_direct(port, seconds)
             if not reason:
+                if primary:
+                    _dsh_probe_state.update(reason="", port=port)
                 return True
         except (socket.timeout, TimeoutError, ConnectionResetError, http.client.RemoteDisconnected) as e:
             if primary and attempt == 1:
@@ -914,6 +1111,8 @@ def probe_dsh(port, timeout=2.0):
             code = getattr(e, "winerror", None) or getattr(e, "errno", None)
             reason = type(e).__name__ + (" (%d)" % code if isinstance(code, int) else "")
         break
+    if primary:
+        _dsh_probe_state.update(reason="auth" if "未加载 DSH 登录页" in reason else "probe", port=port)
     _aux_warn("dsh-probe" if primary else "dsh-candidate",
               "本机直连失败 port=%d attempts=%d elapsed=%dms: %s" %
               (port, attempt, (time.monotonic() - started) * 1000, reason))
@@ -978,6 +1177,8 @@ def load_secret():
 
 def mint_cookie(days=COOKIE_LIFETIME_DAYS):
     """铸出合法的 dsh-auth Cookie(authority 绑定 remote.ymzcc.com)。"""
+    if _DSH_REMOTE:
+        raise SystemExit("官方浏览器配对模式不使用兼容登录凭据。")
     key = load_secret()
     now = int(time.time() * 1000)
     payload = {"version": 1, "authority": AUTHORITY, "issuedAt": now,
@@ -1006,7 +1207,7 @@ _cookie_refresh_key_sig = [None]
 
 
 def _dsh_cookie_refresh_tick():
-    if not os.environ.get("BC_DSH_CRED"):
+    if _DSH_REMOTE or not os.environ.get("BC_DSH_CRED"):
         return
     try:
         sig = hashlib.sha256(load_secret()).digest()
@@ -5107,9 +5308,10 @@ def _upstream_drop_all():
 def resolve_dsh():
     with _gate_lock:
         cached = _gate_cache["port"]
-    # 每请求只对缓存端口做一次本地 TCP 探测(约 0.2 ms):DSH 换端口能立刻发现,
-    # 同时避免每 5 秒重跑一次 netstat/进程枚举(高并发时那才是偶发 2 s 卡顿的来源)。
-    if cached and _port_open(cached, timeout=0.25):
+        checked = _gate_cache.get("checked", 0)
+    # 短缓存内仍查 TCP。到期重新确认匿名登录特征，不能一直把端口开放当作 DSH。
+    if (cached and (not BC_DSH_PIN or not BC_DSH_PORT or cached == BC_DSH_PORT)
+            and checked and 0 <= time.monotonic() - checked < 10 and _port_open(cached, timeout=0.25)):
         return cached
     port = None
     try:
@@ -5119,11 +5321,11 @@ def resolve_dsh():
     with _gate_lock:
         changed = _gate_cache["port"] != port
         _gate_cache["port"], _gate_cache["ts"] = port, time.time()
+        _gate_cache["checked"] = time.monotonic()
     if changed:
         # DSH 重启/换端口:旧 keep-alive 连接全部作废,防止跨代复用
         _upstream_drop_all()
     return port
-
 
 # ---- 经本机管理员授权的回环 HTTP 只读预览 ----
 # 独立命名空间：本块由 build_gate.py 拼入单文件，不作为模块 import。
@@ -6166,9 +6368,15 @@ def _bootstrap_secret():
     except Exception:
         pass
     cand = _secrets.token_hex(32)
-    # setdefault 的返回值是已有密钥或 None；mutator 必须返回整个 state dict，
-    # 不能把候选字符串当成 update_state 的覆盖值（历史曾因此毁过 state）。
-    st = update_state(lambda x: x.setdefault("bootstrap_secret", cand) or x)
+    # setdefault 的返回值是「密钥本身」(不管本次是否新建);mutator 必须返回整个 state
+    # dict,不能把候选字符串当成 update_state 的覆盖值。2027-01-01 实测首次生成时
+    # `setdefault(...) or x` 返回的就是 cand 字符串 → 触发「mutator 返回 str」警告
+    # (update_state 兜底没毁 state,但告警必须消掉)。
+    def _ensure_bootstrap_secret(x):
+        x.setdefault("bootstrap_secret", cand)
+        return x
+
+    st = update_state(_ensure_bootstrap_secret)
     return st.get("bootstrap_secret") or cand
 
 def _b64u(b):
@@ -9579,6 +9787,8 @@ def _usage_hour_of(ms):
 
 def _usage_rpc(method, payload, argname, timeout=USAGE_RPC_TIMEOUT):
     """直调 DSH 本体 RPC（kb/26 通道）。返回 result.value；失败抛 _UsageError。"""
+    if _DSH_REMOTE:
+        raise _UsageError("官方浏览器配对模式不允许后台复用设备登录。", global_failure=True)
     port = None
     try:
         port = resolve_dsh()
@@ -12331,6 +12541,8 @@ class GateHandler(BaseHTTPRequestHandler):
     def _has_dsh_cookie(self):
         """请求是否带"已配对"的 DSH 授权 Cookie(仅由配对 claim / 引导 bootstrap 发放)。
         2FA 关闭时用它充当进入凭证:裸 URL 无此 Cookie → 不展示任何内容。"""
+        if _DSH_REMOTE:
+            return False
         try:
             st = gate_state()
             cn, cv = st.get("cookie_name"), st.get("cookie_value")
@@ -12544,12 +12756,216 @@ class GateHandler(BaseHTTPRequestHandler):
         # 这里。verified 键缺省按 True:闸机重启恢复的历史会话与旧版本持久化会话
         # (做实上线前铸的)不被集体踢出重验。
         with _gate_lock:
-            _sess_verified = bool((_sessions.get(dev) or {}).get("verified", True))
+            session = _sessions.get(dev) or {}
+            # Remote 重启后不继承旧版缺少 verified 标志的 2FA 信任，先回到闸机验证页。
+            _sess_verified = (session.get("verified") is True if _DSH_REMOTE
+                              else bool(session.get("verified", True)))
         if not _sess_verified:
             self._gate_need_verify = True
             return False
         self._stage_gate_cookie_renewal(dev)
         return True
+    # 可选 BC_DSH_AUTH_MODE=remote。入口仍在 _dispatch 的设备、签名、2FA 之后。
+    # 只使用官方匿名配对协议；不获取桌面凭据、登录链接，也不代用户同意。
+    _remote_grants = OrderedDict()  # (设备，外层会话摘要) -> 私有数据，不随会话落盘
+    _remote_paths = ("/pairing/request", "/pairing/status", "/pairing/cancel")
+
+    def _remote_session(self, port):
+        if not BC_DSH_PIN or not BC_DSH_PORT or port != BC_DSH_PORT:
+            return None
+        st = gate_state()
+        raw = self._gate_cookie_raw()
+        if not raw or not st.get("link_secret"):
+            return None
+        dev = gate_check_cookie(raw, st["link_secret"])
+        if not dev or dev in _gate_kicked_set() or gate_cookie_is_temporary(raw, st["link_secret"]):
+            return None
+        # 同一设备标识可能被重新使用，不能只凭 dev 继承授权。外层换票后需重新确认。
+        slot = (dev, hashlib.sha256(raw.encode()).digest())
+        with _gate_lock:
+            session = _sessions.get(dev)
+            if (not session or session.get("temp") or session.get("verified") is False or
+                    (st.get("totp_enabled") and session.get("verified") is not True)):
+                return None
+            grants = GateHandler._remote_grants
+            rec = grants.get(slot)
+            if rec is None or rec["port"] != port or rec["session"] is not session:
+                rec = {"session": session, "port": port, "slot": slot, "cookie": "", "ticket": None}
+                grants[slot] = rec
+            grants.move_to_end(slot)
+            while len(grants) > 256:
+                grants.popitem(last=False)
+            return rec
+
+    @staticmethod
+    def _remote_live(rec):
+        # 调用方持 _gate_lock。踢人、重配、闸机重启都会使旧申请/票据失效。
+        return (GateHandler._remote_grants.get(rec["slot"]) is rec and
+                _sessions.get(rec["slot"][0]) is rec["session"])
+
+    @staticmethod
+    def _remote_prune():
+        # housekeeping 持锁调用；踢出、过期和重新配对后不必等到下次访问才释放私有数据。
+        for slot, rec in list(GateHandler._remote_grants.items()):
+            if not GateHandler._remote_live(rec):
+                del GateHandler._remote_grants[slot]
+            elif rec["ticket"] and rec["ticket"]["expires"] < time.monotonic():
+                rec["ticket"] = None
+
+    def _remote_login_page(self):
+        # 复用 DSH 自带的匿名配对组件，而非把整张含 Token 输入框的本机登录页暴露给中继。
+        self._send(401, """<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>DSH 官方浏览器配对</title>
+<style>body{color-scheme:light dark;margin:0;font:15px/1.6 system-ui,sans-serif;background:Canvas;color:CanvasText}
+main{max-width:30rem;margin:8vh auto;padding:1.5rem}h1{font-size:1.4rem}p{margin:0 0 1rem}</style></head>
+<body><main><h1>DSH 官方浏览器配对</h1><p>发起配对后，请电脑所有者在已登录的 DSH 网页中查看配对申请。核对两端的验证码，只批准自己信任的设备。批准后，此设备将获得该主机的所有者权限。</p>
+<p>请勿发送登录链接或密钥。闸机重启后需重新确认。</p><dsh-device-pairing></dsh-device-pairing>
+<noscript>请使用启用 JavaScript 的浏览器。</noscript></main><script defer src="./pairing/client.js"></script></body></html>""",
+                   headers=[("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'unsafe-inline'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'"),
+                            ("Referrer-Policy", "no-referrer"), ("X-Content-Type-Options", "nosniff")])
+
+    def _remote_exchange(self, rec, path):
+        """官方网页申请/取结果/取消。只关联本次申请；收据、正文和票据不落盘、不写日志。"""
+        if (self.command != "POST" or not self._csrf_ok() or
+                (self.headers.get("Sec-Fetch-Site") or "").lower() != "same-origin" or
+                (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower() != "application/json"):
+            self._send_json(403, {"status": "invalid"})
+            return
+        try:
+            if any(len(self.headers.get_all(k) or []) > 1 for k in ("Content-Length", "Transfer-Encoding", "Content-Type")):
+                raise ValueError()
+            if self.headers.get("Transfer-Encoding"):
+                if self.headers.get("Content-Length") or self.headers["Transfer-Encoding"].lower() != "chunked":
+                    raise ValueError()
+                raw = self._read_chunked_body(1024)
+            else:
+                length = int(self.headers.get("Content-Length") or 0)
+                if not 0 < length <= 1024:
+                    raise ValueError()
+                raw = self.rfile.read(length)
+            if not raw or (not self.headers.get("Transfer-Encoding") and len(raw) != length):
+                raise ValueError()
+            self._req_body_consumed = True
+            data = json.loads(raw.decode("utf-8"))
+            if (not isinstance(data, dict) or set(data) != {"id", "secret"} or
+                    not re.fullmatch(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", data["id"]) or
+                    not re.fullmatch(r"[A-Za-z0-9_-]{43}", data["secret"])):
+                raise ValueError()
+        except (TypeError, ValueError, RecursionError, OSError):
+            self.close_connection = True
+            self._send_json(400, {"status": "invalid"})
+            return
+        # DSH 的已批准结果可以重复领取。每台设备独立生成上游请求秘密，不能跨设备重放。
+        with _gate_lock:
+            ticket = rec["ticket"]
+            if not ticket or ticket["expires"] < time.monotonic() or ticket["client"] != data:
+                ticket = None
+                if path == "/pairing/request" and self._remote_live(rec):
+                    ticket = {"client": data, "secret": _secrets.token_urlsafe(32),
+                              "expires": time.monotonic() + 300}
+                    rec["ticket"] = ticket
+            cookie = rec["cookie"]
+        if not ticket:
+            self._send_json(200, {"status": "expired"})
+            return
+        origin = "http://127.0.0.1:%d" % rec["port"]
+        headers = {"Origin": origin, "Sec-Fetch-Site": "same-origin", "Content-Type": "application/json",
+                   "User-Agent": (self.headers.get("User-Agent") or "")[:200], "Connection": "close"}
+        if cookie:
+            headers["Cookie"] = cookie
+        conn = http.client.HTTPConnection("127.0.0.1", rec["port"], timeout=6)
+        try:
+            conn.request("POST", path, json.dumps({"id": data["id"], "secret": ticket["secret"]}), headers)
+            with conn.getresponse() as resp:
+                status = resp.status
+                if status == 401:
+                    self._remote_rejected(rec, cookie)
+                if status != 200:
+                    self._send_json(status if status in (400, 403, 429) else 503,
+                                    {"status": "busy" if status == 429 else "unavailable"})
+                    return
+                payload = resp.read(8193)
+                if len(payload) > 8192 or resp.headers.get_content_type() != "application/json":
+                    raise ValueError()
+                reply = json.loads(payload.decode("utf-8"))
+                issued = resp.headers.get_all("Set-Cookie") or []
+            if not isinstance(reply, dict):
+                raise ValueError()
+            if path == "/pairing/request":
+                if (reply.get("id") != data["id"] or reply.get("secret") != ticket["secret"] or
+                        reply.get("authority") != origin or not re.fullmatch(r"[23456789ABCDEFGHJKLMNPQRSTUVWXYZ]{8}", reply.get("code", "")) or
+                        any(type(reply.get(k)) is not int or reply[k] <= 0 for k in ("expiresInMs", "pollIntervalMs"))):
+                    raise ValueError()
+                result = {**data, "code": reply["code"], "authority": origin, "sourceIp": None,
+                          "expiresInMs": reply["expiresInMs"], "pollIntervalMs": reply["pollIntervalMs"]}
+            else:
+                state = reply.get("status")
+                if state not in ("pending", "expired", "denied", "cancelled", "completed"):
+                    raise ValueError()
+                result = {"status": state}
+                if state == "completed":
+                    if path != "/pairing/status" or len(issued) != 1:
+                        raise ValueError()
+                    grant = issued[0].split(";", 1)[0]
+                    expected = "dsh-remote-" + b64url_encode(hashlib.sha256(origin.encode()).digest())
+                    name, _, value = grant.partition("=")
+                    if name != expected or not re.fullmatch(r"v[23]\.[A-Za-z0-9_-]{1,4096}\.[A-Za-z0-9_-]{43}", value):
+                        raise ValueError()
+                    with _gate_lock:
+                        if (not self._remote_live(rec) or rec["ticket"] is not ticket or
+                                ticket["expires"] < time.monotonic()):
+                            raise ValueError()
+                        rec["cookie"] = grant
+            self._send_json(200, result)
+        except (OSError, http.client.HTTPException, TypeError, ValueError, RecursionError):
+            self._send_json(503, {"status": "unavailable"})
+        finally:
+            conn.close()
+
+    def _remote_prepare(self, port, websocket=False):
+        """已过闸机门禁；None 表示已应答，元组表示允许继续由上游鉴权。"""
+        rec = self._remote_session(port)
+        if rec is None:
+            self._send_json(403, {"error": "请先完成长期配对，再由 DSH 所有者确认浏览器登录。"})
+            return None
+        target = urllib.parse.urlsplit(self.path)
+        path = target.path
+        query = urllib.parse.parse_qs(target.query, keep_blank_values=True)
+        decoded = urllib.parse.unquote(path)
+        if (not self.path.startswith("/") or target.netloc or "\\" in decoded or
+                any(s in (".", "..") for s in decoded.split("/")) or
+                decoded.rstrip("/") == "/connect" or "token" in query or "login" in query or
+                (decoded.startswith("/pairing/") and (websocket or path != decoded or target.query or
+                  path not in self._remote_paths + ("/pairing/client.js",)))):
+            self._send_json(403, {"error": "官方浏览器模式仅支持所有者确认配对。"})
+            return None
+        if path in self._remote_paths and not websocket:
+            self._remote_exchange(rec, path)
+            return None
+        cookie = rec["cookie"]
+        if path == "/pairing/client.js":
+            if self.command in ("GET", "HEAD"):
+                return rec, ""  # 脚本是匿名资源
+            self._send_json(405, {"status": "invalid"})
+            return None
+        if not cookie:
+            if path == "/" and self.command in ("GET", "HEAD") and not websocket:
+                self._remote_login_page()
+            else:
+                self._send_json(401, {"error": "请先在 DSH 网页上核对并批准这台设备的配对。"})
+            return None
+        if websocket and (self.command != "GET" or (self.headers.get("Upgrade") or "").lower() != "websocket"):
+            self._send_json(400, {"status": "invalid"})
+            return None
+        return rec, cookie
+
+    @staticmethod
+    def _remote_rejected(rec, used):
+        # 较早请求的 401 不能撤掉之后新批准的授权。
+        with _gate_lock:
+            if used and rec["cookie"] == used:
+                rec["cookie"] = ""
+                rec["ticket"] = None
     # ---- WebSocket 原始中继 ----
 
     # 防呆 B(2026-11-28):WS 槽饱和自愈状态。用类属性而非模块级全局——
@@ -12631,10 +13047,14 @@ class GateHandler(BaseHTTPRequestHandler):
         if not port:
             self._send(502, "闸机暂时无法确认本机 DSH Web 服务，请稍后重试。", "text/plain; charset=utf-8")
             return
+        native = self._remote_prepare(port, websocket=True) if _DSH_REMOTE else None
+        if _DSH_REMOTE and native is None:
+            return
+        authority = "127.0.0.1:%d" % port if native else AUTHORITY
         head = self.raw_requestline
         _seg = []
         try:
-            _st = gate_state()
+            _st = {} if native else gate_state()
             _cn, _cv = _st.get("cookie_name"), _st.get("cookie_value")
         except Exception:
             _cn = _cv = None
@@ -12642,6 +13062,8 @@ class GateHandler(BaseHTTPRequestHandler):
         # 必须合并成一份;② 请求自带的同名 DSH cookie 必须整体替换而非"有就不注"
         # (App 恢复的旧 dsh cookie 直达 DSH → WS 握手 401 → 面板永远「重新连接中」)。
         for k, v in self.headers.items():
+            if native and k.lower() in ("cookie", "authorization", "proxy-authorization", "x-bc-admin"):
+                continue
             if k.lower() == "cookie":
                 for s in (v or "").split(";"):
                     if s.strip():
@@ -12651,13 +13073,15 @@ class GateHandler(BaseHTTPRequestHandler):
                 # Host 无条件改写 authority(与 HTTP 反代同一修复对齐,2026-11-08):
                 # WS 握手同样校验 dsh-auth Cookie 的 authority,Host 带端口
                 # (本机直连 127.0.0.1:3080)时 DSH 401,面板永远「重新连接中」。
-                head += ("Host: %s\r\n" % AUTHORITY).encode("latin-1")
+                head += ("Host: %s\r\n" % authority).encode("latin-1")
                 continue
             if k.lower() == "origin":
-                head += ("Origin: http://%s\r\n" % AUTHORITY).encode("latin-1")
+                head += ("Origin: http://%s\r\n" % authority).encode("latin-1")
                 continue
             head += ("%s: %s\r\n" % (k, v)).encode("latin-1", "replace")
-        if _cn and _cv:
+        if native:
+            _seg = [native[1]]
+        elif _cn and _cv:
             _seg = [s for s in _seg if not s.startswith(_cn + "=")]
             _seg.append("%s=%s" % (_cn, _cv))
         if _seg:
@@ -12732,6 +13156,11 @@ class GateHandler(BaseHTTPRequestHandler):
                             continue
                         head = bytes(buf[:i + 4])
                         del buf[:i + 4]
+                        if native:
+                            head = b"\r\n".join(line for line in head.split(b"\r\n")
+                                                if not line.lower().startswith(b"set-cookie:"))
+                            if head.startswith(b"HTTP/1.1 401 "):
+                                self._remote_rejected(*native)
                         if inject_pmd and b"101 Switching Protocols" in head \
                                 and b"sec-websocket-extensions" not in head.lower():
                             # 对客户端注入压缩协商(客户端报价了,DSH 不支持 → 闸机桥接)
@@ -13242,7 +13671,7 @@ class GateHandler(BaseHTTPRequestHandler):
         # 省掉 DSH 全量生成(实测 0.45s/次)。kb/06 第 15 条:发送阶段客户端断开
         # (BrokenPipe 等)必须就地吞掉,否则线程静默死亡 → 公网 502 无日志。
         try:
-            if self._html_304_shortcircuit(extra_set_cookie):
+            if not _DSH_REMOTE and self._html_304_shortcircuit(extra_set_cookie):
                 return
         except (BrokenPipeError, ConnectionResetError, OSError):
             return
@@ -13250,8 +13679,16 @@ class GateHandler(BaseHTTPRequestHandler):
             pass
         port = resolve_dsh()
         if not port:
+            if _dsh_probe_state.get("reason") == "auth":
+                self._send(502, "<h1>DSH 登录服务未就绪</h1><p>已连接到电脑，但 DSH 没有返回登录页。"
+                                "请在电脑端打开远程助手的“连接体检”，检查官方认证服务和凭据锁。</p>",
+                           headers=[("X-Gate-Diagnostic", "dsh_login_unavailable")])
+                return
             self._send(502, "<h1>502</h1><p>已连接到电脑，但闸机暂时无法确认 DeepSeek 助手的 Web 服务。</p>"
                             "<p>请确认电脑上的助手已启动，稍后刷新。若持续出现，请在远程助手插件中导出诊断日志。</p>")
+            return
+        native = self._remote_prepare(port) if _DSH_REMOTE else None
+        if _DSH_REMOTE and native is None:
             return
         body = None
         length = self.headers.get("Content-Length")
@@ -13294,7 +13731,7 @@ class GateHandler(BaseHTTPRequestHandler):
             return
         # 静态资源压缩缓存命中:内容寻址 URL + 客户端收 gzip + 本次不带 Set-Cookie。
         # 命中即回,不再碰 DSH 上游(省一次上游往返 + gzip 重压)。
-        if self.command == "GET" and not extra_set_cookie \
+        if not native and self.command == "GET" and not extra_set_cookie \
                 and self._accepts_gzip():
             hit = GateHandler._asset_cache_get(self.path)
             if hit:
@@ -13339,18 +13776,19 @@ class GateHandler(BaseHTTPRequestHandler):
         for _rw_key in [k for k in fwd_headers.keys()
                         if k.lower() in ("host", "origin", "referer")]:
             del fwd_headers[_rw_key]
-        fwd_headers["Host"] = AUTHORITY
-        fwd_headers["Origin"] = "http://%s" % AUTHORITY
-        fwd_headers["Referer"] = "http://%s/" % AUTHORITY
+        authority = "127.0.0.1:%d" % port if native else AUTHORITY
+        fwd_headers["Host"] = authority
+        fwd_headers["Origin"] = "http://%s" % authority
+        fwd_headers["Referer"] = "http://%s/" % authority
         # 上游 keep-alive:池按端口分桶,DSH 换端口时 resolve_dsh 整池作废
         fwd_headers["Connection"] = "keep-alive"
         # 2026-11-07:边缘 Lua 改写 Cookie 时会同时保留原 Cookie 头和重写后的
         # Cookie 头(大小写不同,如 Cookie/cookie),两条都会原样转发到 DSH,
         # DSH 取其中一条 → 过期值复活 → 401。这里先把所有 Cookie 头合并成一份。
         try:
-            _ck_merge = "; ".join(seg for k, v in self.headers.items()
-                                  if k.lower() == "cookie"
-                                  for seg in (v or "").split(";") if seg.strip())
+            _ck_merge = native[1] if native else "; ".join(
+                seg for k, v in self.headers.items() if k.lower() == "cookie"
+                for seg in (v or "").split(";") if seg.strip())
             for _ck_key in [k for k in fwd_headers.keys() if k.lower() == "cookie"]:
                 del fwd_headers[_ck_key]
             if _ck_merge:
@@ -13363,7 +13801,7 @@ class GateHandler(BaseHTTPRequestHandler):
         # App 端 restoreCookies 会把几天前的旧 dsh cookie 一并恢复,旧值对着
         # 已重启的 DSH web 恒 401,曾经"缺了才补"的策略让 App 端永远打不开面板。
         try:
-            _st = gate_state()
+            _st = {} if native else gate_state()
             _cn, _cv = _st.get("cookie_name"), _st.get("cookie_value")
             if _cn and _cv:
                 _ck = fwd_headers.get("Cookie") or ""
@@ -13374,6 +13812,16 @@ class GateHandler(BaseHTTPRequestHandler):
                 fwd_headers["Cookie"] = (_ck + "; " if _ck else "") + "%s=%s" % (_cn, _cv)
         except Exception:
             pass
+        if native:
+            # 上游逐设备登录：绝不附带代理、桌面或共享认证；外层插件路由仍需已验证的闸机会话。
+            for key in list(fwd_headers):
+                if key.lower() in ("authorization", "proxy-authorization", "x-bc-admin", "cookie",
+                                    "if-none-match", "if-modified-since"):
+                    del fwd_headers[key]
+            if native[1]:
+                fwd_headers["Cookie"] = native[1]
+                if urllib.parse.urlsplit(self.path).path.startswith("/browserctl/api/"):
+                    fwd_headers["Cookie"] += "; %s=%s" % (GATE_COOKIE, self._gate_cookie_raw())
         if body is not None:
             # 同理:客户端(尤其 Node 反代)的 content-length 是小写键,直接再写
             # 大写 Content-Length 会双值重复,先按大小写无关清干净再写。
@@ -13423,11 +13871,20 @@ class GateHandler(BaseHTTPRequestHandler):
                                 "若持续出现，请在电脑端确认 DeepSeek 助手已启动。</p>"
                                 % self._upstream_err_hint(e2))
                 return
+        if native and resp.status == 401:
+            self._remote_rejected(*native)
+            if self._is_panel_root():
+                resp.close()
+                _upstream_release(port, conn, reusable=False)
+                self._remote_login_page()
+                return
         streaming = False
         resp_headers = []
         upstream_len = 0
         for k, v in resp.getheaders():
             lk = k.lower()
+            if native and lk == "set-cookie":
+                continue
             if lk in self.HOP_HEADERS:
                 if lk == "transfer-encoding" and "chunked" in v.lower():
                     streaming = True
@@ -13537,7 +13994,7 @@ class GateHandler(BaseHTTPRequestHandler):
             data = b"".join(parts)
             # 上游(DSH/插件)返回 4xx/5xx:把拦截层与响应体摘要记进事件环,
             # 诊断导出可直读(见 _note_upstream_error 注释,2026-12-18)。
-            if resp.status >= 400:
+            if resp.status >= 400 and not native:
                 self._note_upstream_error(resp.status, resp_headers, data)
             if panel_root_html:
                 data = self._inject_pwa_tags(data)  # 在压缩前注入,ETag 才覆盖注入后的字节
@@ -13559,6 +14016,8 @@ class GateHandler(BaseHTTPRequestHandler):
                 if not any(k.lower() == "x-dsh-root-cache" for k, _ in resp_headers):
                     resp_headers.append(("X-Dsh-Root-Cache", "separated-v1"))
             data = self._maybe_gzip(data, resp_headers)  # 先压缩:ETag 必须对应真实发出的字节
+            if native:
+                cache_ctl = None  # 不按 UA 共享认证后的文档、身份相关资源或 304
             if cache_ctl:
                 etag = '"%s"' % hashlib.sha1(data).hexdigest()[:20]
                 # 记录最近一次真实拉取的根页面 ETag,供 _html_304_shortcircuit 早退;
@@ -13593,7 +14052,7 @@ class GateHandler(BaseHTTPRequestHandler):
                 # 内容寻址静态资源(非面板根、非注入过工具条的 HTML)存进压缩缓存
                 if not panel_root_html and not is_html_doc and self.command == "GET" and not extra_set_cookie:
                     self._asset_cache_put(self.path, resp_headers, data, etag)
-        elif resp.status == 200:
+        elif resp.status == 200 and not native:
             # 流式(chunked)响应拿不到完整正文,算不了 ETag,但缓存头照样能给:
             # DSH 的 /assets/* 就是 chunked 返回的,不给头的话只能靠 nginx 兜。
             cache_ctl = self._cache_policy(self.path)
@@ -13607,6 +14066,9 @@ class GateHandler(BaseHTTPRequestHandler):
         # Connection 头决定(客户端发 close 才断)。非流式有准确 Content-Length、
         # 流式有 chunked 终止符,两种帧格式都支持复用,不会再出现"响应帧错位"。
         stream_drained = False
+        if native:
+            resp_headers = [(k, v) for k, v in resp_headers if k.lower() not in ("cache-control", "etag", "expires")]
+            resp_headers.append(("Cache-Control", "private, no-store"))
         self.send_response(resp.status)
         if streaming:
             self.send_header("Transfer-Encoding", "chunked")
@@ -14026,19 +14488,17 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
         session_only=True:临时配对被手机 App 扫到,只签发短时(1 小时)DSH cookie——
         App 即使把 Cookie 存下来,payload 的 expiresAt 很快过期,下次打开仍需重扫,
         杜绝"临时链接被 App 长期占用"。"""
-        if session_only:
-            name, value, _ = mint_cookie(days=TEMP_APP_COOKIE_HOURS / 24.0)
-            cookie = "%s=%s; path=/;%s SameSite=Lax; max-age=%d" % (
-                name, value, self._cookie_secure(), TEMP_APP_COOKIE_HOURS * 3600)
+        headers = [("Referrer-Policy", "no-referrer")]
+        if _DSH_REMOTE:
+            # 外层配对只建立闸机会话；官方登录另由所有者确认，绝不在此签发或转交。
+            st = gate_state()
         else:
-            name, value, _ = mint_cookie(days=_session_days())
+            days = TEMP_APP_COOKIE_HOURS / 24.0 if session_only else _session_days()
+            name, value, _ = mint_cookie(days=days)
             cookie = "%s=%s; path=/;%s SameSite=Lax; max-age=%d" % (
-                name, value, self._cookie_secure(), _session_days() * 86400)
-        # 整体持锁读改写:裸 read_state+write_state 会覆盖看门狗同时写入的
-        # gate_kick_seq(踢人丢失);update_state 在 state_lock 内完成整个事务。
-        st = update_state(lambda s: s.update({"cookie_name": name, "cookie_value": value}))
-        headers = [("Set-Cookie", cookie),
-                   ("Referrer-Policy", "no-referrer")]
+                name, value, self._cookie_secure(), int(days * 86400))
+            st = update_state(lambda s: s.update({"cookie_name": name, "cookie_value": value}))
+            headers.insert(0, ("Set-Cookie", cookie))
         # 配对 claim / 引导链接同时种 bc-gate 会话:否则 enforce_dev_sig 开启时,
         # 第一次面板请求就被引导页拦下,而引导页没有 bc-gate cookie,
         # /dev-bind 必然 400「无法识别设备身份」→ 扫码后永远循环(2026-11-18 审计)。
@@ -15089,11 +15549,12 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
             print("[gate] webpair 设备登记异常(不影响下发 Cookie): %r" % (e,), flush=True)
         try:
             # DSH 签名 Cookie：ttlDays=0 时 header 不带 max-age → 浏览器会话级
-            cname, cvalue, _ = mint_cookie(days=_session_days())
-            max_attr = ("; max-age=%d" % (_session_days() * 86400)) if ttl_days == 30 else ""
-            headers.append(("Set-Cookie", "%s=%s; path=/;%s SameSite=Lax%s"
-                            % (cname, cvalue, self._cookie_secure(), max_attr)))
-            update_state(lambda s: s.update({"cookie_name": cname, "cookie_value": cvalue}))
+            if not _DSH_REMOTE:
+                cname, cvalue, _ = mint_cookie(days=_session_days())
+                max_attr = ("; max-age=%d" % (_session_days() * 86400)) if ttl_days == 30 else ""
+                headers.append(("Set-Cookie", "%s=%s; path=/;%s SameSite=Lax%s"
+                                % (cname, cvalue, self._cookie_secure(), max_attr)))
+                update_state(lambda s: s.update({"cookie_name": cname, "cookie_value": cvalue}))
             if secret:
                 bc = gate_mint_cookie(secret, dev, ip, ua)
                 bc_max = ("; Max-Age=%d" % _gate_max_age()) if ttl_days == 30 else ""
@@ -16811,6 +17272,9 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
             return
         # 复用已有设备标识(退出后重新扫码仍是同一台设备)
         dev = self._gate_active_dev()
+        if _DSH_REMOTE and dev and gate_cookie_is_temporary(self._gate_cookie_raw(), st["link_secret"]):
+            self._send_json(403, {"ok": False, "error": "官方浏览器配对不支持临时会话。"})
+            return
         if dev and dev in _gate_kicked_set():
             dev = None
         if not dev:
@@ -17052,7 +17516,7 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
         except Exception:
             n_pk = 0
         self._send_json(200, {
-            "ok": True, "pid": os.getpid(),
+            "ok": True, "pid": os.getpid(), "dshAuthMode": _DSH_AUTH_MODE,
             "enforce": bool((st.get("settings") or {}).get("enforce_dev_sig")),
             "devices_with_pubkey": n_pk, "sessions": len(_sessions),
             "kick_seq": st.get("gate_kick_seq") or 0,
@@ -17108,6 +17572,8 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
         修法：2FA 关闭时，踢人/清授权顺手重铸 cookie_name/cookie_value，旧值立刻失效。
         2FA 开启时不动它：那条路径的判据是 bc-gate + 设备密钥，重铸反而会打断正常面板。
         """
+        if _DSH_REMOTE:
+            return False
         try:
             if gate_state().get("totp_enabled"):
                 return False
@@ -17453,6 +17919,7 @@ h1{font-size:16px;margin:0 0 8px;line-height:1.4}p{color:#8b8f98;font-size:13px;
 
     def _dispatch(self):
         self._pending_set_cookies = []
+        self._req_body_consumed = False  # 同一 keep-alive 连接上的下一次请求必须独立判断
         # F-01 用户侧 IP 黑名单兜底层:执行点=请求入口、_client_ip 之后、2FA/Cookie
         # 校验之前(设计 §6.3),命中即 403,覆盖该 uid 链接的任何路径/方法(含面板页/
         # 静态资源/api/WS/gate 端点)。全局黑名单(_blacklist_check)仍在 _gate_ok 里
@@ -17725,6 +18192,8 @@ def gate_serve():
                         info = _sessions.pop(d, None)
                         if info:
                             _device_close(_device_key({"dev": d, **info}))
+                    if _DSH_REMOTE:
+                        GateHandler._remote_prune()
                 # 设备空闲下线:2FA 开启时会话会保留 30 天(免验信任),但那不代表设备还连着。
                 # 超过 DEVICE_IDLE_SECONDS 没有任何请求/心跳 -> 标记离线,累计在线时长,
                 # 并保留真实 last_seen(空闲下线不把"最后活跃"改写成"现在")。
@@ -18120,7 +18589,9 @@ def _gate_link_info(now):
             "frpcAliveUnknown": _frpc_tri is None,
             "tunnelOk": bool(st.get("tunnel_ok")),
             "tunnelError": str(st.get("tunnel_error") or "")[:160],
-            "dshOk": bool(st.get("dsh_port")),
+            "dshOk": bool(_gate_cache["port"] if _gate_cache.get("checked") else
+                          st.get("dsh_port") and (not BC_DSH_PIN or not BC_DSH_PORT
+                          or st.get("dsh_port") == BC_DSH_PORT)) and not _dsh_probe_state["reason"],
             "gateUptime": max(0, int(now - _SYS_PROC_START)),
             # 远程链路字节(闸机本次运行以来累计;recv=上行/收,sendall=下行/发)
             "rxBytes": _LINK_RX,
@@ -18168,12 +18639,105 @@ def _gate_link_info(now):
     return info
 
 
+def _linux_sysinfo():
+    """Linux 主机遥测:只用 /proc + statvfs,字段与 Windows PowerShell 采样同构。"""
+    cpu = 0.0
+    try:
+        with open("/proc/stat", "r", encoding="ascii", errors="replace") as fh:
+            parts = fh.readline().split()
+        vals = [int(x) for x in parts[1:9]]  # user nice system idle iowait irq softirq steal
+        idle = vals[3] + vals[4]
+        total = sum(vals)
+        prev = _linux_sysinfo_prev
+        dt = total - prev["total"]
+        di = idle - prev["idle"]
+        if dt > 0 and prev["total"] > 0:
+            cpu = round(max(0.0, min(100.0, 100.0 * (dt - di) / dt)), 1)
+        _linux_sysinfo_prev.update(idle=idle, total=total)
+    except Exception:
+        pass
+    mem_total = mem_free = 0
+    try:
+        mi = {}
+        with open("/proc/meminfo", "r", encoding="ascii", errors="replace") as fh:
+            for line in fh:
+                k, _, rest = line.partition(":")
+                mi[k.strip()] = rest.strip()
+        mem_total = int(mi.get("MemTotal", "0 kB").split()[0])
+        avail = mi.get("MemAvailable") or mi.get("MemFree") or "0 kB"
+        mem_free = int(avail.split()[0])
+    except Exception:
+        pass
+    btime = 0
+    try:
+        with open("/proc/stat", "r", encoding="ascii", errors="replace") as fh:
+            for line in fh:
+                if line.startswith("btime "):
+                    btime = int(line.split()[1])
+                    break
+    except Exception:
+        pass
+    boot = ""
+    if btime:
+        try:
+            import datetime as _dt
+            boot = _dt.datetime.fromtimestamp(btime).astimezone().isoformat()
+        except Exception:
+            boot = ""
+    osname = "Linux"
+    try:
+        with open("/etc/os-release", "r", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                if line.startswith("PRETTY_NAME="):
+                    osname = line.split("=", 1)[1].strip().strip('"')
+                    break
+    except Exception:
+        pass
+    procs = 0
+    try:
+        procs = sum(1 for n in os.listdir("/proc") if n.isdigit())
+    except OSError:
+        pass
+    disks = []
+    try:
+        st = os.statvfs("/")
+        disks.append({"drive": "/", "size": int(st.f_blocks) * int(st.f_frsize),
+                      "free": int(st.f_bavail) * int(st.f_frsize)})
+    except Exception:
+        pass
+    return {"ok": True, "cpu": cpu, "memTotal": mem_total, "memFree": mem_free,
+            "boot": boot, "os": osname, "procs": procs, "disks": disks,
+            "pdisks": [], "gpu": None, "gpuMem": None}
+
+
+_linux_sysinfo_prev = {"idle": 0, "total": 0}
+
+
+def _gate_sysinfo_finish(out, now):
+    """link / 主机名等每次现算的字段(Windows / Linux 共用)。"""
+    out["link"] = _gate_link_info(now)
+    # 电脑名(2026-12-18):App 状态面板拿到后把「我的电脑」默认名升级成真名;
+    # 面板设置过自定义名则以它为准,否则主机名。失败不影响遥测。
+    try:
+        _cn = str((read_state().get("settings") or {}).get("computer_name") or "").strip()
+    except Exception:
+        _cn = ""
+    out["hostname"] = _gate_hostname()
+    if _cn:
+        out["computer_name"] = _cn
+    out["name"] = _cn or _gate_hostname()
+    return out
+
+
 def _gate_sysinfo_data():
     """常驻采样版遥测:硬件部分是最新样本(最长 ~1s 旧),link/会话部分每次现算。
     首次请求(或采样刚重启)同步等首样本,最多 _SYSINFO_FIRST_WAIT 秒;之后零等待。
-    采样进程跑了很久却一个样本都没出(环境坏)→ 不等,直接报错,别拖住每个请求。"""
+    采样进程跑了很久却一个样本都没出(环境坏)→ 不等,直接报错,别拖住每个请求。
+    Linux 没有 PowerShell:改用 /proc + statvfs 现算同构字段(见 _linux_sysinfo)。"""
     global _sysinfo_req_ts
     now = time.time()
+    if os.name != "nt":
+        return _gate_sysinfo_finish(_linux_sysinfo(), now)
     with _sysinfo_lock:
         _sysinfo_req_ts = now
         started = _sysinfo_start_locked()
@@ -18196,18 +18760,7 @@ def _gate_sysinfo_data():
         return {"ok": False, "error": "遥测采集启动中,请稍候再刷新"}
     out = dict(d)
     # 链路/闸机自况每次现算(失败静默,不影响硬件遥测部分):速率/累计字节/活跃会话实时
-    out["link"] = _gate_link_info(now)
-    # 电脑名(2026-12-18):App 状态面板拿到后把「我的电脑」默认名升级成真名;
-    # 面板设置过自定义名则以它为准,否则 Windows 主机名。失败不影响遥测。
-    try:
-        _cn = str((read_state().get("settings") or {}).get("computer_name") or "").strip()
-    except Exception:
-        _cn = ""
-    out["hostname"] = _gate_hostname()
-    if _cn:
-        out["computer_name"] = _cn
-    out["name"] = _cn or _gate_hostname()
-    return out
+    return _gate_sysinfo_finish(out, now)
 
 
 def _gate_is_ours(port, timeout=1.5):
@@ -19267,6 +19820,23 @@ def _spawn_error_help(exe, err):
     winerr = getattr(err, "winerror", None)
     denied = (winerr == 5) or isinstance(err, PermissionError)
     lines = ["无法启动程序: %s" % exe]
+    if os.name != "nt":
+        if "frpc" in name and denied:
+            lines += [
+                "POSIX 拒绝了执行请求(PermissionError)。最常见原因:frpc 文件没有执行权限",
+                "(zip 解包 / 网页更新后常见 0644)。",
+                "先执行 chmod +x %s 再试;仍失败就用 uname -m 确认架构与"
+                " frpc-linux-amd64(x86_64) / frpc-linux-arm64(aarch64) 一致。" % exe,
+            ]
+        elif "frpc" in name and getattr(err, "errno", None) == 8:
+            lines += [
+                "frpc 的 ELF 架构与本机不匹配(Exec format error)。",
+                "用 uname -m 查看架构,x86_64 用 frpc-linux-amd64,aarch64 用 frpc-linux-arm64。",
+            ]
+        else:
+            lines.append("错误详情: %s" % err)
+        lines.append("排查时请在插件目录手动运行 python3 browserctl.py start,错误会直接打印在终端。")
+        return "\n".join(lines)
     if denied and "frpc" in name:
         lines += [
             "系统拒绝了执行请求(PermissionError / WinError 5 拒绝访问)。",
@@ -19414,6 +19984,7 @@ def _frpc_graceful_stop(toml, pid, timeout=8):
     try:
         if not toml.exists() or not pid:
             return False
+        _ensure_frpc_executable()
         r = _run_hidden([str(FRPC), "stop", "-c", str(toml), "--api-timeout", "5s"],
                         capture_output=True, text=True, errors="replace", timeout=timeout)
         if r.returncode != 0:
@@ -19639,8 +20210,7 @@ def stop_tunnel_for_sleep(seq):
             if not _frpc_is_ours(pid):
                 return False
             if _pid_alive(pid) is True:
-                _run_hidden(["taskkill", "/PID", str(pid), "/T", "/F"],
-                            capture_output=True, text=True, errors="replace", timeout=15)
+                _kill_pid(pid)
             for _ in range(40):
                 tri = _pid_alive(pid)
                 if tri is False:
@@ -19832,8 +20402,7 @@ def ensure_tunnel(remote_port=REMOTE_PORT, wake_seq=None):
                   % (running_port or "?", int(remote_port), running_local or "?", FWD_PORT),
                   flush=True)
             try:
-                _run_hidden(["taskkill", "/PID", str(pid), "/T", "/F"],
-                            capture_output=True, text=True, errors="replace", timeout=15)
+                _kill_pid(pid)
             except Exception as e:  # noqa: BLE001
                 print("[警告] 结束旧 frpc(pid=%d)失败: %r" % (pid, e), flush=True)
             for _ in range(40):
@@ -19886,7 +20455,10 @@ def ensure_tunnel(remote_port=REMOTE_PORT, wake_seq=None):
             print("[提示] 等待 frps 释放旧 frpc 连接 %d 秒…" % int(_remain + 0.999), flush=True)
             time.sleep(_remain)
     if not FRPC.exists():
-        raise SystemExit("未找到 frpc.exe: %s" % FRPC)
+        raise SystemExit(
+            "未找到 frpc 可执行文件: %s\n"
+            "(Windows 需要包根 frpc.exe;Linux 需要 frpc-linux-amd64 或 frpc-linux-arm64)" % FRPC)
+    _ensure_frpc_executable()
     offset = _frpc_log_size()
     _mark_tunnel(False, "frpc 正在启动,等待端口注册到 frps…", remote_port)
     # spawn 前再查一次，覆盖休眠指令与隧道重建的并发窗口。
@@ -19938,8 +20510,7 @@ def ensure_tunnel(remote_port=REMOTE_PORT, wake_seq=None):
             if keep:
                 # 定位到真正在服务的那一份:杀掉重复的,把 state 的 pid 还给它
                 try:
-                    _run_hidden(["taskkill", "/PID", str(p.pid), "/T", "/F"],
-                                capture_output=True, timeout=15)
+                    _kill_pid(p.pid)
                 except Exception:
                     pass
                 try:
@@ -19978,6 +20549,28 @@ def _pid_alive(pid):
     调用方纪律:**只有 False 才能触发「拉起/接管/清理」动作;None 一律按活着处理**
     (fail-closed,宁可漏拉一轮也不能重复拉),沙箱里判活靠下方回环租约。
     """
+    if os.name != "nt":
+        # Linux/POSIX: kill(pid, 0) 判存在;命令不存在时阻断的语义与 Windows
+        # tasklist 被拒的 None 保持一致。zombie 不算活(容器里常见)。
+        try:
+            pid = int(pid)
+            if pid <= 0:
+                return False
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        except (OSError, ValueError, TypeError):
+            return None
+        try:
+            stat = Path("/proc/%d/stat" % pid).read_text(encoding="utf-8", errors="replace")
+            state = stat.rpartition(")")[2].split()[0]
+            if state == "Z":
+                return False
+        except Exception:
+            pass
+        return True
     try:
         r = _run_hidden(["tasklist", "/FI", "PID eq %d" % pid, "/FO", "CSV", "/NH"],
                         capture_output=True, text=True, errors="replace", timeout=10)
@@ -20409,6 +21002,19 @@ def reap_stale_owner():
     return False
 
 
+def _linux_exe_basename(pid):
+    """Linux: /proc/<pid>/exe 的文件名;读不到退 /proc/<pid>/comm。"""
+    try:
+        exe = os.readlink("/proc/%d/exe" % int(pid))
+        return os.path.basename(exe.replace(" (deleted)", ""))
+    except OSError:
+        try:
+            return Path("/proc/%d/comm" % int(pid)).read_text(
+                encoding="utf-8", errors="replace").strip()
+        except OSError:
+            return ""
+
+
 def _live_frpc_pids():
     """列出所有存活的 frpc.exe 进程 pid。
 
@@ -20419,7 +21025,17 @@ def _live_frpc_pids():
     另一副本的 frpc 认领成自己的,本副本隧道假活、还可能误杀别人的隧道)。
     """
     if os.name != "nt":
-        return []
+        out = []
+        try:
+            for name in os.listdir("/proc"):
+                if not name.isdigit():
+                    continue
+                base = _linux_exe_basename(int(name))
+                if base == "frpc" or base.startswith("frpc-") or base == "frpc.exe":
+                    out.append(int(name))
+        except OSError:
+            return []
+        return out
     try:
         ps = ("Get-CimInstance Win32_Process | Where-Object { $_.Name -eq 'frpc.exe' } "
               "| ForEach-Object { $_.ProcessId }")
@@ -20432,8 +21048,10 @@ def _live_frpc_pids():
 
 def _frpc_cmdline_of(pid):
     """读指定 pid 的 CommandLine;读不到(提权/已退出)返回 None。"""
-    if os.name != "nt" or not pid:
+    if not pid:
         return None
+    if os.name != "nt":
+        return _process_commandline(pid) or None
     try:
         ps = ("Get-CimInstance Win32_Process -Filter \"ProcessId=%d\" "
               "| ForEach-Object { $_.CommandLine }" % int(pid))
@@ -20453,6 +21071,37 @@ def _frpc_is_ours(pid):
     if cl is None:
         return True
     return str(HERE).lower() in cl.lower()
+
+
+def _linux_local_gate_pids():
+    """POSIX cmd_stop 兜底清理:命令行带本副本目录的 browserctl/frpc 进程(不含自己)。
+
+    与 Windows 的 Get-CimInstance 兜底同口径:exe 只认 python*/frpc*,
+    命令行必须同时含本副本目录,绝不误伤另一份插件副本。"""
+    out = []
+    try:
+        for name in os.listdir("/proc"):
+            if not name.isdigit():
+                continue
+            pid = int(name)
+            if pid == os.getpid():
+                continue
+            try:
+                raw = Path("/proc/%d/cmdline" % pid).read_bytes()
+            except OSError:
+                continue
+            argv = [x.decode("utf-8", "replace") for x in raw.split(b"\0") if x]
+            if not argv:
+                continue
+            exe = os.path.basename(argv[0])
+            if not (exe.startswith("python") or exe.startswith("frpc")):
+                continue
+            joined = " ".join(argv)
+            if str(HERE) in joined and ("browserctl" in joined or "frpc" in joined):
+                out.append(pid)
+    except OSError:
+        pass
+    return out
 
 
 def _fwd_move_port(reason):
@@ -20480,7 +21129,13 @@ def _listening_pid(port):
     与 `_port_open` 同级但回答的是另一个问题:「这个端口通」不代表「state 里记的
     进程还活着」——后者才是看门狗决定要不要再拉一份 fwd 的判据。"""
     if os.name != "nt":
-        return 0
+        try:
+            inodes = {i for p, i, _r in _linux_listen_table()
+                      if int(p) == int(port)}
+            pids = _linux_pids_for_inodes(inodes)
+            return min(pids) if pids else 0
+        except Exception:
+            return 0
     try:
         out = _run_hidden(["netstat", "-ano", "-p", "tcp"],
                           capture_output=True, text=True, errors="replace", timeout=10).stdout
@@ -21473,12 +22128,15 @@ def cmd_start(force=False):
             raise fwd_err
         if tunnel_err is not None:
             raise tunnel_err
-        name, value, payload = mint_cookie()
         # 字段级写:只更新 dsh_port 与 DSH cookie 四个键(kb/06 第 24 条)。
         # 原整份快照回写会把 start 期间看门狗/插件并发写的 frpc_pid/tunnel_ok
         # 覆盖回旧值,是「隧道间歇未建立」的竞态来源之一。
-        _start_patch = {"cookie_name": name, "cookie_value": value,
-                        "cookie_expires": payload["expiresAt"]}
+        if _DSH_REMOTE:
+            _start_patch = {"cookie_name": "", "cookie_value": "", "cookie_expires": 0}
+        else:
+            name, value, payload = mint_cookie()
+            _start_patch = {"cookie_name": name, "cookie_value": value,
+                            "cookie_expires": payload["expiresAt"]}
         if port:   # 探测失败时保留旧 dsh_port,不写 0(反代按请求重新探测)
             _start_patch["dsh_port"] = port
         st = update_state(lambda s: {**s, **_start_patch})
@@ -21547,8 +22205,7 @@ def cmd_stop(force=False):
                 if not graceful:
                     if key == "frpc_pid":
                         frpc_hard_killed = True
-                    _run_hidden(["taskkill", "/PID", str(pid), "/T", "/F"],
-                                capture_output=True, timeout=15)
+                    _kill_pid(pid)
                 if not graceful and _pid_alive(pid) is True:
                     # 提权(UAC)/受保护进程:普通权限的 taskkill 杀不掉(2026-11-07 实测)。
                     # 保留 pid 记录并记入 elevated_leftovers 标记,让 cmd_start 下次启动时
@@ -21601,6 +22258,17 @@ def cmd_stop(force=False):
                     if tok.isdigit():
                         _run_hidden(["taskkill", "/PID", tok, "/T", "/F"],
                                     capture_output=True, timeout=10)
+            except Exception:
+                pass
+        else:
+            # POSIX 同口径兜底:只清理命令行里带本副本目录的 browserctl / frpc 进程。
+            # (Windows 用上面的 PowerShell CIM;Linux 用 /proc,绝不跨副本误杀。)
+            try:
+                for _cand in _live_frpc_pids():
+                    if _cand != os.getpid() and _frpc_is_ours(_cand):
+                        _kill_pid(_cand)
+                for _cand in _linux_local_gate_pids():
+                    _kill_pid(_cand)
             except Exception:
                 pass
         # 收尾写盘同样字段级:只 pop 本次真正清掉的 pid 键(提权残留键保留),

@@ -250,7 +250,7 @@ jobs:
           cp dsh-plugin-browserctl/locale/*.json "$STAGE/locale/"
 
           # 2) 运行核心(与 package.json 同层 = 插件能自包含找到闸机)
-          cp browserctl.py frpc.exe win_push.py push_toast.ps1 fix-antivirus.ps1 \
+          cp browserctl.py frpc.exe frpc-linux-amd64 frpc-linux-arm64 win_push.py push_toast.ps1 fix-antivirus.ps1 \
              requirements.txt INSTALL.md LICENSE "$STAGE/"
           cp -r browserctl_pwa "$STAGE/browserctl_pwa"
 
@@ -260,6 +260,9 @@ jobs:
           test -f "$STAGE/browserctl.py"
           test -f "$STAGE/lib/index.js"
           test -f "$STAGE/lib/client.js"
+          test -f "$STAGE/frpc.exe"
+          test -f "$STAGE/frpc-linux-amd64"
+          test -f "$STAGE/frpc-linux-arm64"
           if find "$STAGE" -name node_modules | grep -q .; then
             echo "ERROR: 发布包里不该有 node_modules(qrcode 已内联)" >&2
             exit 1
@@ -300,7 +303,8 @@ jobs:
           for f in dsh-remote-plugin/package.json dsh-remote-plugin/browserctl.py \
                    dsh-remote-plugin/DISCLOSURE \
                    dsh-remote-plugin/lib/index.js dsh-remote-plugin/lib/client.js \
-                   dsh-remote-plugin/frpc.exe dsh-remote-plugin/INSTALL.md; do
+                   dsh-remote-plugin/frpc.exe dsh-remote-plugin/frpc-linux-amd64 \
+                   dsh-remote-plugin/frpc-linux-arm64 dsh-remote-plugin/INSTALL.md; do
             unzip -l "$ZIP" | grep -q " $f$" || { echo "ERROR: zip 缺 $f" >&2; exit 1; }
           done
           # 解压后再用 node 实测插件入口能加载(模拟 DSH 加载 lib/index.js)
@@ -319,7 +323,8 @@ jobs:
           sed -n '1,40p' dist/tgz.list
           for f in package/package.json package/browserctl.py package/cordis.patch.yml \
                    package/DISCLOSURE \
-                   package/lib/index.js package/lib/client.js package/frpc.exe; do
+                   package/lib/index.js package/lib/client.js package/frpc.exe \
+                   package/frpc-linux-amd64 package/frpc-linux-arm64; do
             grep -qx "$f" dist/tgz.list || { echo "ERROR: tgz 缺 $f" >&2; exit 1; }
           done
           # 顶层必须是 package/;出现裸 package.json 说明 tar 的 -C 目录不对

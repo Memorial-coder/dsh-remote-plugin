@@ -26,7 +26,7 @@ DSH →「设置」→ 插件页 →「添加插件」→「选择本地目录�
 - **零 npm 依赖**：`qrcode` 在构建期已内联进 `lib/index.js`，运行时不读 `node_modules`，不需要 `npm install`。
 - **Python 由 DSH 自带运行时提供**：按序探测 `BROWSERCTL_PYTHON` → 包内 `python/` →
   `~/.dsh/dsh-runtimes/*/dependencies/python/` → PATH；`browserctl.py` 只用标准库。
-- 隧道需要包根 `frpc.exe`（Windows）；macOS / Linux 需自备对应平台的 frpc。
+- 隧道需要包根 `frpc.exe`（Windows）、`frpc-linux-amd64`（Linux x86_64）或 `frpc-linux-arm64`（Linux arm64），随包附带；macOS / 其它架构需自备 `frpc`。
 
 ## 构建 / 测试（可选）
 

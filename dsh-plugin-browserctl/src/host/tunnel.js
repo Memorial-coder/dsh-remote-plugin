@@ -323,7 +323,8 @@ function spawnEnv() {
   // 多 DSH 感知(2026-12-19):spawn 前把「本 app 身份」种进 process.env(见
   // dsh-identity.js)。幂等;getOrigin 就绪前重复调用,成功后零开销。
   ensureDshIdentityEnv()
-  return process.platform === 'win32' ? { ...process.env, BC_FWD_PROBE_SEC: '75' } : process.env
+  // 探活窗口 Linux 也适用(冷启动 fwd 慢同样会被 45s 默认窗口误判)。
+  return { ...process.env, BC_FWD_PROBE_SEC: '75' }
 }
 
 function runBrowserctl(args) {

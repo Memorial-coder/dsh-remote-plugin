@@ -24,6 +24,8 @@
     "README.md",
     "browserctl.py",
     "frpc.exe",
+    "frpc-linux-amd64",
+    "frpc-linux-arm64",
     "win_push.py",
     "push_toast.ps1",
     "fix-antivirus.ps1",

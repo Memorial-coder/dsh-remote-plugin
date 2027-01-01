@@ -45,6 +45,16 @@ a) frpc.exe (bundled binary, 15.6 MB, Windows amd64)
      sha256  d9a8cf8bc61bd5c8d57a2a4801316a18291f76d45dc5fd8aaf425bd91b57159d
      version 0.61.1 (reports "0.61.1" for -v)
 
+   Two Linux builds of the same upstream release are bundled for Linux users
+   (selected by process.platform/arch, unmodified):
+
+     file    frpc-linux-amd64
+     size    15245464 bytes
+     sha256  0bb98b7a69ce8ee23bc60fec1664f22040a2d44032296e03c8b6573a5d28dd0b
+     file    frpc-linux-arm64
+     size    13762712 bytes
+     sha256  252587be8d586ee6c9ad6349d5046898fa89b6642497deec6d6e138494bdc902
+
    Microsoft Defender classifies this upstream binary as PUA:Win32/FRProxy
    (ThreatID 335323). That classification belongs to the FRP project as a
    whole, not to this package: any npm package that ships an FRP client will

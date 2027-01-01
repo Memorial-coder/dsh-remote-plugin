@@ -72,11 +72,23 @@ function sameFile(a, b) {
   } catch { return false }
 }
 
-/** 对比解包目录与当前安装目录:只有 frpc.exe 变化才需要停隧道,
+/** 当前平台实际用的 frpc 文件名(与 browserctl.py 的 _pick_frpc_binary 同口径):
+ *  Windows=frpc.exe;Linux x64=frpc-linux-amd64,arm64=frpc-linux-arm64;其它=frpc。 */
+function activeFrpcName() {
+  if (process.platform === 'win32') return 'frpc.exe'
+  if (process.platform === 'linux') {
+    const a = process.arch === 'x64' ? 'amd64' : (process.arch === 'arm64' ? 'arm64' : '')
+    if (a) return 'frpc-linux-' + a
+  }
+  return 'frpc'
+}
+
+/** 对比解包目录与当前安装目录:只有本平台 frpc 变化才需要停隧道,
  *  只有 browserctl.py 变化才需要重启 fwd 闸机。 */
 function planUpdate(pkgRoot) {
+  const frpcName = activeFrpcName()
   return {
-    frpcChanged: !sameFile(path.join(pkgRoot, 'frpc.exe'), path.join(PKG_ROOT, 'frpc.exe')),
+    frpcChanged: !sameFile(path.join(pkgRoot, frpcName), path.join(PKG_ROOT, frpcName)),
     gateChanged: !sameFile(path.join(pkgRoot, 'browserctl.py'), path.join(PKG_ROOT, 'browserctl.py')),
   }
 }
@@ -508,7 +520,7 @@ const updateApply = async (req, res, url) => {
             applyProgress.phase = 'copying'
             applyProgress.pct = 98
             const copyOk = await copyTreeInto(pkgRoot, PKG_ROOT, result,
-              plan.frpcChanged ? null : new Set(['frpc.exe']))
+              plan.frpcChanged ? null : new Set([activeFrpcName()]))
             if (!copyOk || (result.copied === 0 && result.errors.length > 0)) {
               if (stoppedForUpdate) restoreTunnelAfterFailedUpdate()
               fail(500, {
@@ -684,7 +696,7 @@ const updateImport = async (req, res, url) => {
             applyProgress.phase = 'copying'
             applyProgress.pct = 98
             const copyOk = await copyTreeInto(v.pkgRoot, PKG_ROOT, result,
-              plan.frpcChanged ? null : new Set(['frpc.exe']))
+              plan.frpcChanged ? null : new Set([activeFrpcName()]))
             if (!copyOk || (result.copied === 0 && result.errors.length > 0)) {
               if (stoppedForUpdate) restoreTunnelAfterFailedUpdate()
               fail(500, {

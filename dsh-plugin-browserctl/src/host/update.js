@@ -8,7 +8,7 @@
 import { spawn } from 'node:child_process'
 import crypto from 'node:crypto'
 import os from 'node:os'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync } from 'node:fs'
 import path from 'node:path'
 import {
   GITHUB_RELEASE_API,
@@ -367,6 +367,15 @@ async function copyTreeInto(srcDir, dstDir, result, skipNames = null) {
       } catch (e) {
         result.errors.push({ file: row.file, error: String((e && e.message) || e) })
         throw e
+      }
+    }
+    // POSIX:Python 安全解包写文件时不保留权限位 → frpc-linux-* 落到 0644,Linux 上
+    // exec 会 EACCES。这里补 0755(闸机 spawn 前也会再自愈一次,双保险)。
+    if (process.platform !== 'win32') {
+      for (const row of staged) {
+        if (/^frpc-linux-/.test(row.file)) {
+          try { chmodSync(row.dst, 0o755) } catch {}
+        }
       }
     }
     try { rmSync(backupRoot, { recursive: true, force: true }) } catch {}

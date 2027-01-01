@@ -19,7 +19,7 @@
 | `locale/` | 中英文案（`zh.json` / `en.json`） |
 | `icon.svg` | 侧边栏图标 |
 | `browserctl.py` | 本机闸机（单文件）：HTTP 网关 + frpc 隧道 + 2FA/配对/设备管理 + 服务器反代部署 |
-| `frpc.exe` | FRP 客户端（Windows；macOS/Linux 需自备同版本 frpc） |
+| `frpc.exe` / `frpc-linux-amd64` / `frpc-linux-arm64` | FRP 客户端 0.61.1（Windows amd64 / Linux x86_64 / Linux arm64） |
 | `win_push.py` / `push_toast.ps1` | Windows 消息推送驻留与 Toast 脚本 |
 | `fix-antivirus.ps1` | 一键解除下载锁定、加 Defender 排除项，修复 `frpc.exe` 被拦 |
 | `fix-antivirus.bat` | 上面的**双击版启动器**：自动解除下载锁定、绕过执行策略，跑完窗口停住，报错看得见 |
@@ -30,7 +30,7 @@
 
 ## 系统要求
 
-- Windows 10 / 11（官方托管、一键修复脚本均按 Windows 编写；macOS/Linux 需自备对应平台 `frpc`）
+- Windows 10 / 11 或 Linux x86_64 / arm64（一键修复脚本、Toast 推送是 Windows 专属；Linux 用随包 ELF + /proc 遥测）
 - DSH NEXT 已安装并可正常启动（插件要求 DSH `>= 0.2.1-rc.3`）
 - 官方托管：一个官方账号，<https://remote.ymzcc.com> 免费注册
 - 自建服务器：有公网 IP 的 Linux 服务器 + 已运行的 frps + 已解析的域名 + OpenResty/Nginx

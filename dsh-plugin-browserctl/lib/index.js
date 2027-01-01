@@ -5859,7 +5859,7 @@ function startLogTail(n = 25) {
 }
 function spawnEnv() {
   ensureDshIdentityEnv();
-  return process.platform === "win32" ? { ...process.env, BC_FWD_PROBE_SEC: "75" } : process.env;
+  return { ...process.env, BC_FWD_PROBE_SEC: "75" };
 }
 function runBrowserctl(args) {
   const script = SCRIPT_PATH;
@@ -7938,7 +7938,7 @@ import path10 from "node:path";
 import { spawn as spawn4 } from "node:child_process";
 import crypto5 from "node:crypto";
 import os3 from "node:os";
-import { copyFileSync, existsSync as existsSync6, mkdirSync, mkdtempSync, readdirSync as readdirSync2, readFileSync as readFileSync8, realpathSync, renameSync as renameSync2, rmSync } from "node:fs";
+import { chmodSync as chmodSync2, copyFileSync, existsSync as existsSync6, mkdirSync, mkdtempSync, readdirSync as readdirSync2, readFileSync as readFileSync8, realpathSync, renameSync as renameSync2, rmSync } from "node:fs";
 import path9 from "node:path";
 function cmpVersion(a, b) {
   const pa = String(a || "").replace(/^v/i, "").split(".").map((x) => Number(x) || 0);
@@ -8239,6 +8239,16 @@ async function copyTreeInto(srcDir, dstDir, result, skipNames = null) {
         throw e;
       }
     }
+    if (process.platform !== "win32") {
+      for (const row of staged) {
+        if (/^frpc-linux-/.test(row.file)) {
+          try {
+            chmodSync2(row.dst, 493);
+          } catch {
+          }
+        }
+      }
+    }
     try {
       rmSync(backupRoot, { recursive: true, force: true });
     } catch {
@@ -8291,9 +8301,18 @@ function sameFile(a, b) {
     return false;
   }
 }
+function activeFrpcName() {
+  if (process.platform === "win32") return "frpc.exe";
+  if (process.platform === "linux") {
+    const a = process.arch === "x64" ? "amd64" : process.arch === "arm64" ? "arm64" : "";
+    if (a) return "frpc-linux-" + a;
+  }
+  return "frpc";
+}
 function planUpdate(pkgRoot) {
+  const frpcName = activeFrpcName();
   return {
-    frpcChanged: !sameFile(path10.join(pkgRoot, "frpc.exe"), path10.join(PKG_ROOT, "frpc.exe")),
+    frpcChanged: !sameFile(path10.join(pkgRoot, frpcName), path10.join(PKG_ROOT, frpcName)),
     gateChanged: !sameFile(path10.join(pkgRoot, "browserctl.py"), path10.join(PKG_ROOT, "browserctl.py"))
   };
 }
@@ -8707,7 +8726,7 @@ var updateApply = async (req, res, url) => {
       pkgRoot,
       PKG_ROOT,
       result,
-      plan.frpcChanged ? null : /* @__PURE__ */ new Set(["frpc.exe"])
+      plan.frpcChanged ? null : /* @__PURE__ */ new Set([activeFrpcName()])
     );
     if (!copyOk || result.copied === 0 && result.errors.length > 0) {
       if (stoppedForUpdate) restoreTunnelAfterFailedUpdate();
@@ -8881,7 +8900,7 @@ var updateImport = async (req, res, url) => {
       v.pkgRoot,
       PKG_ROOT,
       result,
-      plan.frpcChanged ? null : /* @__PURE__ */ new Set(["frpc.exe"])
+      plan.frpcChanged ? null : /* @__PURE__ */ new Set([activeFrpcName()])
     );
     if (!copyOk || result.copied === 0 && result.errors.length > 0) {
       if (stoppedForUpdate) restoreTunnelAfterFailedUpdate();
